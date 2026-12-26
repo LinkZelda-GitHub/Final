@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>枕河 · 四时　画风与行走对照</title>
+<style>
+:root{--paper:#f0e9d7;--brass:#e7bd7d;--muted:#abc3b9;--line:#344947;--half:50%}
+*{box-sizing:border-box}
+body{margin:0;background:#0b191b;color:var(--paper);font:16px/1.7 "Microsoft YaHei",system-ui,sans-serif}
+main,header,footer{width:min(1200px,92vw);margin:auto}
+header,nav,.head,.tabs,.legend,.split,.controls,footer{display:flex;align-items:center;gap:1.4rem}
+header,.head,.legend,footer{justify-content:space-between}
+header{height:80px;border-bottom:1px solid var(--line)}
+.logo{display:flex;align-items:center;gap:1rem;font:600 25px/1 "KaiTi","STKaiti",serif;letter-spacing:.11em}
+.seal{color:white;font-size:17px;letter-spacing:0;writing-mode:vertical-rl;padding:5px 3px;background:#a13d2a;outline:1px solid #f0c694;outline-offset:-3px;border-radius:2px}
+a{color:inherit;text-decoration:none}a:hover,a:focus-visible{color:var(--brass)}
+nav{font-size:14px;color:var(--muted)}
+section{margin:38px 0 84px;scroll-margin-top:26px}
+.head{margin-bottom:18px;flex-wrap:wrap}
+h1,h2{font:500 clamp(25px,3vw,36px)/1.3 "SimSun","Songti SC",serif;letter-spacing:.06em;margin:0}
+.eyebrow{color:var(--brass);font-size:12px;letter-spacing:.22em;margin:0 0 8px}
+.tabs{gap:.3rem;flex-wrap:wrap}
+button{border:0;border-radius:3px;background:transparent;color:inherit;font:inherit;cursor:pointer;padding:.54em 1.25em}
+button[aria-pressed="true"]{background:var(--brass);color:#112223}
+button:hover:not([aria-pressed="true"]){background:#1e3333}
+button:focus-visible,a:focus-visible{outline:2px solid var(--brass);outline-offset:3px}
+.split{position:relative;aspect-ratio:16/9;overflow:hidden;background:#17262a;isolation:isolate;user-select:none}
+.split img,.split input{position:absolute;inset:0;width:100%;height:100%}
+#left{clip-path:inset(0 calc(100% - var(--half)) 0 0)}
+.split input{appearance:none;opacity:0;margin:0;cursor:ew-resize;touch-action:pan-y;z-index:4}
+.split input::-webkit-slider-thumb{appearance:none;width:1px;height:100%}
+.split input::-moz-range-thumb{width:1px;height:100%}
+.split:focus-within{outline:2px solid var(--brass);outline-offset:5px}
+.divider{height:100%;width:2px;position:absolute;left:var(--half);background:#fff3d0;transform:translateX(-50%);box-shadow:0 0 5px #081b23}
+.divider::after{content:"◂  ▸";white-space:pre;text-align:center;font:20px/40px system-ui;width:40px;height:40px;border-radius:50%;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border:2px solid var(--paper);background:#0e2224d9}
+.badge{position:absolute;top:16px;left:16px;padding:3px 12px;font-weight:500;background:#0d1a1bcf;border-radius:3px;font-size:14px}
+#tagRight{left:auto;right:16px}
+.legend{align-items:flex-start;margin-top:14px;gap:14px;color:var(--muted);font-size:14px}
+.legend p{margin:0;max-width:790px}
+.legend a{white-space:nowrap;color:var(--brass);text-decoration:underline;text-underline-offset:4px}
+.controls{font-size:14px;flex-wrap:wrap;gap:.7em 2em;color:var(--muted);border-block:1px solid var(--line);padding:17px 0}
+kbd{font:500 14px system-ui;display:inline-block;margin-right:7px;padding:3px 7px;border:1px solid #668481;color:#f4dfaf;border-radius:4px}
+.film{display:grid;grid-template-columns:3fr minmax(270px,1fr);gap:40px;align-items:center}
+video{display:block;width:100%;aspect-ratio:16/9;background:#132625}
+.chapter{display:flex;flex-direction:column;gap:0}
+.chapter button{width:100%;font-size:15px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:16px;padding:.86em .3em;text-align:left}
+.chapter button span{font:14px ui-monospace,Consolas,monospace;color:var(--brass)}
+.chapter button.playing{color:var(--brass);background:#203635}
+.film>div{min-width:0}
+.chapter p,footer,.warning{font-size:14px;color:var(--muted)}
+.gallery{display:grid;grid-template-columns:repeat(2,1fr);gap:28px 22px}
+.gallery img{width:100%;height:auto;display:block;aspect-ratio:16/9;object-fit:cover}
+.gallery span{display:block;padding:10px 0 0;font-size:16px;letter-spacing:.08em}
+.gallery small{color:var(--muted);font-size:13px;margin-left:12px;letter-spacing:.025em}
+.gallery a:hover img{outline:1px solid var(--brass);outline-offset:3px}
+footer{padding:24px 0 40px;border-top:1px solid var(--line)}
+@media(max-width:850px){.film{grid-template-columns:1fr;gap:14px}.gallery{gap:20px}.tabs{margin-left:-5px}.head{gap:12px}button{padding:.55em .9em}}
+@media(max-width:620px){header{height:70px}nav{font-size:13px;gap:.85em}.logo{font-size:19px;gap:.58em}.seal{font-size:14px}section{margin:24px 0 50px}.gallery{grid-template-columns:1fr}.legend{flex-wrap:wrap;gap:8px}.legend p{width:100%}.legend a{margin-right:12px}.badge{font-size:12px;top:8px;left:8px}#tagRight{right:8px}.tabs{font-size:14px}footer{font-size:12px}.divider::after{width:30px;height:30px;font:15px/30px system-ui}}
+@media(max-width:410px){header{flex-wrap:wrap;justify-content:center;gap:6px;height:auto;padding:14px 0}nav{width:100%;justify-content:center;gap:1.65em}.tabs{width:100%;display:grid;grid-template-columns:repeat(3,1fr);margin:0}.tabs button{padding:.55em .15em}}
+</style>
+</head>
+<body id="top">
+<header><a class="logo" href="#top"><span class="seal">枕河</span>枕河 · 四时</a>
+<nav aria-label="页内导航"><a href="#compare">画风对照</a><a href="#traveler">猎人</a><a href="#film">漫游</a><a href="#gallery">取景</a></nav></header>
+<main>
+<section id="compare">
+  <div class="head">
+    <div><p class="eyebrow" id="place">听雨桥　夏日 16:42</p><h1 id="heading">一座桥，四种画法</h1></div>
+    <div class="tabs" aria-label="对照内容" role="group">
+      <button data-mode="anime" aria-pressed="false">动漫</button>
+      <button data-mode="ink" aria-pressed="true">水墨</button>
+      <button data-mode="oil" aria-pressed="false">油画</button>
+      <button data-mode="tint" aria-pressed="false">淡彩设色</button>
+      <button data-mode="boots" aria-pressed="false">靴面受光</button>
+      <button data-mode="walk" aria-pressed="false">行走视角</button>
+    </div>
+  </div>
+  <div class="split" id="split">
+    <img id="right" src="07-ink.png" alt="听雨桥的水墨效果" draggable="false">
+    <img id="left" src="11-photo.png" alt="听雨桥的写实效果" draggable="false">
+    <span class="badge" id="tagLeft">写实</span><span class="badge" id="tagRight">水墨</span>
+    <div class="divider" aria-hidden="true"></div>
+    <input id="bar" type="range" min="0" max="100" value="50" aria-label="左侧画面占比" aria-describedby="explanation">
+  </div>
+  <div class="legend"><p id="explanation" aria-live="polite"></p>
+    <a id="openLeft" href="11-photo.png" target="_blank" rel="noopener">写实原图</a>
+    <a id="openRight" href="07-ink.png" target="_blank" rel="noopener">水墨原图</a>
+  </div>
+</section>
+<section id="traveler">
+  <div class="head"><div><p class="eyebrow">人物与步态　00:24</p><h2>猎人穿过长街</h2></div></div>
+  <div class="film"><div>
+    <video id="study" controls playsinline preload="metadata" src="Traveler.mp4" poster="24-hunter.png" aria-label="猎装特写，步行、停步、加速、雨夜落脚以及转身上桥的无声演示"></video>
+    <p class="warning" hidden>请把录制好的 Traveler.mp4 放在本页旁边，再打开页面播放。</p>
+  </div>
+  <div class="chapter">
+    <button data-at="0"><span>00:00</span>翠羽发簪和分层肩甲</button>
+    <button data-at="4"><span>00:04</span>走出檐下，收步再加速</button>
+    <button data-at="10"><span>00:10</span>侧看摆臂、屈膝和蹬地</button>
+    <button data-at="15"><span>00:15</span>雨夜的鞋跟和水中倒影</button>
+    <button data-at="19"><span>00:19</span>转过灯市，踏上望月桥</button>
+    <p>进入游戏后按 J 查看猎装，鼠标环视、滚轮调距离。再按 J 或开始走路就能回到原来的视角。</p>
+  </div></div>
+</section>
+<section id="film">
+  <div class="head"><div><p class="eyebrow">沿河步行　00:56</p><h2>从灯市长街走到月洞门</h2></div></div>
+  <div class="film"><div>
+    <video id="video" controls playsinline preload="metadata" src="Zhenhe.mp4" poster="05-rain.png" aria-label="沿街行走、跨桥、昼夜四季与同景四种画风的无声演示"></video>
+    <p id="message" class="warning" hidden>未找到可播放的视频。将录制好的 Zhenhe.mp4 放在本页旁边即可播放。</p>
+  </div>
+  <div class="chapter">
+    <button data-start="0"><span>00:00</span>第一人称沿河看铺面</button>
+    <button data-start="2.18"><span>00:02</span>第三人称行走与转身</button>
+    <button data-start="8.65"><span>00:09</span>冒雨上桥</button>
+    <button data-start="12"><span>00:12</span>低头看脚步，再穿月洞门</button>
+    <button data-start="20"><span>00:20</span>夏日二十四小时</button>
+    <button data-start="32"><span>00:32</span>秋色与冬雪</button>
+    <button data-start="44"><span>00:44</span>桥头四种画风</button>
+    <p>录制使用固定时间步长和实际碰撞。打开游戏即可自由选择路线。</p>
+  </div></div>
+</section>
+<section id="gallery">
+  <div class="head"><div><p class="eyebrow">街巷与四季　原始画面</p><h2>行至水边</h2></div></div>
+  <div class="gallery" id="pictures"></div>
+</section>
+<div class="controls">
+  <span><kbd>J</kbd>查看猎装</span><span><kbd>P</kbd>切换人称</span><span><kbd>WASD</kbd>行走</span><span><kbd>Shift</kbd>快走</span>
+  <span><kbd>滚轮</kbd>视野或跟随距离</span><span><kbd>1 – 4</kbd>切换画风</span>
+  <span><kbd>Tab</kbd>鼠标与面板</span>
+</div>
+</main>
+<footer><span>枕河 · 四时　OpenGL 实时渲染</span><a href="#top">返回画风对照 ↑</a></footer>
+<script>
+const el=id=>document.getElementById(id);
+const bridge=['11-photo','写实','听雨桥　夏日 16:42','一座桥，四种画法'];
+const modes={
+  anime:[...bridge,'12-anime','动漫','沿着桥栏和衣袖看线条粗细、亮边和背光侧的色阶。'],
+  ink:[...bridge,'07-ink','水墨','看近处檐线的断笔、柳梢的新绿和远塔的淡墨。水墨镜头稍微收窄视野，调轻竖线的倾斜。'],
+  oil:[...bridge,'08-oil','油画','看木板、水面和树叶上不同方向的笔触，以及光照下的冷暖色块。'],
+  tint:['29-plain','素墨','灯市长街　春日 17:21','点染春色','28-color','淡彩','留意粉墙的留白、桃花和河面的浅青。按 3，在「Tab → 渲染」调节「淡彩设色」。'],
+  boots:['26-shade','檐下','灯市长街　夏日 14:00 与 23:18','同一步，晴与雨','27-wet','夜雨','对照同一落脚姿势下的皮革、浅色沿边、靴底接触阴影以及湿石上的反光。'],
+  walk:['19-first','第一人称','灯市长街　春日 17:21','同一步，两种视角','06-walking','第三人称','两张图取自同一步。按 P 切换视角。第一人称低头能看见自己的脚步，第三人称用滚轮调跟随距离。']
+};
+const buttons=[...document.querySelectorAll('[data-mode]')];
+function updateSlider(){
+  el('split').style.setProperty('--half',el('bar').value+'%');
+  el('tagLeft').hidden=Number(el('bar').value)<19;
+  el('tagRight').hidden=Number(el('bar').value)>81;
+}
+function show(mode){
+  const [source,name,place,heading,file,label,description]=modes[mode];
+  el('left').src=source+'.png'; el('right').src=file+'.png';
+  el('left').alt=name+'画面'; el('right').alt=label+'画面';
+  el('openLeft').href=el('left').src; el('openLeft').textContent=name+'原图';
+  el('openRight').href=el('right').src; el('openRight').textContent=label+'原图';
+  el('tagLeft').textContent=name; el('tagRight').textContent=label;
+  el('place').textContent=place;
+  el('heading').textContent=heading;
+  el('explanation').textContent='左右拖动分界线。'+description;
+  buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)));
+  el('bar').value=mode==='walk'?32:50; updateSlider();
+}
+el('bar').addEventListener('input',updateSlider);
+buttons.forEach(b=>b.addEventListener('click',()=>show(b.dataset.mode)));
+show('ink');
+const films=[...document.querySelectorAll('.film')];
+for(const film of films){
+  const video=film.querySelector('video'), warning=film.querySelector('.warning');
+  const chapters=[...film.querySelectorAll('.chapter button')];
+  const time=b=>Number(b.dataset.start??b.dataset.at);
+  const mark=()=>{
+    const here=chapters.filter(b=>time(b)<=video.currentTime).pop();
+    chapters.forEach(b=>b.classList.toggle('playing',b===here&&!video.paused));
+  };
+  video.addEventListener('play',()=>{
+    for(const other of films)if(other!==film)other.querySelector('video').pause();
+    mark();
+  });
+  for(const event of ['timeupdate','pause','seeked'])video.addEventListener(event,mark);
+  video.addEventListener('error',()=>warning.hidden=false);
+  if(video.error)warning.hidden=false;
+  chapters.forEach(b=>b.addEventListener('click',()=>{
+    video.currentTime=time(b);
+    video.play().catch(error=>{if(error.name!=='AbortError')warning.hidden=false;});
+  }));
+}
+const pictures=[
+ ['24-hunter','春桥猎装','翠羽、毛领与蓝钢护肩'],['25-travel','行囊','皮革背带与地图卷'],
+ ['26-shade','檐下','靴跟的铜钉与沿边'],['27-wet','雨中落脚','灯火和湿石反光'],
+ ['28-color','长街春色','淡彩设色'],['29-plain','墨分浓淡','同景素墨'],
+ ['30-blue','花青夜色','夏夜水墨'],['31-canal','桥下看春','桃花和水纹'],
+ ['01-spring','长街花影','春日写实'],['02-summer','月照灯河','夏夜写实'],
+ ['03-autumn','桥边茶座','秋日下午'],['04-winter','望月桥','冬日清晨'],
+ ['05-rain','雨中行','风雨与湿石'],['18-night','夜行灯市','足底接触和投影'],
+ ['22-waterline','舟上看桥','水纹船灯与拱顶石刻'],['23-veranda','风荷廊','廊下灯火与木构'],
+ ['13-garden','听风园','荷池和锦鲤'],['14-lane','竹里人家','青砖、木门与院落'],
+ ['17-alley','月洞门','屋檐下的光'],['16-window','隔窗看河','彩色玻璃与街巷映像'],
+ ['15-portrait','水乡猎人','全身与装备轮廓'],['06-walking','沿河漫步','第三人称'],
+ ['20-footfall','一步一影','第一人称低头行走'],['21-planters','窗下花开','釉面和花瓣'],
+ ['10-camera','漫游面板','两种视角'],['09-controls','渲染面板','独立画风设置']
+];
+for(const [file,title,detail] of pictures){
+  const link=document.createElement('a'), img=document.createElement('img');
+  const caption=document.createElement('span'), note=document.createElement('small');
+  link.href=file+'.png'; link.target='_blank'; link.rel='noopener';
+  img.loading='lazy'; img.alt=title; img.src=link.href;
+  caption.textContent=title; note.textContent=detail;
+  caption.append(note); link.append(img,caption); el('pictures').append(link);
+}
+</script>
+</body>
+</html>

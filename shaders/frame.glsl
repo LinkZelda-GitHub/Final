@@ -1,0 +1,68 @@
+layout(std140) uniform FrameData {
+    mat4 vp,invVP,lightVP;
+    vec4 camera,sun,moon,key,sky,horizon,ambient,sunlight,season,settings,params,extra,screen,climate,flow;
+    ivec4 modes;
+    vec4 artParams,playerInfo,viewParams;
+    mat4 actorVP;
+    vec4 leftSole,rightSole,reflectParams;
+    mat4 lampVP[2];
+    vec4 lampInfo[2],lampWeights;
+};
+const float tau=6.28318530718;
+#define eye camera.xyz
+#define seconds camera.w
+#define daylight sun.w
+#define lampPower moon.w
+#define warmth key.w
+#define wind horizon.w
+#define overcast climate.x
+#define rain climate.y
+#define wetness climate.z
+#define style modes.x
+#define debugMode modes.y
+#define passID modes.z
+uniform sampler2D surface;
+uniform sampler2D brush;
+uniform sampler2D groundMap;
+uniform sampler2D coverMap,puddleMap,pondMap;
+float topAt(vec2 xz){
+    return 42.-50.*textureLod(coverMap,xz/vec2(56,-112)+.5,0.).r;
+}
+uniform sampler3D irradiance;
+uniform sampler2DShadow shadowMap;
+uniform sampler2DShadow actorShadow;
+uniform sampler2D reflectionMap,colorMap,normalMap,depthMap,bloomMap,rawShadow;
+float sat(float x){return clamp(x,0.,1.);}
+float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
+vec3 swing(vec3 p,vec3 origin){
+    if(origin.y<=0.)return p;
+    float wave=seconds*2.41+dot(origin.xz,flow.xy*.56);
+    float angle=wind*(.044+.069*sin(wave)+.024*cos(wave*1.51));
+    vec3 a=p-origin;
+    float h=dot(a.xz,flow.xy);
+    return p+vec3(flow.x,0.,flow.y)*(h*(cos(angle)-1.)-a.y*sin(angle))
+            +vec3(0.,a.y*(cos(angle)-1.)+h*sin(angle),0.);
+}
+float hash(vec2 p){
+    vec3 q=fract(p.xyx*vec3(.1031,.11369,.13787));
+    q+=dot(q,q.yzx+19.19);
+    return fract((q.x+q.y)*q.z);
+}
+vec3 ray(vec2 uv){
+    vec4 q=invVP*vec4(uv*2.-1.,1.,1.);
+    return normalize(q.xyz/q.w-eye);
+}
+vec3 fog(vec3 c,vec3 p){
+    vec3 d=p-eye;
+    float dist=length(d);
+    vec3 r=d/max(.01,dist);
+    float falloff=exp(-max(0.,p.y-4.)*.041);
+    float factor=1.-exp(-max(dist-3.,0.)*mix(.009,.016,season.w)*sky.w*(.55+.45*falloff));
+    vec3 air=mix(horizon.rgb,sky.rgb,.33+.32*max(r.y,0.));
+    air=mix(air,vec3(.95,.93,.85),season.w*.28*daylight);
+    float shine=pow(max(dot(r,sun.xyz),0.),9.)*daylight*(1.-overcast);
+    air+=vec3(.32,.16,.055)*shine;
+    if(style==2)factor=1.-pow(1.-factor,1.84);
+    return mix(c,air,factor);
+}
+

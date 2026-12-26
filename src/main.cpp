@@ -1,0 +1,499 @@
+#include "interface.hpp"
+#include "controls.hpp"
+#include "showcase.hpp"
+#include <glad/gl.h>
+#include <GLFW/glfw3.h>
+#include <algorithm>
+#include <filesystem>
+#include <iostream>
+#include <fstream>
+#include <chrono>
+#include <ctime>
+#include <iomanip>
+#include <sstream>
+#include <stdexcept>
+#include <cstdlib>
+#include <cmath>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <io.h>
+#include <fcntl.h>
+extern "C" {
+__declspec(dllexport) DWORD NvOptimusEnablement=1;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance=1;
+}
+#endif
+
+namespace fs=std::filesystem;
+using namespace zh;
+namespace {
+struct Args {
+    int w=1440,h=810,view=startView,frames=1,filmRate=0;
+    bool customPosition=false;
+    bool facing=false,inspect=false;
+    float heading=0,walkSeconds=0;
+    glm::vec4 pose{};
+    bool smoke=false,showUI=false,benchmark=false,route=false,hidden=false;
+    bool profile=false,travelerFilm=false;
+    std::string path,model;
+};
+int number(const char* s,int lo,int hi){
+    int value=std::stoi(s);
+    if(value<lo||value>hi)throw std::runtime_error("Out-of-range value "+std::string(s));
+    return value;
+}
+float decimal(const char* s){
+    size_t end=0;
+    float value=std::stof(s,&end);
+    if(!std::isfinite(value)||s[end])throw std::runtime_error("Invalid number "+std::string(s));
+    return value;
+}
+Args arguments(int argc,char** argv,App& app){
+    Args a;
+    bool explicitQuality=false;
+    for(int i=1;i<argc;i++){
+        std::string arg=argv[i];
+        auto next=[&](){
+            if(++i>=argc)throw std::runtime_error("Missing argument after "+arg);
+            return argv[i];};
+        if(arg=="--shot"){a.path=fs::absolute(next()).string();a.hidden=true;}
+        else if(arg=="--stream"){a.hidden=true;a.filmRate=number(next(),1,120);}
+        else if(arg=="--traveler")a.travelerFilm=true;
+        else if(arg=="--detail"){
+            app.options.detailHeight=glm::clamp(decimal(next()),.1f,1.85f);
+            app.options.detailDistance=glm::clamp(decimal(next()),.42f,5.2f);
+        }
+        else if(arg=="--smoke"){a.smoke=true;a.hidden=true;a.w=640;a.h=360;}
+        else if(arg=="--benchmark"){a.benchmark=true;a.hidden=true;a.frames=number(next(),1,10000);}
+        else if(arg=="--route")a.route=true;
+        else if(arg=="--profile")a.profile=true;
+        else if(arg=="--size"){a.w=number(next(),320,7680);a.h=number(next(),200,4320);}
+        else if(arg=="--quality"){app.options.quality=Quality(number(next(),0,2));explicitQuality=true;}
+        else if(arg=="--third")app.camera.thirdPerson=true;
+        else if(arg=="--inspect")a.inspect=true;
+        else if(arg=="--first")app.camera.thirdPerson=false;
+        else if(arg=="--no-body")app.options.firstBody=false;
+        else if(arg=="--face"){a.heading=decimal(next());a.facing=true;}
+        else if(arg=="--distance")app.camera.followDistance=glm::clamp(decimal(next()),followMin,followMax);
+        else if(arg=="--steps")a.walkSeconds=glm::clamp(decimal(next()),0.f,30.f);
+        else if(arg=="--fov")app.camera.fov=float(number(next(),int(minFov),int(maxFov)));
+        else if(arg=="--view")a.view=number(next(),1,int(views.size()))-1;
+        else if(arg=="--walk"){
+            for(int j=0;j<4;j++)a.pose[j]=decimal(next());
+            a.customPosition=true;
+        }
+        else if(arg=="--weather")app.options.air.choose(number(next(),0,3),true);
+        else if(arg=="--wind")app.options.air.wind=std::clamp(decimal(next()),0.f,3.f);
+        else if(arg=="--direction")app.options.air.angle=decimal(next());
+        else if(arg=="--style")app.options.style=number(next(),0,3);
+        else if(arg=="--ink-tint")app.options.inkTint=glm::clamp(decimal(next()),0.f,1.f);
+        else if(arg=="--debug")app.options.debug=number(next(),0,6);
+        else if(arg=="--season")app.clock.seasonTarget=app.clock.season=float(number(next(),0,3));
+        else if(arg=="--hour")app.clock.hour=fmodf(decimal(next()),24.f);
+        else if(arg=="--sun")app.options.sunAngle=decimal(next());
+        else if(arg=="--aperture")app.options.aperture=glm::clamp(decimal(next()),0.f,1.f);
+        else if(arg=="--focus")app.options.focus=glm::clamp(decimal(next()),.65f,21.f);
+        else if(arg=="--fill")app.options.skyFill=glm::clamp(decimal(next()),.45f,1.8f);
+        else if(arg=="--time")app.time=decimal(next());
+        else if(arg=="--tour"){app.camera.tour=true;app.camera.tourTime=decimal(next());}
+        else if(arg=="--ui")a.showUI=true;
+        else if(arg=="--map")a.showUI=app.minimap=true;
+        else if(arg=="--page"){a.showUI=app.menu=true;app.page=number(next(),0,3);}
+        else if(arg=="--panel")a.showUI=app.menu=true;
+        else if(arg=="--model")a.model=fs::absolute(next()).string();
+        else if(arg=="--no-reflection")app.options.reflection=false;
+        else if(arg=="--no-shadow")app.options.shadow=false;
+        else if(arg=="--no-temporal")app.options.temporal=false;
+        else if(arg=="--hull")app.options.outline=true;
+        else if(arg=="--paused")app.clock.running=false;
+        else throw std::runtime_error("Unknown option "+arg);
+    }
+    if(a.travelerFilm&&!a.filmRate)throw std::runtime_error("--traveler needs --stream FPS");
+    if(app.options.detailDistance>0&&(a.path.empty()||!app.camera.thirdPerson))
+        throw std::runtime_error("--detail needs --shot PATH --third");
+    if(a.route&&!a.benchmark)throw std::runtime_error("--route needs --benchmark N");
+    if(a.profile&&!a.benchmark)throw std::runtime_error("--profile needs --benchmark N");
+    if(!explicitQuality&&(!a.path.empty()||a.filmRate)&&!a.benchmark)app.options.quality=Quality::Native;
+    if(!std::isfinite(app.clock.hour)||app.clock.hour<0)throw std::runtime_error("Invalid hour");
+    bool tour=app.camera.tour;
+    app.camera.jump(a.view);app.landmark=a.view;
+    if(tour){app.camera.tour=true;app.camera.cruise(0);}
+    app.options.air.drift=app.options.air.direction()*app.options.air.speed()*app.time;
+    return a;
+}
+void locate(const char* path){
+    fs::path dir=fs::absolute(path).parent_path();
+#ifdef _WIN32
+    wchar_t full[32768];
+    DWORD count=GetModuleFileNameW(nullptr,full,32768);
+    if(count&&count<32768)dir=fs::path(full).parent_path();
+#endif
+    for(const auto& p:{dir,dir.parent_path(),fs::current_path(),fs::u8path(ZH_ROOT)}){
+        if(fs::exists(p/"shaders/scene.frag")&&fs::exists(p/"assets/surface.png")){
+            fs::current_path(p);return;
+        }
+    }
+    throw std::runtime_error("Cannot find assets and shaders. Keep both folders next to the executable.");
+}
+std::string stamp(){
+    auto now=std::time(nullptr);
+    std::ostringstream s;
+    s<<"screenshots/Zhenhe-"<<std::put_time(std::localtime(&now),"%Y%m%d-%H%M%S");
+    auto path=s.str()+".png";
+    for(int i=1;fs::exists(path);++i)path=s.str()+"-"+std::to_string(i)+".png";
+    return path;
+}
+void checkGL(){
+    auto err=glGetError();
+    if(err!=GL_NO_ERROR)throw std::runtime_error("OpenGL error "+std::to_string(err));
+}
+std::vector<unsigned char> validateFrame(int w,int h){
+    glFinish();checkGL();
+    std::vector<unsigned char> pixels(size_t(w)*h*4);
+    glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+    int lo=255,hi=0;
+    for(size_t i=0;i<pixels.size();i+=4){
+        int g=(pixels[i]+pixels[i+1]+pixels[i+2])/3;
+        lo=std::min(lo,g);hi=std::max(hi,g);
+    }
+    if(hi-lo<12)throw std::runtime_error("Empty color buffer");
+    return pixels;
+}
+void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,const World& w){
+    glfwSwapInterval(0);
+    int width,height;
+    glfwGetFramebufferSize(window,&width,&height);
+    auto frame=[&]{
+        renderer.draw(app.camera,app.clock,app.options,app.time,width,height);
+        if(a.showUI)drawUI(app,w,renderer.triangles());
+    };
+    if(a.filmRate){
+        app.travel.centerDot=false;
+#ifdef _WIN32
+        _setmode(_fileno(stdout),_O_BINARY);
+#endif
+        glPixelStorei(GL_PACK_ALIGNMENT,1);
+        glBindFramebuffer(GL_FRAMEBUFFER,0);
+        glReadBuffer(GL_BACK);
+        std::vector<unsigned char> rgb(size_t(width)*height*3);
+        app.recording=true;
+        int duration=a.travelerFilm?travelerSeconds:showcaseSeconds;
+        auto sequence=a.travelerFilm?travelerReel:showcase;
+        for(int i=0;i<duration*a.filmRate;i++){
+            float t=float(i)/a.filmRate;
+            if(sequence(app,w,t,1.f/a.filmRate)>.14f)
+                throw std::runtime_error("Blocked path at "+std::to_string(t));
+            app.hud=t<37.f||t>=44.f;
+            frame();
+            glReadPixels(0,0,width,height,GL_RGB,GL_UNSIGNED_BYTE,rgb.data());
+            checkGL();
+            if(std::fwrite(rgb.data(),1,rgb.size(),stdout)!=rgb.size())
+                throw std::runtime_error("Video pipe closed");
+            glfwPollEvents();
+        }
+        return;
+    }
+    if(a.smoke){
+        for(int i=0;i<13;i++){
+            app.camera.jump(i%views.size());app.options.debug=i<=5?0:i-6;
+            app.options.air.choose(i%4,true);
+            app.clock.hour=fmodf(i*5.43f+1,24.f);app.clock.season=float(i%4);
+            app.options.style=i%4;app.options.outline=i==1;
+            frame();validateFrame(width,height);
+        }
+        app.options={};app.options.shadow=false;app.options.reflection=false;
+        frame();validateFrame(width,height);
+        if(!a.showUI){
+            // The two-part shadow update must give the same finished frame
+            // as a full redraw with the same camera, sun and animated geometry.
+            app.camera.jump(startView);app.clock.hour=14;app.clock.season=0;
+            app.options={};app.options.air.wind=2.8f;
+            app.options.temporal=false; // Compare the same subpixel sample.
+            app.time=4.f;frame();
+            app.time+=.1f;frame();frame();
+            auto split=validateFrame(width,height);
+            app.options.shadow=false;frame();
+            auto unlit=validateFrame(width,height);
+            app.options.shadow=true;frame();
+            auto full=validateFrame(width,height);
+            size_t changed=0,errors=0;
+            for(size_t j=0;j<full.size();j++){
+                changed+=std::abs(full[j]-unlit[j])>4;
+                errors+=std::abs(full[j]-split[j])>2;
+            }
+            std::cout<<"Shadow check: "<<changed<<" affected channels, "<<errors<<" mismatches\n";
+            if(changed<100||errors>full.size()/10000)
+                throw std::runtime_error("Shadow update mismatch");
+            // Alternate between a wet street, a view away from the river
+            // and a river view again, including an upscale on the fast preset.
+            app.options.air.choose(3,true);
+            for(Quality quality:{Quality::Fast,Quality::Native,Quality::Balanced}){
+                app.options.quality=quality;
+                for(float yaw:{-60.f,90.f,-80.f}){
+                    app.camera.yaw=yaw;app.time+=.09f;frame();validateFrame(width,height);
+                }
+            }
+            // Walk along the street under several lenses. Exercise
+            // both cuts and moving frames with temporal history enabled.
+            app.options.temporal=true;
+            app.camera.jump(startView);app.options.air.choose(0,true);
+            for(int style:{0,1,2,3,0}){
+                app.options.style=style;
+                app.camera.perspective(w,true);
+                for(int i=0;i<5;i++){
+                    app.camera.move(w,{0,0,1},.038f);app.time+=1.f/60;frame();
+                }
+                auto avatar=validateFrame(width,height);
+                app.camera.perspective(w,false);
+                app.time+=1.f/60;frame();
+                auto eye=validateFrame(width,height);
+                size_t different=0;
+                for(size_t j=0;j<eye.size();j+=4)different+=std::abs(eye[j]-avatar[j])>12;
+                if(different<eye.size()/32)throw std::runtime_error("Unchanged perspective");
+            }
+            // Include the moving eyelids as well as finger curl and foot locks.
+            app.camera.jump(startView);app.time+=.03f;frame();
+            for(int i=0;i<12;i++){app.time+=.243f;frame();}
+            renderer.checkSkinning();
+            // Verify the downward first-person view against an identical
+            // clean frame. No shadow or temporal history can mask a bad cut.
+            app.camera.jump(startView);app.camera.pitch=-79.f;
+            app.options.temporal=false;app.options.shadow=false;
+            app.options.firstBody=false;app.time+=.04f;frame();
+            auto clear=validateFrame(width,height);
+            app.options.firstBody=true;frame();
+            auto visible=validateFrame(width,height);
+            size_t lower=0,upper=0;
+            for(size_t i=0;i<clear.size();i+=4){
+                int delta=0;
+                for(int k=0;k<3;k++)delta+=std::abs(visible[i+k]-clear[i+k]);
+                if(delta>40)(i<clear.size()/2?lower:upper)++;
+            }
+            std::cout<<"First person changed pixels below / above centre: "<<lower<<" / "<<upper<<"\n";
+            if(lower<size_t(width)*height/32||upper>lower/3)
+                throw std::runtime_error("First person body framing");
+            // Read actual visible leather under the eaves in both cameras.
+            // This tests the final tone-mapped output, not just CPU vertices.
+            app.options.quality=Quality::Native;
+            app.options.style=0;app.options.temporal=true;app.options.shadow=true;
+            app.clock.season=app.clock.seasonTarget=1;
+            for(bool night:{false,true})for(bool third:{true,false}){
+                app.camera.jump(startView);
+                app.camera.perspective(w,third);
+                vec2 path(5.36f,16.91f);
+                app.camera.eye={path.x,ground(path)+eyeHeight,path.y};
+                app.camera.bodyYaw=app.camera.yaw=0;
+                app.camera.pitch=third?-9.f:-79.f;
+                app.clock.hour=night?23.3f:14.f;
+                app.options.air.choose(night?3:0,true);
+                app.time+=.12f;frame();
+                size_t covered=0,lit=0;
+                for(int step=1;step<=21;step++){
+                    app.camera.move(w,{0,0,1},2.15f/60);
+                    app.time+=1.f/60;frame();
+                    if(step%7)continue;
+                    auto visible=validateFrame(width,height);
+                    renderer.checkSkinning();
+                    auto tags=renderer.surfaceTags();
+                    size_t here=0;
+                    for(size_t i=0;i<tags.size();i++){
+                        if(tags[i]!=199)continue; // boot leather below the ankle
+                        ++here;
+                        if(visible[4*i]>74&&visible[4*i+1]>37)++lit;
+                    }
+                    if(third&&here<std::max<size_t>(5,size_t(width)*height/12500))
+                        throw std::runtime_error("Boot silhouette vanished while walking");
+                    covered+=here;
+                }
+                std::cout<<(third?"Follow":"Eye")<<(night?" wet night":" in shade")
+                         <<" boot pixels lit / visible: "<<lit<<" / "<<covered<<"\n";
+                if(covered<size_t(width)*height/5000||lit*3<covered*2)
+                    throw std::runtime_error("Walking boots lost in shadow");
+            }
+            app.camera.perspective(w,false);
+            app.camera.jump(7);app.options.air.choose(3,true);
+            app.options.aperture=.51f;
+            for(int i:{0,2,1,0}){
+                app.options.style=i;app.time+=1.f/30;frame();validateFrame(width,height);
+            }
+        }
+        std::cout<<"Smoke checks passed\n";return;
+    }
+    if(a.walkSeconds>0){
+        constexpr float dt=1.f/60;
+        frame();
+        for(int i=0;i<int(std::round(a.walkSeconds*60));i++){
+            app.camera.move(w,{0,0,1},dt*app.travel.walkSpeed);
+            app.time+=dt;app.clock.tick(dt);app.options.air.tick(dt);
+            frame();
+        }
+    }
+    if(a.benchmark){
+        // Repeatable camera path, independent of the player's chosen movement speed.
+        // Block only in the benchmark so that percentiles include GPU execution.
+        auto pose=[&](int i){
+            if(!a.route)return;
+            float u=float(i)/a.frames;
+            float z=18.55f-14.5f*u;
+            app.camera.eye={4.91f,ground({4.91f,z})+eyeHeight,z};
+            app.camera.bodyYaw=0;
+            app.camera.yaw=-7.f-67.f*sq(sinf(u*2*PI));
+            app.camera.pitch=-3.f-6.f*sinf(u*4*PI);
+            app.camera.fov=72.f;
+        };
+        pose(0);
+        for(int i=0;i<12;i++)frame();
+        std::vector<double> samples;
+        samples.reserve(a.frames);
+        glFinish();
+        if(a.profile)renderer.profile(true);
+        double start=glfwGetTime();
+        for(int i=0;i<a.frames;i++){
+            double before=glfwGetTime();
+            constexpr float dt=1.f/60;
+            app.time+=dt;app.clock.tick(dt);app.options.air.tick(dt);
+            pose(i);
+            frame();glfwSwapBuffers(window);glFinish();
+            samples.push_back(1000*(glfwGetTime()-before));
+        }
+        double elapsed=glfwGetTime()-start;
+        if(a.profile)renderer.profile(false);
+        std::sort(samples.begin(),samples.end());
+        auto percentile=[&](int p){return samples[(a.frames*p+99)/100-1];};
+        std::cout<<std::fixed<<std::setprecision(2)<<a.frames/elapsed<<" fps, "
+                 <<elapsed*1000/a.frames<<" ms, p50 "<<percentile(50)<<" ms, p95 "
+                 <<percentile(95)<<" ms, p99 "<<percentile(99)<<" ms, >16.7 ms "
+                 <<std::count_if(samples.begin(),samples.end(),[](double d){return d>1000./60;})
+                 <<"/"<<a.frames<<"\n";
+    }
+    if(!a.path.empty()&&!a.benchmark&&app.options.style==0&&app.options.temporal&&
+       !app.options.debug&&app.options.quality!=Quality::Fast){
+        // At rest the live camera converges over eight frames. Give a single
+        // offscreen still exactly the same sequence at the requested time.
+        for(int i=0;i<7;i++)
+            renderer.draw(app.camera,app.clock,app.options,app.time,width,height);
+    }
+    frame();checkGL();
+    if(!a.path.empty())Renderer::capture(a.path,width,height);
+    std::cout<<width<<"x"<<height<<" main triangles "<<renderer.triangles()<<"\n";
+}
+void run(GLFWwindow* window,App& app,Renderer& renderer,const World& world){
+    Controls controls;
+    controls.attach(window);
+    setupUI(window);
+    // Compile the GL programs, allocate targets, draw the first scene and upload
+    // the font atlas before presenting a window that the player can interact with.
+    glfwSwapInterval(0);
+    int width,height;glfwGetFramebufferSize(window,&width,&height);
+    if(width>0&&height>0){
+        renderer.draw(app.camera,app.clock,app.options,app.time,width,height);
+        drawUI(app,world,renderer.triangles());
+        glFinish();checkGL();
+    }
+    controls.show(window,app);
+    glfwSwapBuffers(window);
+    glfwSwapInterval(1);
+    double last=glfwGetTime(),sample=last;
+    int count=0;
+    while(!glfwWindowShouldClose(window)){
+        glfwPollEvents();
+        double now=glfwGetTime();
+        float dt=float(std::min(.12,now-last));last=now;
+        glfwGetFramebufferSize(window,&width,&height);
+        if(width<=0||height<=0||glfwGetWindowAttrib(window,GLFW_ICONIFIED)){
+            glfwWaitEventsTimeout(.15);
+            sample=last=glfwGetTime();count=0;
+            continue;
+        }
+        controls.update(window,app,world,dt);
+        glfwGetFramebufferSize(window,&width,&height);
+        if(width<=0||height<=0)continue;
+        app.clock.tick(dt);app.options.air.tick(dt);app.time+=dt;app.noticeLife-=dt;
+        if(++count>=5&&now-sample>=.55){
+            app.fps=float(count/(now-sample));sample=now;count=0;
+        }
+        renderer.draw(app.camera,app.clock,app.options,app.time,width,height);
+        if(app.save){
+            app.save=false;
+            try{
+                auto path=stamp();Renderer::capture(path,width,height);
+                app.notify("已保存至 "+path);
+            }catch(const std::exception& e){
+                std::cerr<<e.what()<<"\n";app.notify("截图失败，请检查目录权限");
+            }
+        }
+        drawUI(app,world,renderer.triangles());
+        controls.syncCursor(window,app);
+        glfwSwapBuffers(window);
+        if(!app.focused)glfwWaitEventsTimeout(.05);
+    }
+    shutdownUI();
+    controls.detach(window);
+}
+}
+int main(int argc,char** argv){
+    bool hidden=argc>1;
+    try{
+        App app;
+        Args a=arguments(argc,argv,app);hidden=a.hidden;
+#ifdef _WIN32
+        DWORD ids[2];
+        if(!hidden&&GetConsoleProcessList(ids,2)==1)FreeConsole();
+#endif
+        locate(argv[0]);
+        glfwSetErrorCallback([](int code,const char* m){std::cerr<<code<<" "<<m<<"\n";});
+        if(!glfwInit())throw std::runtime_error("GLFW initialization failed");
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,4);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,1);
+        glfwWindowHint(GLFW_OPENGL_PROFILE,GLFW_OPENGL_CORE_PROFILE);
+        glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT,GL_TRUE);
+        glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE);
+        glfwWindowHint(GLFW_FOCUS_ON_SHOW,GLFW_TRUE);
+        int x=0,y=0;
+        if(!a.hidden){
+            int w,h;glfwGetMonitorWorkarea(glfwGetPrimaryMonitor(),&x,&y,&w,&h);
+            float scale=std::min({1.f,.94f*w/a.w,.9f*h/a.h});
+            a.w=int(a.w*scale);a.h=int(a.h*scale);x+=(w-a.w)/2;y+=(h-a.h)/2;
+        }
+        auto window=glfwCreateWindow(a.w,a.h,u8"枕河 · 四时  |  Zhenhe",nullptr,nullptr);
+        if(!window)throw std::runtime_error("OpenGL 4.1 Core is required");
+        if(!a.hidden){glfwSetWindowPos(window,x,y);glfwSetWindowSizeLimits(window,760,480,GLFW_DONT_CARE,GLFW_DONT_CARE);}
+        glfwMakeContextCurrent(window);
+        if(!gladLoadGL((GLADloadfunc)glfwGetProcAddress))throw std::runtime_error("GLAD could not load OpenGL");
+        std::cerr<<"OpenGL "<<glGetString(GL_VERSION)<<" / "<<glGetString(GL_RENDERER)<<"\n";
+        {
+            World world;world.build(a.model);
+            if(a.customPosition){
+                glm::vec2 p=world.nearestPath(glm::vec2(a.pose));
+                app.camera.eye={p.x,ground(p)+eyeHeight,p.y};
+                app.camera.bodyYaw=app.camera.yaw=a.pose.z;
+                app.camera.pitch=glm::clamp(a.pose.w,-pitchLimit,pitchLimit);
+                app.camera.fly=app.camera.tour=false;
+            }
+            if(a.facing)app.camera.bodyYaw=a.heading;
+            if(a.inspect)app.camera.inspect();
+            Renderer renderer(world);checkGL();
+            if(a.hidden){
+                if(a.filmRate)a.showUI=!a.travelerFilm;
+                if(a.showUI)setupUI(window);
+                offscreen(window,a,app,renderer,world);
+                if(a.showUI)shutdownUI();
+            }else run(window,app,renderer,world);
+        }
+        glfwDestroyWindow(window);glfwTerminate();
+        return 0;
+    }catch(const std::exception& e){
+        std::cerr<<e.what()<<"\n";
+        std::ofstream("Zhenhe-error.log")<<e.what()<<"\n";
+#ifdef _WIN32
+        if(!hidden)MessageBoxA(nullptr,e.what(),"Zhenhe",MB_ICONERROR);
+#else
+        (void)hidden;
+#endif
+        glfwTerminate();return 1;
+    }
+}
+

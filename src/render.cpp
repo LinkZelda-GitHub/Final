@@ -1,0 +1,1159 @@
+#include "render.hpp"
+#include "camera_rig.hpp"
+#include "traveler.hpp"
+#include "photometry.hpp"
+#include "reflection_bounds.hpp"
+#include <glad/gl.h>
+#include <glm/gtc/type_ptr.hpp>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <algorithm>
+#include <stb_image.h>
+#include <stb_image_write.h>
+#include <filesystem>
+
+namespace zh {
+namespace {
+// Disabled in normal play. Read the preceding benchmark frame only after
+// --benchmark's existing fence, avoiding a CPU/GPU sync between passes.
+struct Timing {
+    enum Stage { Start, Prepare, ShadowMaps, Reflections, Opaque, Sprites, Glow, Ink, Finish, Count };
+    GLuint stamps[Count]{};
+    double total[Count]{};
+    unsigned frames=0;
+    bool active=false,ready=false;
+    void collect(){
+        if(!ready)return;
+        GLuint64 previous=0;
+        for(int i=0;i<Count;i++){
+            GLuint64 t;
+            glGetQueryObjectui64v(stamps[i],GL_QUERY_RESULT,&t);
+            if(i&&t>=previous)total[i]+=double(t-previous)*.000001;
+            previous=t;
+        }
+        ready=false;frames++;
+    }
+    void mark(Stage stage){
+        if(!active)return;
+        if(stage==Start)collect();
+        glQueryCounter(stamps[stage],GL_TIMESTAMP);
+        if(stage==Finish)ready=true;
+    }
+    void enable(bool value){
+        if(active==value)return;
+        if(value){
+            glGenQueries(Count,stamps);
+            std::fill_n(total,int(Count),0.);
+            frames=0;
+        }else{
+            collect();
+            glDeleteQueries(Count,stamps);
+            const char* labels[]={"start","prepare","shadows","mirrors","town","water_sky_fx","glow","ink","post"};
+            if(frames){
+                std::cout<<"GPU ms over "<<frames<<" frames";
+                for(int i=1;i<Count;i++)std::cout<<" "<<labels[i]<<"="<<total[i]/frames;
+                std::cout<<"\n";
+            }
+        }
+        active=value;
+    }
+    ~Timing(){if(active)glDeleteQueries(Count,stamps);}
+};
+std::string source(const std::string& name,int depth=0){
+    std::ifstream file("shaders/"+name);
+    if(!file||depth>8)throw std::runtime_error("Cannot read shader "+name);
+    std::string out,line;
+    while(std::getline(file,line)){
+        if(line.compare(0,10,"#include \"")==0)
+            out+=source(line.substr(10,line.find('"',10)-10),depth+1);
+        else out+=line+"\n";
+    }
+    return out;
+}
+struct Program {
+    GLuint id;
+    GLint kind,weather,axis;
+    Program(const char* vertex,const char* fragment,const char* variant=nullptr){
+        id=glCreateProgram();
+        auto attach=[&](GLenum type,const std::string& path){
+            GLuint sh=glCreateShader(type);
+            std::string src=source(path);
+            // GLSL requires #version first. Specialize both stages so the
+            // linker can drop unused varyings as well as fragment work.
+            if(variant)src.insert(src.find('\n')+1,std::string("#define ")+variant+"\n");
+            const char* code=src.c_str();
+            glShaderSource(sh,1,&code,nullptr);
+            glCompileShader(sh);
+            GLint ok;
+            glGetShaderiv(sh,GL_COMPILE_STATUS,&ok);
+            if(!ok){
+                char log[8192]={};
+                glGetShaderInfoLog(sh,sizeof(log),nullptr,log);
+                throw std::runtime_error(path+"\n"+log);
+            }
+            glAttachShader(id,sh);
+            glDeleteShader(sh);
+        };
+        attach(GL_VERTEX_SHADER,vertex);
+        if(fragment)attach(GL_FRAGMENT_SHADER,fragment);
+        else{
+            const char* fields[]={"posedPosition","posedNormal"};
+            glTransformFeedbackVaryings(id,2,fields,GL_INTERLEAVED_ATTRIBS);
+        }
+        glLinkProgram(id);
+        GLint ok;
+        glGetProgramiv(id,GL_LINK_STATUS,&ok);
+        if(!ok){
+            char log[8192]={};glGetProgramInfoLog(id,sizeof(log),nullptr,log);
+            throw std::runtime_error(std::string(vertex)+" / "+(fragment?fragment:"feedback")+"\n"+log);
+        }
+        GLuint block=glGetUniformBlockIndex(id,"FrameData");
+        if(block!=GL_INVALID_INDEX)glUniformBlockBinding(id,block,0);
+        use();
+        kind=glGetUniformLocation(id,"kind");
+        weather=glGetUniformLocation(id,"weather");
+        axis=glGetUniformLocation(id,"axis");
+        const char* samplers[]={"surface","brush","irradiance","shadowMap","reflectionMap",
+                                "colorMap","normalMap","depthMap","bloomMap","rawShadow","groundMap",
+                                "coverMap","puddleMap"};
+        for(int i=0;i<13;i++)glUniform1i(glGetUniformLocation(id,samplers[i]),i);
+        glUniform1i(glGetUniformLocation(id,"actorShadow"),13);
+        glUniform1i(glGetUniformLocation(id,"pondMap"),7);
+        glUniform1i(glGetUniformLocation(id,"inkMap"),13);
+        glUniform1i(glGetUniformLocation(id,"historyImage"),13);
+        glUniform1i(glGetUniformLocation(id,"materialMaps"),14);
+        glUniform1i(glGetUniformLocation(id,"skyMaps"),15);
+        glUniform1i(glGetUniformLocation(id,"hemisphere"),9);
+        glUniform1i(glGetUniformLocation(id,"skyTransfer"),4);
+        glUniform1i(glGetUniformLocation(id,"facadeColor"),5);
+        glUniform1i(glGetUniformLocation(id,"facadeDepth"),6);
+    }
+    ~Program(){glDeleteProgram(id);}
+    void use() const {glUseProgram(id);}
+};
+void bind(int slot,GLuint tex,GLenum dim=GL_TEXTURE_2D){
+    glActiveTexture(GL_TEXTURE0+slot);glBindTexture(dim,tex);
+}
+GLuint png(const char* filename,int channels,GLenum wrap){
+    int w,h,c;
+    auto pixels=stbi_load(filename,&w,&h,&c,channels);
+    if(!pixels)throw std::runtime_error(std::string(filename)+" "+stbi_failure_reason());
+    GLuint id;glGenTextures(1,&id);bind(0,id);
+    glTexImage2D(GL_TEXTURE_2D,0,channels==1?GL_R8:GL_RGBA8,w,h,0,
+                 channels==1?GL_RED:GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    for(auto axis:{GL_TEXTURE_WRAP_S,GL_TEXTURE_WRAP_T})glTexParameteri(GL_TEXTURE_2D,axis,wrap);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    stbi_image_free(pixels);
+    return id;
+}
+GLuint bakeLights(const std::vector<Light>& lights){
+    // A stationary irradiance volume. Daylight controls the intensity at runtime.
+    constexpr int W=192,H=48,D=352;
+    vec3 step=vec3(58,14,112)/vec3(W,H,D),start=vec3(-29,-1,-56)+.5f*step;
+    std::vector<vec4> field(W*H*D,vec4(0));
+    for(auto& lamp:lights){
+        float reach=lamp.size*5.9f;
+        glm::ivec3 lo=glm::max(glm::ivec3(0),glm::ivec3((lamp.p-reach-start)/step));
+        glm::ivec3 hi=glm::min(glm::ivec3(W-1,H-1,D-1),glm::ivec3((lamp.p+reach-start)/step)+1);
+        for(int z=lo.z;z<=hi.z;z++)for(int y=lo.y;y<=hi.y;y++)for(int x=lo.x;x<=hi.x;x++){
+            vec3 d=start+vec3(x,y,z)*step-lamp.p;
+            float r2=glm::dot(d,d)/sq(lamp.size);
+            if(r2>=34.f)continue;
+            float power=1.69f*sq(1-r2/34.f)/(1+1.05f*r2);
+            field[(z*H+y)*W+x]+=power*vec4(1.f,-d/std::sqrt(glm::dot(d,d)+.04f));
+        }
+    }
+    GLuint tex;
+    glGenTextures(1,&tex);bind(2,tex,GL_TEXTURE_3D);
+    glTexImage3D(GL_TEXTURE_3D,0,GL_RGBA16F,W,H,D,0,GL_RGBA,GL_FLOAT,field.data());
+    for(auto p:{GL_TEXTURE_WRAP_S,GL_TEXTURE_WRAP_T,GL_TEXTURE_WRAP_R})
+        glTexParameteri(GL_TEXTURE_3D,p,GL_CLAMP_TO_BORDER);
+    glTexParameteri(GL_TEXTURE_3D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_3D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    return tex;
+}
+// Ground proximity for the contact darkening under shop fronts, trees and moored boats.
+GLuint bakeGround(const World& world){
+    constexpr int W=512,H=1024;
+    std::vector<vec2> field(W*H,vec2(0));
+    auto draw=[&](const Obstacle& o,int channel){
+        float r=glm::length(o.half)+2.1f;
+        glm::ivec2 center=glm::ivec2(glm::round(o.center*10.f))+glm::ivec2(W/2,H/2);
+        int size=int(ceilf(r*10));
+        for(int y=std::max(0,center.y-size);y<std::min(H,center.y+size);y++)
+        for(int x=std::max(0,center.x-size);x<std::min(W,center.x+size);x++){
+            vec2 p=.1f*vec2(x-W/2+.5f,y-H/2+.5f)-o.center;
+            vec2 q=glm::abs(vec2(o.c*p.x-o.s*p.y,o.s*p.x+o.c*p.y));
+            if(channel==1)q.x+=.18f*sq(q.y/o.half.y);
+            vec2 delta=q-o.half;
+            float d=glm::length(glm::max(delta,vec2(0)))+std::min(0.f,std::max(delta.x,delta.y));
+            float v=channel==1?1.f-glm::smoothstep(-.3f,.61f,d):
+                .68f*expf(-std::max(0.f,d)*7.6f)+.32f*expf(-std::max(0.f,d)*1.47f);
+            auto& cell=field[y*W+x][channel];
+            cell=std::max(cell,v);
+        }
+    };
+    for(auto& o:world.walls)draw(o,0);
+    for(auto& o:world.hulls)draw(o,1);
+    GLuint tex;
+    glGenTextures(1,&tex);bind(10,tex);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RG8,W,H,0,GL_RG,GL_FLOAT,field.data());
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    return tex;
+}
+struct Target {
+    GLuint id=0,color=0,normal=0,depth=0;
+    int w=0,h=0;
+    enum Type { Shadow,Reflect,Scene,GlowBuffer,Resolve };
+    Target(){glGenFramebuffers(1,&id);}
+    ~Target(){clear();glDeleteFramebuffers(1,&id);}
+    void clear(){
+        for(GLuint t:{color,normal,depth})if(t)glDeleteTextures(1,&t);
+        color=normal=depth=0;
+    }
+    void resize(int width,int height,Type type){
+        width=std::max(1,width);height=std::max(1,height);
+        if(width==w&&height==h)return;
+        clear();w=width;h=height;use();
+        auto add=[&](GLuint& tex,GLenum attach,GLenum format,int filter){
+            bool isDepth=attach==GL_DEPTH_ATTACHMENT;
+            glGenTextures(1,&tex);
+            bind(0,tex);
+            glTexImage2D(GL_TEXTURE_2D,0,format,w,h,0,isDepth?GL_DEPTH_COMPONENT:GL_RGBA,
+                         isDepth?GL_UNSIGNED_INT:GL_FLOAT,nullptr);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,filter);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,filter);
+            for(auto p:{GL_TEXTURE_WRAP_S,GL_TEXTURE_WRAP_T})
+                glTexParameteri(GL_TEXTURE_2D,p,GL_CLAMP_TO_EDGE);
+            glFramebufferTexture2D(GL_FRAMEBUFFER,attach,GL_TEXTURE_2D,tex,0);
+        };
+        if(type!=Shadow)add(color,GL_COLOR_ATTACHMENT0,type==Resolve?GL_RGBA8:GL_RGBA16F,GL_LINEAR);
+        if(type==Scene){
+            add(normal,GL_COLOR_ATTACHMENT1,GL_RGBA8,GL_NEAREST);
+            const GLenum outputs[]={GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1};
+            glDrawBuffers(2,outputs);
+        }
+        if(type!=GlowBuffer&&type!=Resolve)
+            add(depth,GL_DEPTH_ATTACHMENT,GL_DEPTH_COMPONENT24,type==Shadow?GL_LINEAR:GL_NEAREST);
+        if(type==Shadow){glDrawBuffer(GL_NONE);glReadBuffer(GL_NONE);}
+        if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)
+            throw std::runtime_error("Incomplete framebuffer");
+    }
+    void use() const {glBindFramebuffer(GL_FRAMEBUFFER,id);glViewport(0,0,w,h);}
+};
+void attr(GLuint index,int size,size_t stride,size_t offset,bool instanced=false){
+    glEnableVertexAttribArray(index);
+    glVertexAttribPointer(index,size,GL_FLOAT,GL_FALSE,GLsizei(stride),reinterpret_cast<const void*>(offset));
+    if(instanced)glVertexAttribDivisor(index,1);
+}
+GLuint upload(GLenum target,const void* data,size_t bytes){
+    GLuint id;glGenBuffers(1,&id);glBindBuffer(target,id);
+    glBufferData(target,bytes,data,GL_STATIC_DRAW);
+    return id;
+}
+struct Geometry {
+    GLuint vbo,ebo;
+    GLsizei count;
+    Geometry(const Mesh& m){
+        count=GLsizei(m.idx.size());
+        vbo=upload(GL_ARRAY_BUFFER,m.v.data(),m.v.size()*sizeof(Vertex));
+        ebo=upload(GL_ELEMENT_ARRAY_BUFFER,m.idx.data(),m.idx.size()*sizeof(uint32_t));
+    }
+    ~Geometry(){glDeleteBuffers(1,&vbo);glDeleteBuffers(1,&ebo);}
+};
+struct Frustum {
+    std::array<vec4,6> planes;
+    explicit Frustum(const mat4& vp,ReflectionRegion crop={}){
+        auto m=glm::transpose(vp);
+        vec2 lo=crop.lo*2.f-1.f,hi=crop.hi*2.f-1.f;
+        planes={m[0]-lo.x*m[3],hi.x*m[3]-m[0],m[1]-lo.y*m[3],hi.y*m[3]-m[1],m[3]+m[2],m[3]-m[2]};
+    }
+    bool sees(vec3 center,vec3 extents)const{
+        for(vec4 p:planes)
+            if(glm::dot(vec3(p),center)+p.w+glm::dot(glm::abs(vec3(p)),extents)<0)return false;
+        return true;
+    }
+};
+struct Batch {
+    GLuint vao,instances,alternateVao=0,detailEbo=0;
+    int count,n,kind,alternateCount=0;
+    vec3 center,extents;
+    Batch(const Geometry& g,const Mesh& m,const Instance* ptr,int size,int mode,const Geometry* alternate=nullptr,
+          const std::vector<uint32_t>* proxy=nullptr){
+        kind=mode;count=g.count;n=size;
+        instances=upload(GL_ARRAY_BUFFER,ptr,n*sizeof(Instance));
+        auto layout=[&](const Geometry& geometry,GLuint elements=0){
+            GLuint id;
+            glGenVertexArrays(1,&id);glBindVertexArray(id);
+            glBindBuffer(GL_ARRAY_BUFFER,geometry.vbo);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,elements?elements:geometry.ebo);
+            attr(0,3,sizeof(Vertex),offsetof(Vertex,p));attr(1,3,sizeof(Vertex),offsetof(Vertex,n));
+            attr(2,2,sizeof(Vertex),offsetof(Vertex,uv));attr(3,4,sizeof(Vertex),offsetof(Vertex,tint));
+            attr(9,3,sizeof(Vertex),offsetof(Vertex,hook));
+            glBindBuffer(GL_ARRAY_BUFFER,instances);
+            for(int i=0;i<4;i++)attr(4+i,4,sizeof(Instance),sizeof(vec4)*i,true);
+            attr(8,4,sizeof(Instance),offsetof(Instance,tint),true);
+            attr(10,4,sizeof(Instance),offsetof(Instance,hinge),true);
+            return id;
+        };
+        vao=layout(g);
+        if(alternate){alternateVao=layout(*alternate);alternateCount=alternate->count;}
+        if(proxy&&!proxy->empty()){
+            detailEbo=upload(GL_ARRAY_BUFFER,proxy->data(),proxy->size()*sizeof(uint32_t));
+            alternateVao=layout(g,detailEbo);
+            alternateCount=int(proxy->size());
+        }
+        vec3 lo(1e9),hi(-1e9);
+        if(mode<0){
+            for(auto& v:m.v){lo=glm::min(lo,v.p);hi=glm::max(hi,v.p);}
+            if(mode==-1){
+                // Preserve the order of the full mesh. In small reflections
+                // five strands keep the moving silhouette of each tassel.
+                // Omit the tiny knotted loops, but retain cloth awnings.
+                std::vector<uint32_t> coarse;
+                coarse.reserve(m.idx.size());
+                for(size_t i=0;i<m.idx.size();i+=3){
+                    const auto& v=m.v[m.idx[i]];
+                    int material=int(v.tint.w+.5f)%100;
+                    if(material==SilkFringe&&v.uv.x>=5.f)continue;
+                    if(material==Cloth&&v.hook.y>0.f&&glm::distance(v.p,m.v[m.idx[i+2]].p)<.035f)continue;
+                    coarse.insert(coarse.end(),m.idx.begin()+i,m.idx.begin()+i+3);
+                }
+                if(coarse.size()<m.idx.size()){
+                    // Bind via ARRAY_BUFFER to leave the full VAO intact.
+                    detailEbo=upload(GL_ARRAY_BUFFER,coarse.data(),coarse.size()*sizeof(uint32_t));
+                    alternateVao=layout(g,detailEbo);
+                    alternateCount=int(coarse.size());
+                }
+            }
+        }else{
+            for(int i=0;i<size;i++){
+                auto& t=ptr[i].model;
+                vec3 e=glm::abs(vec3(t[0]))+glm::abs(vec3(t[1]))+glm::abs(vec3(t[2]));
+                if(mode==Box)e*=.5f;
+                lo=glm::min(lo,vec3(t[3])-e);hi=glm::max(hi,vec3(t[3])+e);
+            }
+        }
+        center=(hi+lo)*.5f;extents=(hi-lo)*.5f+vec3(.45f);
+    }
+    ~Batch(){
+        glDeleteVertexArrays(1,&vao);
+        if(alternateVao)glDeleteVertexArrays(1,&alternateVao);
+        if(detailEbo)glDeleteBuffers(1,&detailEbo);
+        glDeleteBuffers(1,&instances);
+    }
+    size_t draw(bool useAlternate,int indexLimit=0)const{
+        bool other=useAlternate&&alternateVao;
+        int vertices=other?alternateCount:count;
+        if(indexLimit>0)vertices=std::min(indexLimit,vertices);
+        glBindVertexArray(other?alternateVao:vao);
+        glDrawElementsInstanced(GL_TRIANGLES,vertices,GL_UNSIGNED_INT,nullptr,n);
+        return size_t(vertices)*n/3;
+    }
+};
+// OpenGL 4.1 transform feedback skins the figure once, before shadows.
+// UVs and colours stay in the static geometry. Both VAOs read their
+// positions and normals from a shared output stream on the GPU.
+struct SkinStream {
+    struct Posed {vec3 p,n;};
+    static_assert(sizeof(Posed)==6*sizeof(float));
+    Program program{"skin.vert",nullptr};
+    GLuint sourceVao,input,output;
+    GLint joints,expression;
+    GLsizei count;
+    SkinStream(const Traveler& traveler,const Batch& batch){
+        joints=glGetUniformLocation(program.id,"joint[0]");
+        expression=glGetUniformLocation(program.id,"expression");
+        if(joints<0||expression<0||glGetUniformLocation(program.id,"joint[23]")<0)
+            throw std::runtime_error("Incomplete skin palette");
+        using V=Traveler::SkinVertex;
+        auto rest=traveler.skinVertices();
+        count=GLsizei(rest.size());
+        glGenVertexArrays(1,&sourceVao);
+        glBindVertexArray(sourceVao);
+        input=upload(GL_ARRAY_BUFFER,rest.data(),rest.size()*sizeof(V));
+        attr(0,3,sizeof(V),offsetof(V,position));
+        attr(1,3,sizeof(V),offsetof(V,normal));
+        attr(2,4,sizeof(V),offsetof(V,weights));
+        attr(3,3,sizeof(V),offsetof(V,shift));
+        attr(4,3,sizeof(V),offsetof(V,turn));
+        glGenBuffers(1,&output);
+        glBindBuffer(GL_ARRAY_BUFFER,output);
+        glBufferData(GL_ARRAY_BUFFER,rest.size()*sizeof(Posed),nullptr,GL_DYNAMIC_COPY);
+        for(GLuint vao:{batch.vao,batch.alternateVao})if(vao){
+            glBindVertexArray(vao);
+            attr(0,3,sizeof(Posed),offsetof(Posed,p));
+            attr(1,3,sizeof(Posed),offsetof(Posed,n));
+        }
+        glBindVertexArray(0);
+    }
+    ~SkinStream(){
+        glDeleteBuffers(1,&input);
+        glDeleteBuffers(1,&output);
+        glDeleteVertexArrays(1,&sourceVao);
+    }
+    void apply(const Traveler::Palette& pose)const{
+        program.use();
+        glUniformMatrix4fv(joints,GLsizei(pose.joints.size()),GL_FALSE,glm::value_ptr(pose.joints[0]));
+        glUniform2fv(expression,1,glm::value_ptr(pose.expression));
+        glBindVertexArray(sourceVao);
+        glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER,0,output);
+        glEnable(GL_RASTERIZER_DISCARD);
+        glBeginTransformFeedback(GL_POINTS);
+        glDrawArrays(GL_POINTS,0,count);
+        glEndTransformFeedback();
+        glDisable(GL_RASTERIZER_DISCARD);
+        glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER,0,0);
+        glBindVertexArray(0);
+    }
+    void validate(const Traveler& traveler)const{
+        std::vector<Posed> actual(count);
+        glBindBuffer(GL_COPY_READ_BUFFER,output);
+        glGetBufferSubData(GL_COPY_READ_BUFFER,0,count*sizeof(Posed),actual.data());
+        glBindBuffer(GL_COPY_READ_BUFFER,0);
+        const auto& reference=traveler.mesh().v;
+        if(reference.size()!=actual.size())throw std::runtime_error("Skin vertex count mismatch");
+        for(size_t i=0;i<actual.size();i++){
+            // Fused arithmetic and the placement of morph interpolation
+            // need not be bit identical. Allow 0.05 mm at the town limits.
+            if(!(glm::distance(actual[i].p,reference[i].p)<.00005f&&
+                 glm::distance(actual[i].n,reference[i].n)<.00008f))
+                throw std::runtime_error("Skin output mismatch at vertex "+std::to_string(i));
+        }
+    }
+};
+struct alignas(16) FrameData {
+    mat4 vp,inv,lightVP;
+    vec4 camera,sun,moon,key,sky,horizon,ambient,sunlight,season,settings,params,extra,screen,climate,flow;
+    glm::ivec4 modes;
+    vec4 artParams,playerInfo,viewParams;
+    mat4 actorVP;
+    vec4 leftSole,rightSole,reflectParams;
+    mat4 lampVP[2];
+    vec4 lampInfo[2],lampWeights;
+};
+struct Palette {
+    float hour;
+    unsigned sky,horizon,ambient,key;
+};
+vec3 lerp(unsigned a,unsigned b,float t){return glm::mix(rgb(a),rgb(b),t);}
+
+FrameData dataFor(const Camera& cam,const Clock& clock,const Options& opt,float time,int w,int h){
+    FrameData f{};
+    f.season=clock.weights();
+    float seasonal=f.season.y-f.season.w;
+    float hour=clock.hour,t=(hour-12)*PI/12;
+    vec3 sun=glm::normalize(vec3(-.044f*sinf(t)+.52f*cosf(t),.89f*cosf(t)+seasonal*.145f,
+                                  -.99f*sinf(t)+.095f*cosf(t)));
+    sun=glm::mat3(turn(glm::radians(opt.sunAngle)))*sun;
+    vec3 moon=glm::mat3(turn(glm::radians(opt.sunAngle)))*
+        glm::normalize(vec3(.37f*sinf(t+.35f),.17f-.42f*cosf(t),-.94f));
+    float day=glm::smoothstep(-.205f,.15f,sun.y);
+    float warm=1-glm::smoothstep(.01f,.49f,std::abs(sun.y));
+    float lamps=1-glm::smoothstep(-.12f,.28f,sun.y);
+    vec3 key=glm::mix(moon,sun,glm::smoothstep(.2f,.45f,day));
+    key.y=std::max(.16f,key.y);key=glm::normalize(key);
+    constexpr Palette palette[]={
+        {0,0x0b193c,0x527699,0x485889,0x6385b1},
+        {4.6f,0x152551,0x706898,0x525888,0x718abb},
+        {5.7f,0x5a6ea8,0xffb1a1,0x8181a3,0xffb089},
+        {6.65f,0x77afd5,0xffe3b0,0xb5b9c2,0xffd29c},
+        {9.5f,0x389bd4,0xfff5dc,0xb2c6d3,0xffebb9},
+        {13,0x298ad2,0xdaf6f6,0xb6cbdc,0xfff2d2},
+        {15.7f,0x439fd2,0xffefc2,0xbfbfcb,0xffda97},
+        {17.35f,0x628fc5,0xffc27e,0xb8a4b8,0xffae60},
+        {18.1f,0x575e9e,0xfb9079,0x897eaa,0xff9064},
+        {18.9f,0x273d7c,0xb98294,0x626697,0x728acf},
+        {20,0x10224e,0x55759e,0x4b5b8a,0x6288bc},
+        {24,0x0b193c,0x527699,0x485889,0x6385b1}};
+    float seasonHour=hour-seasonal*.66f*sinf(t);
+    int i=0;
+    while(i<10&&seasonHour>palette[i+1].hour)i++;
+    auto a=palette[i],b=palette[i+1];
+    float k=glm::smoothstep(a.hour,b.hour,seasonHour);
+    vec3 zenith=lerp(a.sky,b.sky,k),horizon=lerp(a.horizon,b.horizon,k);
+    vec3 ambient=lerp(a.ambient,b.ambient,k),direct=lerp(a.key,b.key,k);
+    float sunMix=glm::smoothstep(.18f,.5f,day);
+    direct*=glm::mix(.37f,.69f,sunMix)*(.25f+.75f*std::abs(sunMix*2-1));
+    const Weather& air=opt.air;
+    f.climate=vec4(air.cloud,air.rain,air.wet,0);
+    f.flow=vec4(air.direction(),air.drift);
+    vec3 bank=glm::mix(rgb(0x202c47),rgb(0xa2becb),day);
+    zenith=glm::mix(zenith,bank*.77f,air.cloud);
+    horizon=glm::mix(horizon,bank*1.17f,air.cloud*.84f);
+    ambient=glm::mix(ambient,glm::mix(rgb(0x475679),rgb(0xa5bace),day),air.cloud*.81f);
+    direct*=1-.9f*air.cloud;
+    lamps=std::min(1.f,lamps+.21f*air.rain);
+    f.camera=vec4(cam.eye,time);f.sun=vec4(sun,day);f.moon=vec4(moon,lamps);
+    f.key=vec4(key,warm);
+    f.sky=vec4(glm::mix(zenith,horizon,.17f*f.season.w),opt.haze*(1+.51f*air.cloud+1.29f*air.rain));
+    f.horizon=vec4(horizon,air.speed());
+    f.ambient=vec4(ambient,opt.exposure);f.sunlight=vec4(direct,opt.bloom);
+    const auto& art=opt.art[opt.style];
+    f.settings={art.edges,opt.style==2?opt.inkTint:art.strength,opt.reflection?1.f:0.f,opt.shadow?1.f:0.f};
+    f.params={.075f,244.f,hour,cam.fov};
+    f.extra={opt.ao?1.f:0.f,0,0,0};
+    f.screen={float(w),float(h),1.f/w,1.f/h};
+    f.modes={opt.style,opt.debug,0,int(opt.quality)};
+    f.artParams=opt.style==0?vec4(opt.skyFill,opt.aperture,opt.focus,0.f):
+                             vec4(art.edges,art.strength,art.softness,art.depth);
+    return f;
+}
+}
+
+struct Renderer::Impl {
+    Timing timing;
+    Program scene{"scene.vert","scene.frag"},shadow{"shadow.vert","shadow.frag"},
+        dapple{"shadow.vert","leaf_shadow.frag"},
+        physical{"scene.vert","photo.frag"},photoMirror{"scene.vert","photo.frag","SMALL_REFLECTION"},
+        photoActor{"scene.vert","photo.frag","TRAVELER"},
+        photoSky{"screen.vert","photo_sky.frag"},
+        photoLeaves{"photo_leaf.vert","photo_leaf.frag"},
+        facade{"scene.vert","facade.frag"},
+        photoRiver{"water.vert","photo_water.frag"},
+        sky{"screen.vert","sky.frag"},water{"water.vert","water.frag"},
+        sprites{"sprites.vert","sprites.frag"},blur{"screen.vert","blur.frag"},
+        inkPass{"screen.vert","inkpass.frag"},post{"screen.vert","post.frag"},
+        temporal{"screen.vert","temporal.frag"};
+    Target main,mirror,puddle,pond,shadows[2],cover,glow[2],resolve,ink,facades;
+    Target history[2];
+    mat4 previousVP{1};
+    vec3 previousForward{};
+    float previousHour=0;
+    unsigned historySamples=0;
+    int previousIndex=0;
+    bool coverReady=false;
+    Photometry photoData;
+    GLuint skyVisibility=0;
+    enum class Casters { All, Structures, Rounded };
+    int activeShadow=0;
+    bool shadowReady=false,shadowPending=false;
+    vec3 shadowCenter{};
+    FrameData completed{},staged{};
+    static constexpr int slots=64;
+    int stride=0,slot=slots;
+    GLuint noise,lettering,volume,groundAO,ubo,quad,points,lights,comparison;
+    int nlights;
+    size_t triangleCount=0;
+    std::vector<std::unique_ptr<Geometry>> geo;
+    std::vector<std::unique_ptr<Batch>> batches;
+    CameraRig rig;
+    Traveler traveler{Traveler::Output::Palette};
+    std::unique_ptr<SkinStream> skin;
+    std::unique_ptr<Geometry> bodyGeo;
+    std::unique_ptr<Batch> body;
+    Target bodyDepth;
+    std::vector<Light> lampSources;
+    float lastPose=-1;
+    bool bodyVisible=false;
+    Impl(const World& w):rig(w),lampSources(w.lights){
+        glGenVertexArrays(1,&quad);glBindVertexArray(quad);
+        noise=png("assets/surface.png",4,GL_REPEAT);
+        lettering=png("assets/brush.png",1,GL_CLAMP_TO_EDGE);
+        // The wire cage controls the visible halo. The light reaching the
+        // paving beneath a hanging lantern spreads farther than that halo.
+        for(auto& source:lampSources)if(source.hook.y>0)source.size*=1.176f;
+        volume=bakeLights(lampSources);
+        groundAO=bakeGround(w);
+        glGenBuffers(1,&ubo);glBindBuffer(GL_UNIFORM_BUFFER,ubo);
+        GLint alignment;
+        glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT,&alignment);
+        stride=(int(sizeof(FrameData))+alignment-1)/alignment*alignment;
+        cover.resize(1024,2048,Target::Shadow);
+        glGenSamplers(1,&comparison);
+        glSamplerParameteri(comparison,GL_TEXTURE_COMPARE_MODE,GL_COMPARE_REF_TO_TEXTURE);
+        glSamplerParameteri(comparison,GL_TEXTURE_COMPARE_FUNC,GL_LEQUAL);
+        glSamplerParameteri(comparison,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+        glSamplerParameteri(comparison,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glSamplerParameteri(comparison,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        glSamplerParameteri(comparison,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        for(auto& m:w.shapes)geo.push_back(std::make_unique<Geometry>(m));
+        // Low-resolution shadow and reflection passes share the same instances.
+        // Keep full silhouettes and detail in the camera view.
+        std::array<Geometry*,ShapeCount> alternate{};
+        for(auto k:{Rod,Ball,Shade,Fruit}){
+            auto m=roundedShape(k,k==Shade?10:6,k==Rod?1:k==Shade?6:3);
+            geo.push_back(std::make_unique<Geometry>(m));
+            alternate[k]=geo.back().get();
+        }
+        geo.push_back(std::make_unique<Geometry>(leafSpray()));
+        alternate[Sprigs]=geo.back().get();
+        Instance identity{mat4(1),vec4(1,1,1,0)};
+        bodyDepth.resize(1152,768,Target::Shadow);
+        bodyGeo=std::make_unique<Geometry>(traveler.mesh());
+        body=std::make_unique<Batch>(*bodyGeo,traveler.mesh(),&identity,1,-2,nullptr,&traveler.proxyIndices());
+        skin=std::make_unique<SkinStream>(traveler,*body);
+        for(auto& entry:w.blocks){
+            const auto& b=entry.second;
+            if(!b.mesh.idx.empty()){
+                glBindVertexArray(quad);
+                geo.push_back(std::make_unique<Geometry>(b.mesh));
+                batches.push_back(std::make_unique<Batch>(*geo.back(),b.mesh,&identity,1,-1));
+            }
+            for(int k=0;k<ShapeCount;k++)if(!b.items[k].empty()){
+                auto add=[&](const std::vector<Instance>& group){
+                    batches.push_back(std::make_unique<Batch>(*geo[k],w.shapes[k],group.data(),
+                                                             int(group.size()),k,alternate[k]));
+                };
+                if(k==Sprigs){
+                    // Tight bounds keep distant branches out of the near LOD.
+                    std::map<std::pair<int,int>,std::vector<Instance>> bins;
+                    for(auto& item:b.items[k]){
+                        auto p=item.model[3];
+                        bins[{int(floorf(p.x/6)),int(floorf(p.z/6))}].push_back(item);
+                    }
+                    for(auto& bin:bins)add(bin.second);
+                }else add(b.items[k]);
+            }
+        }
+        std::stable_sort(batches.begin(),batches.end(),[](auto& a,auto& b){return a->kind<b->kind;});
+        glGenVertexArrays(1,&points);glBindVertexArray(points);
+        nlights=int(w.lights.size());
+        lights=upload(GL_ARRAY_BUFFER,w.lights.data(),w.lights.size()*sizeof(Light));
+        attr(0,4,sizeof(Light),0,true);
+        attr(1,3,sizeof(Light),offsetof(Light,hook),true);
+        glBindVertexArray(0);
+    }
+    ~Impl(){
+        for(GLuint tex:{noise,lettering,volume,groundAO,skyVisibility})glDeleteTextures(1,&tex);
+        glDeleteBuffers(1,&ubo);glDeleteBuffers(1,&lights);
+        glDeleteVertexArrays(1,&quad);glDeleteVertexArrays(1,&points);
+        glDeleteSamplers(1,&comparison);
+    }
+    void uniforms(FrameData& f,mat4 vp,int pass){
+        f.vp=vp;f.inv=glm::inverse(vp);f.modes.z=pass;
+        // Each draw pass gets its own aligned range. Avoid overwriting data
+        // that earlier shadow or reflection draws may still be reading.
+        glBindBuffer(GL_UNIFORM_BUFFER,ubo);
+        if(slot==slots){
+            glBufferData(GL_UNIFORM_BUFFER,stride*slots,nullptr,GL_STREAM_DRAW);
+            slot=0;
+        }
+        GLintptr offset=stride*slot++;
+        glBufferSubData(GL_UNIFORM_BUFFER,offset,sizeof(f),&f);
+        glBindBufferRange(GL_UNIFORM_BUFFER,0,ubo,offset,sizeof(f));
+    }
+    void rect(Program& p){
+        glBindVertexArray(quad);p.use();
+        glDrawArrays(GL_TRIANGLES,0,3);
+    }
+    void drawSky(bool photo){
+        // Only shade the sky where geometry did not already write depth.
+        glDepthFunc(GL_LEQUAL);glDepthMask(GL_FALSE);
+        rect(photo?photoSky:sky);
+        glDepthMask(GL_TRUE);glDepthFunc(GL_LESS);
+    }
+    void renderTown(const FrameData& f,int pass,Casters part=Casters::All,bool leafShadow=false,
+                    ReflectionRegion crop={}){
+        bool reflected=pass==2;
+        bool reduced=f.modes.w<int(Quality::Native);
+        auto& surface=f.modes.x!=0?scene:reflected&&reduced?photoMirror:physical;
+        auto& p=pass==1||pass==4?shadow:pass==5?facade:surface;
+        p.use();
+        Frustum frustum(f.vp,crop);
+        if(reflected)glFrontFace(GL_CW);
+        int last=-10;
+        bool secondary=(pass==1||reflected)&&reduced;
+        bool smallerPanels=(reflected||pass==4)&&reduced;
+        bool scanLeaves=f.modes.x==0&&pass==0;
+        // Only cast perforated leaf shadows into the live sunlight map.
+        // The rain cover and sky bakes should use the open canopy cores.
+        bool dappled=leafShadow&&f.modes.w!=int(Quality::Fast);
+        bool leafProgram=scanLeaves||dappled;
+        for(auto& batch:batches){
+            int k=batch->kind;
+            if(pass==3&&k!=Ball&&k!=Shade&&k!=Crown)continue;
+            if(pass==1&&((k==Sprigs&&!dappled)||k==Tuft))continue;
+            if(part==Casters::Structures&&k>Box)continue;
+            if(part==Casters::Rounded&&k<=Box)continue;
+            if(!frustum.sees(batch->center,batch->extents))continue;
+            if((k==Sprigs||k==BambooSpray)&&pass==2&&glm::length(batch->center-vec3(f.camera))>42)continue;
+            if(k!=last){
+                // Panels, leaves and grass are visible on both sides.
+                if(pass!=3){
+                    if((k>=Box&&k<=Crown)||k==Fruit)glEnable(GL_CULL_FACE);
+                    else glDisable(GL_CULL_FACE);
+                }
+                if(k==Sprigs&&dappled){
+                    dapple.use();glUniform1i(dapple.kind,k);
+                }else if(k==Sprigs&&scanLeaves)photoLeaves.use();
+                else{
+                    if(last==Sprigs&&leafProgram)p.use();
+                    glUniform1i(p.kind,k);
+                }
+                last=k;
+            }
+            int limit=0;
+            if(k==Sprigs&&scanLeaves){
+                vec3 d=glm::max(vec3(0),glm::abs(batch->center-vec3(f.camera))-batch->extents);
+                float shoots=(f.modes.w==0?15.f:22.f)-.64f*std::max(0.f,glm::length(d)-4.f);
+                limit=std::max(5,int(ceilf(shoots)))*12*6;
+            }
+            size_t tris=batch->draw(k==Sprigs?scanLeaves:k==-1?smallerPanels:secondary,limit);
+            if(pass==0)triangleCount+=tris;
+        }
+        if(pass!=3)glDisable(GL_CULL_FACE);
+        if(last==Sprigs&&leafProgram)p.use();
+        if(bodyVisible&&(pass==0||(reflected&&frustum.sees(vec3(f.playerInfo)+up(.93f),vec3(.87f,1.14f,.87f))))){
+            auto& actorProgram=f.modes.x==0?photoActor:p;
+            actorProgram.use();
+            glUniform1i(actorProgram.kind,-2);
+            int limit=pass==0&&f.viewParams.w>.5f?traveler.firstPersonIndices():0;
+            auto tris=body->draw(reflected,limit);
+            if(pass==0)triangleCount+=tris;
+        }
+        if(reflected)glFrontFace(GL_CCW);
+    }
+    void drawStreets(const FrameData& f){
+        // Populate early Z with the continuous walls, roofs and ground before
+        // evaluating expensive normals, shadows, glass and wet stone.
+        glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);
+        renderTown(f,4,Casters::Structures);
+        glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+        glDepthFunc(GL_LEQUAL);
+        renderTown(f,0);
+        glDepthFunc(GL_LESS);
+    }
+    void glows(bool weather,float rain=0){
+        glDepthMask(GL_FALSE);glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA,GL_ONE);
+        sprites.use();glUniform1i(sprites.weather,0);
+        glBindVertexArray(points);glDrawArraysInstanced(GL_TRIANGLES,0,6,nlights);
+        if(weather){
+            glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+            glUniform1i(sprites.weather,1);glBindVertexArray(quad);
+            glDrawArraysInstanced(GL_TRIANGLES,0,6,2100);
+        }
+        if(rain>.001f){
+            glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+            glUniform1i(sprites.weather,2);glBindVertexArray(quad);
+            glDrawArraysInstanced(GL_TRIANGLES,0,6,int(16500*rain));
+        }
+        glDisable(GL_BLEND);glDepthMask(GL_TRUE);
+    }
+    void bakeFacades(FrameData f){
+        // Image and depth of each opposite bank for parallax on the glazing.
+        facades.use();
+        glClearColor(0,0,0,0);
+        glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        f.camera.w=0;f.horizon.w=0;
+        for(int i=0;i<2;i++){
+            float side=i==0?-1.f:1.f;
+            glViewport(0,i*facades.h/2,facades.w,facades.h/2);
+            mat4 m(0.f);
+            m[2][0]=1.f/54;m[1][1]=1.f/11;
+            m[0][2]=-side/16.5f;
+            m[3]={0,-9.f/11,6.52f/16.5f-1.f,1};
+            glFrontFace(side>0?GL_CW:GL_CCW);
+            uniforms(f,m,5);
+            renderTown(f,5);
+        }
+        glFrontFace(GL_CCW);
+        glBindFramebuffer(GL_FRAMEBUFFER,0);
+        bind(5,facades.color);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+    }
+    void bakeSky(FrameData snapshot){
+        // Rasterize the actual roofs, arcades, towers and tree cores from
+        // 24 sky directions. Reuse the same field in the camera and mirrors.
+        constexpr int views=24,W=192,H=48,D=352;
+        constexpr int depthW=544,depthH=960;
+        std::array<vec2,views> slopes;
+        Program integrate("screen.vert","sky_transfer.frag");
+        GLuint fbo,slices;
+        glGenFramebuffers(1,&fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER,fbo);
+        glDrawBuffer(GL_NONE);glReadBuffer(GL_NONE);
+        glGenTextures(1,&slices);
+        bind(9,slices,GL_TEXTURE_2D_ARRAY);
+        glTexImage3D(GL_TEXTURE_2D_ARRAY,0,GL_DEPTH_COMPONENT24,depthW,depthH,views,0,
+                     GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,nullptr);
+        glViewport(0,0,depthW,depthH);
+        snapshot.camera.w=0;snapshot.horizon.w=0;
+        snapshot.season=vec4(0,1,0,0);
+        snapshot.modes.w=0;
+        for(int i=0;i<views;i++){
+            glFramebufferTextureLayer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,slices,0,i);
+            if(i==0&&glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)
+                throw std::runtime_error("Sky direction buffer unavailable");
+            glClear(GL_DEPTH_BUFFER_BIT);
+            float a=2.39996323f*i;
+            float y=1.f-.86f*(i+.5f)/views;
+            auto s=vec2(cosf(a),sinf(a))*std::min(3.3f,std::sqrt(1-y*y)/y);
+            slopes[i]=s;
+            mat4 m(0.f);
+            m[0][0]=1.f/38;m[2][1]=1.f/68;
+            m[1]={-s.x/38,-s.y/68,-1.f/25,0};
+            m[3]={4*s.x/38,4*s.y/68,17.f/25,1};
+            // This XZ projection has its Y axis reversed relative to a top view.
+            glFrontFace(GL_CW);
+            uniforms(snapshot,m,1);
+            renderTown(snapshot,1);
+        }
+        glFrontFace(GL_CCW);
+        glFramebufferTextureLayer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,0,0,0);
+        glGenTextures(1,&skyVisibility);
+        bind(4,skyVisibility,GL_TEXTURE_3D);
+        glTexImage3D(GL_TEXTURE_3D,0,GL_RGBA8_SNORM,W,D,H,0,GL_RGBA,GL_FLOAT,nullptr);
+        for(auto p:{GL_TEXTURE_WRAP_S,GL_TEXTURE_WRAP_T,GL_TEXTURE_WRAP_R})
+            glTexParameteri(GL_TEXTURE_3D,p,GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_3D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_3D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glViewport(0,0,W,D);glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        glDisable(GL_DEPTH_TEST);glBindSampler(9,comparison);
+        integrate.use();
+        glUniform2fv(glGetUniformLocation(integrate.id,"slopes"),views,glm::value_ptr(slopes[0]));
+        GLint y=glGetUniformLocation(integrate.id,"probeHeight");
+        for(int i=0;i<H;i++){
+            glFramebufferTextureLayer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,skyVisibility,0,i);
+            if(i==0&&glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)
+                throw std::runtime_error("Skylight transfer volume unavailable");
+            glUniform1f(y,-1.f+(i+.5f)*14.f/H);
+            rect(integrate);
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER,0);
+        glDeleteFramebuffers(1,&fbo);
+        glBindSampler(9,0);glDeleteTextures(1,&slices);
+        glEnable(GL_DEPTH_TEST);
+    }
+    void castShadow(FrameData& snapshot,Target& target,Casters part){
+        target.use();
+        if(part!=Casters::Rounded){
+            glClear(GL_DEPTH_BUFFER_BIT);
+            mat4 view=glm::lookAt(vec3(snapshot.key)*107.f,vec3(0),up(1));
+            float texels=target.w/64.f;
+            vec3 q=glm::round(vec3(view*vec4(shadowCenter,1))*texels)/texels;
+            snapshot.lightVP=glm::ortho(q.x-32,q.x+32,q.y-32,q.y+32,5.f,210.f)*view;
+        }
+        uniforms(snapshot,snapshot.lightVP,1);
+        glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(1.36f,2.f);
+        renderTown(snapshot,1,part,true);
+        glDisable(GL_POLYGON_OFFSET_FILL);
+    }
+    void updateShadows(FrameData& f,const Options& opt){
+        if(!opt.shadow&&opt.debug!=3){
+            shadowReady=shadowPending=false;
+            return;
+        }
+        // Camera rotation cannot change a world-space shadow. Keep the light
+        // projection stationary around the walker until the region needs to move.
+        vec3 center(f.camera.x,4.f,f.camera.z);
+        bool moved=glm::distance(center,shadowCenter)>4.f;
+        float elapsed=f.camera.w-completed.camera.w;
+        float turn=glm::distance(vec3(f.key),vec3(completed.key));
+        bool winterChanged=(f.season.w>.65f)!=(completed.season.w>.65f);
+        if(!shadowReady||moved||opt.quality==Quality::Native||opt.debug==3||
+           elapsed<0||elapsed>.24f||turn>.004f||winterChanged){
+            if(!shadowReady||moved)shadowCenter=center;
+            completed=f;
+            castShadow(completed,shadows[activeShadow],Casters::All);
+            shadowReady=true;shadowPending=false;
+        }else if(shadowPending){
+            // Both halves use one frozen wind, sun and boat state. Publish only
+            // the finished depth image together with the matrix that produced it.
+            castShadow(staged,shadows[1-activeShadow],Casters::Rounded);
+            activeShadow=1-activeShadow;
+            completed=staged;shadowPending=false;
+        }else if(elapsed>=(opt.quality==Quality::Fast?.125f:.075f)||turn>.0013f){
+            staged=f;
+            castShadow(staged,shadows[1-activeShadow],Casters::Structures);
+            shadowPending=true;
+        }
+        f.lightVP=completed.lightVP;
+    }
+    void pose(const Camera& player,const Lens& lens,bool firstBody,float time,FrameData& f){
+        const vec3 feet=player.feet();
+        bool onFoot=!player.fly&&!player.tour;
+        bool first=onFoot&&!player.following();
+        f.playerInfo=vec4(feet,first&&firstBody?1.f:lens.actorOpacity);
+        f.viewParams=vec4(lens.shift,lens.arm,player.following()?1.f:0.f,first?1.f:0.f);
+        bodyVisible=f.playerInfo.w>.001f;
+        if(!onFoot){lastPose=-1;return;}
+        traveler.setWind(vec2(f.flow)*f.horizon.w);
+        float heading=first?player.yaw:player.bodyYaw;
+        // A perspective change invalidates the image history, not the gait.
+        if(lastPose<0||lens.relocated)traveler.reset(feet,heading);
+        else if(time>lastPose)traveler.update(feet,heading,time-lastPose,first);
+        lastPose=time;
+        if(!bodyVisible)return;
+        auto soles=traveler.soles();
+        f.leftSole=vec4(soles[0],0.f);
+        f.rightSole=vec4(soles[1],0.f);
+        skin->apply(traveler.palette());
+    }
+    void characterShadow(FrameData& f){
+        // Keep animated feet out of the amortised town shadow atlas.
+        f.lampWeights=vec4(0.f);
+        if(!bodyVisible||f.settings.w<.5f)return;
+        vec3 pivot=vec3(f.playerInfo)+up(.91f);
+        mat4 view=glm::lookAt(pivot+vec3(f.key)*5.f,pivot,up(1));
+        f.actorVP=glm::ortho(-1.42f,1.42f,-1.42f,1.42f,.05f,14.f)*view;
+        bodyDepth.use();glClear(GL_DEPTH_BUFFER_BIT);
+        glViewport(0,0,768,768);
+        uniforms(f,f.actorVP,1);
+        glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(1.4f,2.f);
+        shadow.use();glUniform1i(shadow.kind,-2);
+        body->draw(f.modes.w!=int(Quality::Native));
+        if(f.moon.w>.015f&&f.modes.w!=int(Quality::Fast)){
+            // Select the two strongest nearby lamps. The third is a soft
+            // cutoff, so lights cannot swap abruptly at the midpoint.
+            struct Source {float score=0;vec3 p{};float radius=0;};
+            Source top[3]{};
+            for(auto& lamp:lampSources){
+                vec3 p=lamp.p;
+                if(p.y<=pivot.y-.24f)continue;
+                vec3 delta=p-pivot;
+                float rr=glm::dot(delta,delta)/sq(lamp.size);
+                if(rr>=34.f)continue;
+                if(lamp.hook.y>0){
+                    // Match the pendulum in swing() in frame.glsl.
+                    float wave=f.camera.w*2.41f+(lamp.hook.x*f.flow.x+lamp.hook.z*f.flow.y)*.56f;
+                    float a=f.horizon.w*(.044f+.069f*sinf(wave)+.024f*cosf(wave*1.51f));
+                    float len=lamp.hook.y-p.y;
+                    p+=vec3(f.flow.x*sinf(a),1.f-cosf(a),f.flow.y*sinf(a))*len;
+                }
+                float score=1.69f*sq(1.f-rr/34.f)/(1.f+1.05f*rr);
+                score*=glm::smoothstep(.85f,1.35f,glm::distance(p,pivot));
+                score*=glm::smoothstep(-.24f,.26f,p.y-pivot.y);
+                Source item{score,p,lamp.size};
+                for(auto& s:top)if(item.score>s.score)std::swap(item,s);
+            }
+            for(int i=0;i<2;i++){
+                auto& light=top[i];
+                float contrast=glm::smoothstep(0.f,.39f*light.score+.002f,light.score-top[2].score);
+                float weight=contrast*glm::smoothstep(.008f,.055f,light.score);
+                if(weight<.001f)continue;
+                vec3 forward=glm::normalize(pivot-light.p);
+                float sine=std::min(.949f,1.14f/glm::distance(pivot,light.p));
+                mat4 view=glm::lookAt(light.p,pivot,std::abs(forward.y)<.958f?up(1):dz(1));
+                f.lampVP[i]=glm::perspective(2.f*asinf(sine),1.f,.074f,13.f)*view;
+                f.lampInfo[i]=vec4(light.p,light.radius);
+                f.lampWeights[i]=weight;
+                glViewport(768,i*384,384,384);
+                uniforms(f,f.lampVP[i],1);
+                body->draw(true);
+            }
+        }
+        glDisable(GL_POLYGON_OFFSET_FILL);
+    }
+    void draw(const Camera& player,const Clock& clock,const Options& opt,float time,int outWidth,int outHeight){
+        timing.mark(Timing::Start);
+        triangleCount=0;
+        bool fast=opt.quality==Quality::Fast,native=opt.quality==Quality::Native;
+        // Scale the expensive 3D passes only. The HUD always uses the display's pixels.
+        float budget=fast?1152.f*648.f:1600.f*900.f;
+        float scale=native?1.f:std::min(1.f,std::sqrt(budget/(float(outWidth)*outHeight)));
+        int width=std::max(1,int(std::round(scale*outWidth)));
+        int height=std::max(1,int(std::round(scale*outHeight)));
+        bool upscale=width!=outWidth||height!=outHeight;
+        float aspect=float(outWidth)/outHeight;
+        Lens lens=rig.evaluate(player,opt,time,aspect);
+        const Camera& cam=lens.view;
+        FrameData f=dataFor(cam,clock,opt,time,width,height);
+        pose(player,lens,opt.firstBody,time,f);
+        mat4 projection=lens.projection(aspect,f.params.x,f.params.y);
+        bool antialias=opt.temporal&&!fast&&opt.style==0&&opt.debug==0;
+        if(!antialias||lens.cut||width!=history[0].w||height!=history[0].h||
+           glm::dot(cam.forward(),previousForward)<.92f||std::abs(clock.hour-previousHour)>.23f)
+            historySamples=0;
+        if(antialias){
+            // Centred eight-sample sequence. This subpixel shift affects
+            // geometry and its planar reflection together, never the HUD.
+            constexpr vec2 jitter[]={{1,-3},{-3,1},{3,3},{-1,-1},{-3,-3},{1,1},{-1,3},{3,-1}};
+            vec2 offset=jitter[historySamples%8]*.246f;
+            projection[2][0]+=offset.x/width;
+            projection[2][1]+=offset.y/height;
+            f.extra.w=1;
+            for(auto& buffer:history)buffer.resize(width,height,Target::GlowBuffer);
+        }
+        mat4 vp=projection*glm::lookAt(cam.eye,cam.eye+cam.forward(),up(1));
+        constexpr vec2 warp(.145f,.213f);
+        const auto canal=ReflectionRegion::project(vp,vec3(0),{3.72f,51.f},warp);
+        const bool river=canal.visible();
+        // A thin slab around road level catches irregular paving and sills.
+        // The plane closest to the eye encloses the more distant plane.
+        ReflectionRegion street;
+        if(std::abs(cam.eye.y-lane)>.065f)
+            street=ReflectionRegion::project(vp,up(lane+(cam.eye.y>lane?.06f:-.06f)),{38,65},vec2(.085f));
+        bool wetReflection=opt.reflection&&!fast&&opt.air.wet>.001f&&street.visible();
+        const vec3 garden(15.33f,1.277f,-6.45f);
+        const auto pool=ReflectionRegion::project(vp,garden,{1.62f,2.62f},vec2(.046f));
+        bool pondVisible=opt.reflection&&!fast&&pool.visible()&&cam.eye.x>7.1f&&
+                         cam.eye.y>garden.y&&glm::distance(cam.eye,garden)<16.f;
+        f.reflectParams=vec4(warp,.085f,pondVisible?1.f:0.f);
+        int shadowSize=native?3072:fast?1536:2048;
+        if(shadows[0].w!=shadowSize){
+            shadowReady=shadowPending=false;activeShadow=0;
+            shadows[0].resize(shadowSize,shadowSize,Target::Shadow);
+            if(!native)shadows[1].resize(shadowSize,shadowSize,Target::Shadow);
+        }
+        int divider=fast?3:2;
+        mirror.resize(width/divider,height/divider,Target::Reflect);
+        if(!fast)puddle.resize(width/(native?3:4),height/(native?3:4),Target::Reflect);
+        if(pondVisible)pond.resize(width/divider,height/divider,Target::Reflect);
+        main.resize(width,height,Target::Scene);
+        for(auto& b:glow)b.resize(width/4,height/4,Target::GlowBuffer);
+        bool paintInk=opt.style==2&&opt.debug==0;
+        if(!coverReady)facades.resize(2048,1024,Target::Reflect);
+        if(paintInk)ink.resize((width+1)/2,(height+1)/2,Target::GlowBuffer);
+        if(upscale||antialias)resolve.resize(width,height,Target::Resolve);
+        bind(0,noise);bind(1,lettering);bind(2,volume,GL_TEXTURE_3D);
+        bind(10,groundAO);
+        glDisable(GL_BLEND);glDisable(GL_CULL_FACE);
+        glEnable(GL_DEPTH_TEST);glDepthMask(GL_TRUE);glDepthFunc(GL_LESS);
+
+        // Top-down height buffer blocks precipitation underneath eaves and bridges.
+        if(!coverReady){
+            bakeSky(f);
+            bakeFacades(f);
+            cover.use();
+            mat4 top=glm::ortho(-28.f,28.f,-56.f,56.f,1.f,51.f)*glm::lookAt(up(43),vec3(0),dz(-1));
+            glClear(GL_DEPTH_BUFFER_BIT);
+            uniforms(f,top,1);renderTown(f,1);coverReady=true;
+        }
+        bind(11,cover.depth);
+        if(opt.style==0){
+            bind(4,skyVisibility,GL_TEXTURE_3D);
+            bind(5,facades.color);bind(6,facades.depth);
+            photoData.bind();
+        }
+        timing.mark(Timing::Prepare);
+        updateShadows(f,opt);
+        characterShadow(f);
+        bind(13,bodyDepth.depth);glBindSampler(13,comparison);
+        const auto& sunMap=shadows[activeShadow];
+        bind(3,sunMap.depth);glBindSampler(3,comparison);
+        timing.mark(Timing::ShadowMaps);
+        auto reflect=[&](Target& target,float plane,ReflectionRegion region){
+            target.use();
+            auto sc=region.pixels(target.w,target.h);
+            glEnable(GL_SCISSOR_TEST);glScissor(sc.x,sc.y,sc.z,sc.w);
+            vec2 size(target.w,target.h);
+            ReflectionRegion crop{vec2(sc.x,sc.y)/size,vec2(sc.x+sc.z,sc.y+sc.w)/size};
+            f.extra.y=plane;
+            f.camera.y=2*plane-cam.eye.y;
+            uniforms(f,vp*translate(up(plane*2))*glm::scale(mat4(1),vec3(1,-1,1)),2);
+            glClear(GL_DEPTH_BUFFER_BIT);
+            glEnable(GL_CLIP_DISTANCE0);renderTown(f,2,Casters::All,false,crop);glDisable(GL_CLIP_DISTANCE0);
+            drawSky(opt.style==0);
+            glows(false);
+            glDisable(GL_SCISSOR_TEST);
+        };
+        bind(12,0);bind(7,0);
+        if(opt.debug==5)reflect(mirror,0,{});
+        else if(opt.reflection&&river)reflect(mirror,0,canal);
+        if(wetReflection)reflect(puddle,lane,street);
+        if(pondVisible)reflect(pond,garden.y,pool);
+        timing.mark(Timing::Reflections);
+        f.extra.y=0;
+        f.extra.z=wetReflection?1.f:0.f;
+        bind(12,wetReflection?puddle.color:0);
+        bind(7,pondVisible?pond.color:0);
+        main.use();
+        f.camera.y=cam.eye.y;
+        uniforms(f,vp,0);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        drawStreets(f);
+        if(opt.outline){
+            uniforms(f,vp,3);
+            glEnable(GL_CULL_FACE);glCullFace(GL_FRONT);
+            renderTown(f,3);
+            glDisable(GL_CULL_FACE);glCullFace(GL_BACK);
+            uniforms(f,vp,0);
+        }
+        bind(4,mirror.color);
+        timing.mark(Timing::Opaque);
+        if(river){
+            glBindVertexArray(quad);
+            (opt.style==0?photoRiver:water).use();
+            glDrawArrays(GL_TRIANGLE_STRIP,0,4);
+        }
+        drawSky(opt.style==0);
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        glows(opt.particles,opt.air.rain);
+        glBindSampler(13,0);
+        const GLenum outputs[]={GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1};
+        glDrawBuffers(2,outputs);
+        glDisable(GL_DEPTH_TEST);
+        timing.mark(Timing::Sprites);
+        bind(5,main.color);
+        blur.use();
+        for(int i=0;i<3;i++){
+            glow[i%2].use();
+            if(i>0)bind(8,glow[1-i%2].color);
+            glUniform1i(blur.axis,i);rect(blur);
+        }
+        timing.mark(Timing::Glow);
+        bind(6,main.normal);bind(7,main.depth);bind(8,glow[0].color);bind(9,sunMap.depth);
+        if(paintInk){
+            ink.use();
+            rect(inkPass);
+            bind(13,ink.color);
+        }
+        if(upscale||antialias)resolve.use();
+        else {glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,width,height);}
+        timing.mark(Timing::Ink);
+        rect(post);
+        if(antialias){
+            bind(5,resolve.color);
+            bind(13,history[previousIndex].color);
+            previousIndex=1-previousIndex;
+            history[previousIndex].use();
+            temporal.use();
+            glUniformMatrix4fv(glGetUniformLocation(temporal.id,"previousVP"),1,GL_FALSE,glm::value_ptr(previousVP));
+            float keep=float(historySamples)/float(historySamples+1);
+            glUniform1f(glGetUniformLocation(temporal.id,"retained"),keep);
+            rect(temporal);
+            historySamples=historySamples==1023?8:historySamples+1;
+            previousVP=vp;previousHour=clock.hour;previousForward=cam.forward();
+        }
+        if(upscale||antialias){
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
+            glBlitFramebuffer(0,0,width,height,0,0,outWidth,outHeight,GL_COLOR_BUFFER_BIT,GL_LINEAR);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER,0);glViewport(0,0,outWidth,outHeight);
+        }
+        glBindVertexArray(0);glUseProgram(0);
+        timing.mark(Timing::Finish);
+    }
+};
+Renderer::Renderer(const World& w):impl(std::make_unique<Impl>(w)){}
+Renderer::~Renderer()=default;
+void Renderer::profile(bool active){impl->timing.enable(active);}
+void Renderer::draw(const Camera& c,const Clock& t,const Options& o,float s,int w,int h){
+    impl->draw(c,t,o,s,w,h);
+}
+size_t Renderer::triangles() const{return impl->triangleCount;}
+void Renderer::checkSkinning()const{
+    if(!impl->bodyVisible)throw std::runtime_error("Cannot check hidden skin");
+    impl->skin->validate(impl->traveler);
+}
+std::vector<unsigned char> Renderer::surfaceTags()const{
+    const auto& target=impl->main;
+    std::vector<unsigned char> rgba(size_t(target.w)*target.h*4);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,target.id);
+    glReadBuffer(GL_COLOR_ATTACHMENT1);
+    glReadPixels(0,0,target.w,target.h,GL_RGBA,GL_UNSIGNED_BYTE,rgba.data());
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,0);
+    for(size_t i=0;i<rgba.size()/4;i++)rgba[i]=rgba[4*i+3];
+    rgba.resize(rgba.size()/4);
+    return rgba;
+}
+void Renderer::capture(const std::string& path,int w,int h){
+    std::vector<unsigned char> pixels(size_t(w)*h*3);
+    glPixelStorei(GL_PACK_ALIGNMENT,1);
+    glReadBuffer(GL_BACK);
+    glReadPixels(0,0,w,h,GL_RGB,GL_UNSIGNED_BYTE,pixels.data());
+    stbi_flip_vertically_on_write(1);
+    auto folder=std::filesystem::u8path(path).parent_path();
+    if(!folder.empty())std::filesystem::create_directories(folder);
+    if(!stbi_write_png(path.c_str(),w,h,3,pixels.data(),w*3))throw std::runtime_error("Cannot write "+path);
+}
+}
+
+

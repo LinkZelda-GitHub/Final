@@ -1,0 +1,12 @@
+/build*/
+/release/
+/screenshots/
+/previews/
+__pycache__/
+*.pyc
+*.user
+*.log
+*.ini
+*.zip
+!third_party/*.zip
+

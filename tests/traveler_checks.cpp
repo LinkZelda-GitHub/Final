@@ -1,0 +1,395 @@
+#include "traveler.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+using namespace zh;
+void require(bool ok,const char* what){
+    if(!ok)throw std::runtime_error(what);
+}
+float clearance(vec3 p){return p.y-ground({p.x,p.z});}
+void checkMesh(const Mesh& mesh){
+    require(!mesh.v.empty()&&!mesh.idx.empty()&&mesh.idx.size()%3==0,"missing traveler");
+    for(auto i:mesh.idx)require(i<mesh.v.size(),"index out of range");
+    for(const Vertex& v:mesh.v){
+        require(std::isfinite(glm::length(v.p))&&std::isfinite(glm::length(v.uv))
+            &&std::isfinite(glm::length(v.tint)),"invalid vertex");
+        require(std::abs(glm::length(v.n)-1.f)<.001f,"non-unit normal");
+    }
+}
+
+// Select the shoe and hand vertices once, in the initial standing pose.
+// All subsequent measurements use the animated mesh actually sent to GL.
+struct Landmarks {
+    std::vector<size_t> shoe[2],hand[2],elbow[2];
+    size_t crown=0;
+    Landmarks(const Mesh& m,vec3 origin){
+        for(size_t i=0;i<m.v.size();i++){
+            const auto& v=m.v[i];
+            vec3 p=v.p-origin;
+            int side=p.x>0?1:0;
+            if(p.y<.040f)shoe[side].push_back(i);
+            if(int(v.tint.w)==ActorSkin&&p.y<.87f)hand[side].push_back(i);
+            // A narrow band through the outer sleeve tracks the elbow
+            // without exposing the implementation's joint transforms.
+            if(std::abs(p.x)>.216f&&p.y>1.059f&&p.y<1.113f&&std::abs(p.z-.03f)<.071f)
+                elbow[side].push_back(i);
+            if(v.p.y>m.v[crown].p.y)crown=i;
+        }
+        for(int i=0;i<2;i++)require(!shoe[i].empty()&&!hand[i].empty(),"incomplete limbs");
+        for(const auto& sleeve:elbow)require(!sleeve.empty(),"missing elbow marker");
+        float tall=m.v[crown].p.y-origin.y;
+        require(tall>1.60f&&tall<1.95f,"unexpected adult height");
+    }
+    float low(const Mesh& m,int i)const{
+        float minimum=100;
+        for(size_t idx:shoe[i])minimum=std::min(minimum,clearance(m.v[idx].p));
+        return minimum;
+    }
+    float elbowZ(const Mesh& m,int i)const{
+        float center=0;
+        for(size_t idx:elbow[i])center+=m.v[idx].p.z;
+        return center/float(elbow[i].size());
+    }
+    vec3 palm(const Mesh& m,int i)const{
+        vec3 center{};
+        for(size_t idx:hand[i])center+=m.v[idx].p;
+        return center/float(hand[i].size());
+    }
+    vec3 soleCenter(const Mesh& m,int i)const{
+        vec3 center{};
+        for(size_t idx:shoe[i])center+=m.v[idx].p;
+        return center/float(shoe[i].size());
+    }
+};
+constexpr vec3 start{7,lane,18};
+void checkStride(Traveler& actor,const Landmarks& marks,int fps,float speed){
+    actor.reset(start,0);
+    auto& mesh=actor.mesh();
+    vec3 p=start;
+    float dt=1.f/fps;
+    std::array<vec3,2> prev{marks.soleCenter(mesh,0),marks.soleCenter(mesh,1)};
+    std::array<float,2> high{},locked{},best{};
+    bool raised[2]={};
+    int strikes=0,last=-1;
+    float before=mesh.v[marks.crown].p.y;
+    float opposite=0,footMotion=0,handMotion=0;
+    for(int k=1;k<=fps*3;k++){
+        p=start-dz(k*dt*speed);
+        actor.update(p,0,dt);
+        const auto soles=actor.soles();
+        for(int i=0;i<2;i++){
+            float y=marks.low(mesh,i);
+            require(y>-.009f,"shoe under street");
+            high[i]=std::max(high[i],y);
+            require(std::abs(y-clearance(soles[i]))<.023f,"misplaced sole contact");
+            vec3 center=marks.soleCenter(mesh,i);
+            bool fixed=y<.008f&&glm::distance(prev[i],center)<.025f*dt;
+            prev[i]=center;
+            locked[i]=fixed?locked[i]+dt:0.f;
+            best[i]=std::max(best[i],locked[i]);
+            if(y>.052f)raised[i]=true;
+            if(raised[i]&&y<.011f){
+                require(last!=i,"repeated strike on one side");
+                last=i;strikes++;raised[i]=false;
+            }
+        }
+        float feet=soles[0].z-soles[1].z;
+        float hands=marks.palm(mesh,0).z-marks.palm(mesh,1).z;
+        footMotion+=feet*feet;
+        handMotion+=hands*hands;
+        opposite-=feet*hands;
+        float now=mesh.v[marks.crown].p.y;
+        if(k>fps/2)require(std::abs(now-before)<2.4f*dt,"abrupt vertical jump");
+        before=now;
+    }
+    require(strikes>=5,"missing alternation");
+    require(std::min(high[0],high[1])>.072f,"no foot lift");
+    // At 24 Hz the flat portion of a sprint contact spans only one interval.
+    require(std::min(best[0],best[1])>=.065f-dt,"foot skates during support");
+    require(handMotion>fps*.055f&&opposite>.47f*std::sqrt(footMotion*handMotion),
+        "hands do not counter the stride");
+
+    // A blocked move supplies zero displacement. Allow a single settling
+    // step, then neither sole may move even though breathing continues.
+    for(int k=0;k<fps/2;k++)actor.update(p,0,dt);
+    prev=actor.soles();
+    vec3 head=mesh.v[marks.crown].p;
+    float breathing=0;
+    for(int k=0;k<fps;k++){
+        actor.update(p,0,dt);
+        breathing=std::max(breathing,glm::distance(mesh.v[marks.crown].p,head));
+        for(int i=0;i<2;i++)
+            require(glm::distance(prev[i],actor.soles()[i])<.0001f&&marks.low(mesh,i)<.008f,
+                    "blocked traveler keeps walking");
+    }
+    require(breathing>.001f,"frozen idle");
+    checkMesh(mesh);
+}
+void checkArmSwing(Traveler& actor,const Landmarks& marks){
+    constexpr float dt=1.f/120;
+    const auto& mesh=actor.mesh();
+    auto sample=[&](float speed){
+        actor.reset(start,0);
+        float reach=0,loop=0,palmEnergy=0,elbowEnergy=0;
+        float prevPalm=0,prevElbow=0,drop=0;
+        float prevHeight[2]={};
+        bool raised[2]={};
+        int landings=0;
+        for(int k=1;k<=335;k++){
+            actor.update(start-dz(k*dt*speed),0,dt);
+            if(k<78)continue;
+            float hands=marks.palm(mesh,1).z-marks.palm(mesh,0).z;
+            float elbows=marks.elbowZ(mesh,1)-marks.elbowZ(mesh,0);
+            // The signed area traced by elbow and hand displacements
+            // vanishes if both swing as one rigid pendulum.
+            loop+=prevElbow*hands-prevPalm*elbows;
+            palmEnergy+=hands*hands;
+            elbowEnergy+=elbows*elbows;
+            reach=std::max(reach,std::abs(hands));
+            prevPalm=hands;prevElbow=elbows;
+            for(int i=0;i<2;i++){
+                float height=marks.low(mesh,i);
+                if(height>.039f)raised[i]=true;
+                if(raised[i]&&height<.0045f){
+                    drop=std::max(drop,(prevHeight[i]-height)/dt);
+                    raised[i]=false;
+                    ++landings;
+                }
+                prevHeight[i]=height;
+            }
+        }
+        float scale=std::sqrt(palmEnergy*elbowEnergy)*dt;
+        require(loop>1.15f*scale,"hands move in lockstep with elbows");
+        require(landings>=3&&drop<.66f,"abrupt shoe landing");
+        return reach;
+    };
+    float slow=sample(1.15f),brisk=sample(2.15f);
+    require(slow>.13f&&brisk>1.32f*slow,"stride speed ignored by arm swing");
+}
+void checkPivot(Traveler& actor,const Landmarks& marks){
+    actor.reset(start,0);
+    const auto& mesh=actor.mesh();
+    vec3 p=start;
+    constexpr float dt=1.f/120;
+    std::array<vec3,2> previous{},velocity{};
+    float peak=0;
+    for(int k=0;k<330;k++){
+        // Turn a corner, double back and hit a wall mid-stride.
+        float yaw=k<110?0.f:k<200?90.f:-90.f;
+        if(k<280)p+=(k<110?dz(-1.f):dx(k<200?1.f:-1.f))*(2.15f*dt);
+        actor.update(p,yaw,dt);
+        for(int i=0;i<2;i++){
+            vec3 hand=marks.palm(mesh,i),now=(hand-previous[i])/dt;
+            if(k>65)peak=std::max(peak,glm::distance(now,velocity[i]));
+            velocity[i]=now;
+            previous[i]=hand;
+        }
+    }
+    require(peak<4.f,"arm snapped during a change of direction");
+
+    // Reverse at different points in the step cycle. The two boots
+    // must have room to pass each other even at a full about-face.
+    actor.reset(start,0);
+    p=start;
+    float separation=1.f;
+    for(int k=1;k<=284;k++){
+        bool reverse=(k/28)%2!=0;
+        p+=dz((reverse?1.f:-1.f)*2.15f/60.f);
+        actor.update(p,reverse?180.f:0.f,1.f/60);
+        separation=std::min(separation,
+            glm::distance(marks.soleCenter(mesh,0),marks.soleCenter(mesh,1)));
+    }
+    require(separation>.117f,"overlapping boots on repeated turns");
+}
+void checkGrade(Traveler& actor,const Landmarks& marks,float z,float from,float to,float speed){
+    float direction=to>from?1.f:-1.f;
+    float yaw=90*direction;
+    vec3 p{from,ground({from,z}),z};
+    actor.reset(p,yaw);
+    int count=int(std::ceil(std::abs(to-from)*60/speed));
+    for(int k=1;k<=count;k++){
+        p.x=glm::mix(from,to,float(k)/count);
+        p.y=ground({p.x,z});
+        actor.update(p,yaw,1.f/60);
+        float feet[2]={marks.low(actor.mesh(),0),marks.low(actor.mesh(),1)};
+        require(std::min(feet[0],feet[1])>-.018f,"shoe below grade");
+        if(speed<2.2f)require(std::min(feet[0],feet[1])<.022f,"floating on grade");
+        for(int i=0;i<2;i++)require(std::abs(clearance(actor.soles()[i])-feet[i])<.022f,
+            "contact misses hill");
+    }
+    for(int k=0;k<42;k++)actor.update(p,yaw,1.f/60);
+    for(int i=0;i<2;i++)require(marks.low(actor.mesh(),i)<.012f,"foot did not settle");
+}
+void checkShortCuts(Traveler& actor,const Landmarks& marks){
+    // Returning to the starting view can move less than a metre, yet it
+    // must not pull the old stride and torso momentum into the new view.
+    const auto& mesh=actor.mesh();
+    for(float distance:{.70f,.95f}){
+        actor.reset(start,0);
+        for(int i=1;i<=25;i++)
+            actor.update(start-dz(distance*i/25),0,1.f/60);
+        actor.update(start,0,distance>.8f?.04f:.02f,true);
+        auto soles=actor.soles();
+        vec3 crown=mesh.v[marks.crown].p;
+        actor.reset(start,0);
+        for(int i=0;i<2;i++)
+            require(glm::distance(actor.soles()[i],soles[i])<.001f,"short cut retained foot contact");
+        require(glm::distance(crown,mesh.v[marks.crown].p)<.001f,"short cut retained body inertia");
+    }
+    // The maximum user-set sprint stays a continuous stride uphill and
+    // downhill, including when display intervals vary.
+    constexpr float fastest=3.4f*1.72f;
+    vec3 p(-6,ground({-6,0}),0);
+    actor.reset(p,90);
+    float high[2]={};
+    for(int i=0;p.x<6;i++){
+        float dt=i%2?1.f/24:1.f/144;
+        p.x+=fastest*dt;
+        p.y=ground({p.x,p.z});
+        actor.update(p,90,dt);
+        for(int j=0;j<2;j++)high[j]=std::max(high[j],marks.low(mesh,j));
+    }
+    require(std::min(high[0],high[1])>.085f,"normal sprint mistaken for a cut");
+}
+void checkOrientation(Traveler& actor){
+    actor.reset(start,179);
+    vec3 p=start;
+    for(int k=0;k<160;k++){
+        float a=k<20?-179.f:k<65?0.f:90.f;
+        p+=vec3(sinf(glm::radians(a)),0,-cosf(glm::radians(a)))*.038f;
+        actor.update(p,a,1.f/60);
+        if(k%20==19){
+            auto soles=actor.soles();
+            vec3 side(cosf(glm::radians(a)),0,sinf(glm::radians(a)));
+            require(glm::dot(soles[1]-soles[0],side)>.058f,"crossed feet after turn");
+        }
+    }
+    actor.update(start,0,1.f/60);
+    for(vec3 p:actor.soles())require(glm::distance(p,start)<.19f,"teleport kept old contacts");
+    actor.reset(start,0);
+    std::vector<vec3> still;
+    for(auto& v:actor.mesh().v)still.push_back(v.p);
+    actor.setWind({3,1});
+    actor.reset(start,0);
+    float motion=0;
+    for(size_t i=0;i<still.size();i++){
+        auto& v=actor.mesh().v[i];
+        if(int(v.tint.w)==ActorCloth&&still[i].z>start.z+.13f)
+            motion=std::max(motion,glm::distance(v.p,still[i]));
+    }
+    require(motion>.04f,"ribbons ignore air velocity");
+}
+void checkWalkingEye(Traveler& actor,const Landmarks& marks){
+    actor.reset(start,0);
+    const auto& mesh=actor.mesh();
+    int count=actor.firstPersonIndices();
+    require(count>0&&count%3==0&&size_t(count)<mesh.idx.size(),"first-person index range");
+    std::vector<bool> visible(mesh.v.size());
+    for(int i=0;i<count;i++){
+        visible[mesh.idx[i]]=true;
+        const auto& v=mesh.v[mesh.idx[i]];
+        require(int(v.tint.w)!=ActorHair&&v.p.y<start.y+1.63f,"head in first-person mesh");
+    }
+    for(const auto& boot:marks.shoe)
+        for(auto i:boot)require(visible[i],"boot omitted from first-person mesh");
+    // Forward, backward, both side steps and a reverse diagonal. The
+    // camera faces -Z throughout, including the two backwards walks.
+    for(vec3 dir:{dz(-1),dz(1),dx(1),dx(-1),glm::normalize(dx(1)+dz(1))}){
+        vec3 p=start;
+        actor.reset(p,0);
+        std::array<int,2> rests{},best{};
+        std::array<float,2> lift{};
+        for(int j=0;j<150;j++){
+            p+=dir*(2.15f/60);
+            auto prev=actor.soles();
+            actor.update(p,0,1.f/60,true);
+            for(int i=0;i<2;i++){
+                float y=marks.low(mesh,i);
+                lift[i]=std::max(lift[i],y);
+                float move=glm::distance(actor.soles()[i],prev[i]);
+                require(y>-.012f&&move<.29f,"first-person foot contact");
+                rests[i]=y<.011f&&move<.001f?rests[i]+1:0;
+                best[i]=std::max(best[i],rests[i]);
+            }
+            require(marks.palm(mesh,0).x<marks.palm(mesh,1).x,"turning through the walking eye");
+        }
+        for(int i=0;i<2;i++)
+            require(lift[i]>.066f&&best[i]>=3,"missing first-person swing or support phase");
+    }
+    // Toggle throughout a forward walk. The planted feet must match a
+    // second uninterrupted walk to within one millimetre.
+    Traveler reference;
+    reference.reset(start,0);actor.reset(start,0);
+    for(int k=1;k<=150;k++){
+        vec3 p=start-dz(k*2.15f/60);
+        reference.update(p,0,1.f/60);
+        actor.update(p,0,1.f/60,(k/17)%2==0);
+        for(int i=0;i<2;i++)
+            require(glm::distance(reference.soles()[i],actor.soles()[i])<.001f,"perspective interrupted stride");
+    }
+}
+void checkInterruptedSteps(Traveler& actor,const Landmarks& marks){
+    // Restart before the stop animation has finished. Holding on to a
+    // previous swing origin used to snap a boot across the body here.
+    actor.reset(start,0);
+    vec3 p=start;
+    const auto& m=actor.mesh();
+    float speed=0;
+    constexpr float dt=1.f/120;
+    for(int frame=0;frame<420;frame++){
+        float t=frame*dt;
+        bool move=fmodf(t,.41f)<.28f;
+        float yaw=frame>=185?180.f:0.f;
+        float goal=frame<102?2.15f:3.70f;
+        speed=move?std::min(goal,speed+dt*2.15f/.095f):0;
+        p+=dz((yaw==0?-1.f:1.f)*speed*dt);
+        std::array<vec3,2> oldFoot{marks.soleCenter(m,0),marks.soleCenter(m,1)};
+        std::array<vec3,2> oldHand{marks.palm(m,0),marks.palm(m,1)};
+        actor.update(p,yaw,dt);
+        for(int i=0;i<2;i++){
+            require(glm::distance(oldFoot[i],marks.soleCenter(m,i))<.131f,"foot snapped on restart");
+            require(glm::distance(oldHand[i],marks.palm(m,i))<.130f,"hand snapped on restart");
+        }
+    }
+    checkMesh(m);
+}
+}
+int main(){
+    try{
+        Traveler actor;
+        checkMesh(actor.mesh());
+        const auto& proxy=actor.proxyIndices();
+        require(!proxy.empty()&&proxy.size()%3==0&&proxy.size()<actor.mesh().idx.size()/2,
+                "secondary silhouette reduction");
+        for(auto i:proxy)require(i<actor.mesh().v.size(),"secondary index out of range");
+        auto triangles=actor.mesh().idx;
+        auto size=actor.mesh().v.size();
+        actor.reset(start,0);
+        Landmarks marks(actor.mesh(),start);
+        for(int fps:{24,60,144}){
+            checkStride(actor,marks,fps,2.15f);
+            checkStride(actor,marks,fps,3.7f);
+        }
+        checkGrade(actor,marks,0,-6,6,2.15f);
+        checkGrade(actor,marks,0,6,-6,3.70f);
+        checkGrade(actor,marks,27,6,-6,2.15f);
+        checkGrade(actor,marks,-16,4.3f,2.57f,1.5f);
+        checkArmSwing(actor,marks);
+        checkPivot(actor,marks);
+        checkInterruptedSteps(actor,marks);
+        checkWalkingEye(actor,marks);
+        checkShortCuts(actor,marks);
+        checkOrientation(actor);
+        require(actor.mesh().idx==triangles&&size==actor.mesh().v.size(),"topology changed");
+        checkMesh(actor.mesh());
+        std::cout<<"Traveler geometry, locomotion and contact checks passed\n";
+    }catch(const std::exception& e){
+        std::cerr<<e.what()<<'\n';
+        return 1;
+    }
+}
