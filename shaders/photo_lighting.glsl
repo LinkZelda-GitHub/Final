@@ -62,6 +62,13 @@ vec3 lightFinish(Finish f,vec3 p,vec3 face,vec3 v,float ao,bool plant,bool trans
     float visibilityTerm=shadow*(.28+.72*f.cavity);
     vec4 probe=ambientProbe(p,face);
     vec3 fill=bouncedSky(p,n,probe);
+    float interior=roomLight(p,face);
+    if(interior>0.){
+        // Lime wash and warm timber return light to the stairwell. The
+        // projected sky still controls the directional shadow at a window.
+        float facing=sat(.51+.35*n.y-.42*n.x*sign(p.x));
+        fill+=interior*(.65+.5*facing)*mix(vec3(.077,.061,.049),vec3(.317,.269,.214),daylight);
+    }
 #ifdef TRAVELER
     {
         float edge=pow(1.-sat(dot(n,v)),2.);
@@ -109,13 +116,14 @@ vec3 lightFinish(Finish f,vec3 p,vec3 face,vec3 v,float ao,bool plant,bool trans
     }
     // The irradiance volume stores both power and the weighted direction
     // towards local lamps. It cannot wash every face of a column equally.
-    if(!translucent&&lampPower>.006){
+    float source=max(lampPower,.18*smoothstep(.03,.48,interior));
+    if(!translucent&&source>.006){
         vec4 lamp=texture(irradiance,(p+vec3(29,1,56))/vec3(58,14,112));
         vec3 dl=lamp.gba/max(lamp.r,.001);
         float concentration=sat(length(dl));
         vec3 l=dl/max(.001,concentration);
         float incidence=max(.0,dot(n,l));
-        vec3 bulb=vec3(1.,.435,.178)*lamp.r*lampPower*1.54;
+        vec3 bulb=vec3(1.,.435,.178)*lamp.r*source*1.54;
 #ifndef TRAVELER
         if(!smallMirror)bulb*=lampVisibility(p,face,lamp.r);
 #endif

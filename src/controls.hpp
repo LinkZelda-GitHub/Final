@@ -51,6 +51,19 @@ class Controls {
         bool sprint=down(win,GLFW_KEY_LEFT_SHIFT)||down(win,GLFW_KEY_RIGHT_SHIFT);
         float base=cam.fly?4.6f:a.travel.walkSpeed;
         float goal=base*(sprint?1.72f:1.f);
+        if(!cam.fly){
+            vec3 foot=cam.feet();
+            if(auto run=world.stepAt({foot.x,foot.z},foot.y)){
+                // Shorter controlled strides on a steep flight. Side steps
+                // and movement along a landing retain full steering speed.
+                float angle=glm::radians(cam.yaw);
+                vec2 v{keys.x*cosf(angle)+keys.z*sinf(angle),keys.x*sinf(angle)-keys.z*cosf(angle)};
+                float across=std::abs(glm::dot(glm::normalize(v),run->forward));
+                float grade=run->rise/run->run;
+                goal*=glm::mix(1.f,glm::clamp(1.f-.64f*grade,.53f,.90f),across);
+                if(run->count>1)goal=std::min(goal,sprint?2.28f:1.47f);
+            }
+        }
         // Integrate a brief speed ramp, with no drift after the keys are released.
         float ramp=std::min(dt,std::abs(goal-speed)*.095f/base);
         float next=speed+glm::clamp(goal-speed,-dt*base/.095f,dt*base/.095f);
@@ -153,7 +166,7 @@ public:
             captured=grab;needOrigin=false;menuCursor=a.menu;
         }
     }
-    void update(GLFWwindow* win,App& a,const World& w,float dt){
+    void update(GLFWwindow* win,App& a,World& w,float dt){
         // Never replay a resize, lost frame or breakpoint as a large camera step.
         dt=glm::clamp(dt,0.f,.05f);
         auto& cam=a.camera;
@@ -196,9 +209,13 @@ public:
         syncCursor(win,a);
         if(a.focused&&!a.menu){
             look(win,a,dt);
+            if(pressed(GLFW_KEY_E)&&!cam.fly&&!cam.tour&&!cam.inspecting&&w.nearbyDoor(cam.feet())>=0){
+                if(!w.toggleDoor(cam.feet()))a.notify("请先离开门槛，再关门");
+            }
             walk(win,a,w,dt);
             if(cam.tour)cam.cruise(dt);
         }else speed=zoomLeft=0;
+        w.tickDoors(dt,cam.feet());
         scroll=0;resetZoom=false;taps.fill(false);
     }
 };

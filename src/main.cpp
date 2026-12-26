@@ -1,6 +1,6 @@
 #include "interface.hpp"
 #include "controls.hpp"
-#include "showcase.hpp"
+#include "exploration.hpp"
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -32,12 +32,14 @@ using namespace zh;
 namespace {
 struct Args {
     int w=1440,h=810,view=startView,frames=1,filmRate=0;
-    bool customPosition=false;
+    bool customPosition=false,airborne=false;
+    float altitude=0;
     bool facing=false,inspect=false;
-    float heading=0,walkSeconds=0;
+    float heading=0,walkSeconds=0,floorHint=lane;
+    bool openDoors=false;
     glm::vec4 pose{};
     bool smoke=false,showUI=false,benchmark=false,route=false,hidden=false;
-    bool profile=false,travelerFilm=false,paintingFilm=false;
+    bool profile=false,travelerFilm=false,paintingFilm=false,exploreFilm=false;
     std::string path,model;
 };
 int number(const char* s,int lo,int hi){
@@ -54,6 +56,7 @@ float decimal(const char* s){
 Args arguments(int argc,char** argv,App& app){
     Args a;
     bool explicitQuality=false;
+    float mist=-1;
     for(int i=1;i<argc;i++){
         std::string arg=argv[i];
         auto next=[&](){
@@ -63,6 +66,7 @@ Args arguments(int argc,char** argv,App& app){
         else if(arg=="--stream"){a.hidden=true;a.filmRate=number(next(),1,120);}
         else if(arg=="--traveler")a.travelerFilm=true;
         else if(arg=="--painting")a.paintingFilm=true;
+        else if(arg=="--explore")a.exploreFilm=true;
         else if(arg=="--detail"){
             app.options.detailHeight=glm::clamp(decimal(next()),.1f,1.85f);
             app.options.detailDistance=glm::clamp(decimal(next()),.42f,5.2f);
@@ -82,11 +86,17 @@ Args arguments(int argc,char** argv,App& app){
         else if(arg=="--steps")a.walkSeconds=glm::clamp(decimal(next()),0.f,30.f);
         else if(arg=="--fov")app.camera.fov=float(number(next(),int(minFov),int(maxFov)));
         else if(arg=="--view")a.view=number(next(),1,int(views.size()))-1;
-        else if(arg=="--walk"){
-            for(int j=0;j<4;j++)a.pose[j]=decimal(next());
+        else if(arg=="--floor")a.floorHint=decimal(next());
+        else if(arg=="--open-doors")a.openDoors=true;
+        else if(arg=="--walk"||arg=="--eye"){
+            a.airborne=arg=="--eye";
+            a.pose.x=decimal(next());
+            if(a.airborne)a.altitude=decimal(next());
+            for(int j=1;j<4;j++)a.pose[j]=decimal(next());
             a.customPosition=true;
         }
-        else if(arg=="--weather")app.options.air.choose(number(next(),0,3),true);
+        else if(arg=="--weather")app.options.air.choose(number(next(),0,Weather::count-1),true);
+        else if(arg=="--mist")mist=glm::clamp(decimal(next()),0.f,1.4f);
         else if(arg=="--wind")app.options.air.wind=std::clamp(decimal(next()),0.f,3.f);
         else if(arg=="--direction")app.options.air.angle=decimal(next());
         else if(arg=="--style")app.options.style=number(next(),0,3);
@@ -114,8 +124,12 @@ Args arguments(int argc,char** argv,App& app){
         else if(arg=="--paused")app.clock.running=false;
         else throw std::runtime_error("Unknown option "+arg);
     }
-    if((a.travelerFilm||a.paintingFilm)&&!a.filmRate)throw std::runtime_error("Film selection needs --stream FPS");
-    if(a.travelerFilm&&a.paintingFilm)throw std::runtime_error("Choose one film per stream");
+    if(mist>=0)app.options.air.mist=app.options.air.mistTarget=mist;
+    int selected=int(a.travelerFilm)+int(a.paintingFilm)+int(a.exploreFilm);
+    if(selected&&!a.filmRate&&!(a.exploreFilm&&a.benchmark))
+        throw std::runtime_error("Use --stream FPS, or --benchmark N for --explore");
+    if(a.exploreFilm&&a.route)throw std::runtime_error("Choose --explore or --route");
+    if(selected>1)throw std::runtime_error("Choose one film per stream");
     if(app.options.detailDistance>0&&(a.path.empty()||!app.camera.thirdPerson))
         throw std::runtime_error("--detail needs --shot PATH --third");
     if(a.route&&!a.benchmark)throw std::runtime_error("--route needs --benchmark N");
@@ -166,6 +180,69 @@ std::vector<unsigned char> validateFrame(int w,int h){
     if(hi-lo<12)throw std::runtime_error("Empty color buffer");
     return pixels;
 }
+double difference(const std::vector<unsigned char>& a,const std::vector<unsigned char>& b){
+    size_t changed=0;
+    for(size_t i=0;i<a.size();i+=4)
+        for(int c=0;c<3;c++)changed+=std::abs(a[i+c]-b[i+c])>5;
+    return double(changed)/(a.size()/4*3);
+}
+// Include the real mesh, per-step pose and depth test. An invisible foot
+// can pass a perfect navigation test if a visual slab was placed too high.
+void checkLandings(Renderer& renderer,World& world,int w,int h){
+    Camera c;
+    Options settings;
+    settings.quality=Quality::Native;
+    settings.temporal=false;
+    Clock day;day.hour=14.27f;
+    day.seasonTarget=day.season=1;
+    float time=0;
+    auto frame=[&]{
+        renderer.draw(c,day,settings,time,w,h);
+        return validateFrame(w,h);
+    };
+    c.thirdPerson=true;c.pitch=-13;
+    size_t least=size_t(w)*h;
+    for(vec3 foot:{vec3(-10,1.24f,-13.8f),vec3(10,1.24f,33.52f),vec3(5.457f,2.1f,44.50f)}){
+        c.eye=world.landing({foot.x,foot.z},foot.y)+up(eyeHeight);
+        c.bodyYaw=c.yaw=foot.y>2?180.f:foot.x<0?90.f:-90.f;
+        ++c.relocation;
+        frame();
+        for(int i=0;i<8;i++){
+            c.move(world,{0,0,1},.036f);
+            time+=1.f/40;frame();
+            auto tags=renderer.surfaceTags();
+            size_t leather=std::count(tags.begin(),tags.end(),199);
+            least=std::min(least,leather);
+        }
+    }
+    std::cout<<"Minimum boot pixels in pavilions and on stairs: "<<least<<"\n";
+    if(least<std::max<size_t>(4,size_t(w)*h/16000))throw std::runtime_error("Boots hidden by platform");
+    c.thirdPerson=false;c.jump(0);
+    for(int style=0;style<4;style++){
+        settings.style=style;
+        settings.air.choose(0,true);
+        auto clear=frame();
+        settings.air.mist=1.f;
+        if(difference(clear,frame())<.1)throw std::runtime_error("Inactive water mist");
+    }
+    c.jump(2);settings.style=0;day.hour=21.3f;
+    settings.air.choose(5,true);
+    frame();settings.reflection=false;frame();
+    settings.air.choose(0,true);settings.reflection=true;day.hour=14.27f;
+    auto& door=world.doors.back();
+    c.jump(startView);
+    c.eye=door.sill+1.285f*vec3(-door.axis.y,0,door.axis.x)+up(lane+eyeHeight-door.sill.y);
+    c.yaw=glm::degrees(atan2f(door.axis.y,door.axis.x));
+    door.opening=false;door.progress=0;
+    auto shut=frame();
+    if(!world.toggleDoor(c.feet()))throw std::runtime_error("Cannot open shop door");
+    world.tickDoors(.29f,c.feet());auto moving=frame();
+    world.tickDoors(.36f,c.feet());auto open=frame();
+    if(difference(shut,moving)<.02||difference(moving,open)<.02)
+        throw std::runtime_error("Door leaves missing from render");
+    world.toggleDoor(c.feet());world.tickDoors(.81f,c.feet());
+    frame();
+}
 // Use broad image statistics on a fixed street, not driver-specific PNG
 // hashes. Keep geometry, time, weather and exposure fixed between controls.
 void checkPaint(Renderer& renderer,int w,int h){
@@ -177,12 +254,6 @@ void checkPaint(Renderer& renderer,int w,int h){
     auto frame=[&]{
         renderer.draw(camera,clock,options,4.f,w,h);
         return validateFrame(w,h);
-    };
-    auto difference=[](const auto& a,const auto& b){
-        size_t changed=0;
-        for(size_t i=0;i<a.size();i+=4)
-            for(int c=0;c<3;c++)changed+=std::abs(a[i+c]-b[i+c])>5;
-        return double(changed)/(a.size()/4*3);
     };
     const auto total=size_t(w)*h;
     {
@@ -223,7 +294,7 @@ void checkPaint(Renderer& renderer,int w,int h){
     std::cout<<"Oil: size response "<<width<<", relief response "<<relief<<"\n";
     if(width<.09||relief<.045)throw std::runtime_error("Inactive impasto control");
 }
-void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,const World& w){
+void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,World& w){
     glfwSwapInterval(0);
     int width,height;
     glfwGetFramebufferSize(window,&width,&height);
@@ -241,11 +312,14 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,cons
         glReadBuffer(GL_BACK);
         std::vector<unsigned char> rgb(size_t(width)*height*3);
         app.recording=true;
-        int duration=a.paintingFilm?paintingSeconds:a.travelerFilm?travelerSeconds:showcaseSeconds;
+        int duration=a.exploreFilm?explorationSeconds:a.paintingFilm?paintingSeconds:
+                     a.travelerFilm?travelerSeconds:showcaseSeconds;
         auto sequence=a.paintingFilm?paintingReel:a.travelerFilm?travelerReel:showcase;
         for(int i=0;i<duration*a.filmRate;i++){
             float t=float(i)/a.filmRate;
-            if(sequence(app,w,t,1.f/a.filmRate)>.14f)
+            float dt=1.f/a.filmRate;
+            float delta=a.exploreFilm?explorationReel(app,w,t,dt):sequence(app,w,t,dt);
+            if(delta>.14f)
                 throw std::runtime_error("Blocked path at "+std::to_string(t));
             app.hud=t<37.f||t>=44.f;
             frame();
@@ -260,7 +334,7 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,cons
     if(a.smoke){
         for(int i=0;i<13;i++){
             app.camera.jump(i%views.size());app.options.debug=i<=5?0:i-6;
-            app.options.air.choose(i%4,true);
+            app.options.air.choose(i%Weather::count,true);
             app.clock.hour=fmodf(i*5.43f+1,24.f);app.clock.season=float(i%4);
             app.options.style=i%4;app.options.outline=i==1;
             frame();validateFrame(width,height);
@@ -381,7 +455,10 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,cons
                 app.options.style=i;app.time+=1.f/30;frame();validateFrame(width,height);
             }
         }
-        if(!a.showUI)checkPaint(renderer,width,height);
+        if(!a.showUI){
+            checkLandings(renderer,w,width,height);
+            checkPaint(renderer,width,height);
+        }
         std::cout<<"Smoke checks passed\n";return;
     }
     if(a.walkSeconds>0){
@@ -396,7 +473,20 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,cons
     if(a.benchmark){
         // Repeatable camera path, independent of the player's chosen movement speed.
         // Block only in the benchmark so that percentiles include GPU execution.
+        int simulationStep=0;
+        int rate=std::max(60,(a.frames+explorationSeconds-1)/explorationSeconds);
         auto pose=[&](int i){
+            if(a.exploreFilm){
+                // Retain every simulation event even if only a few frames
+                // are requested. At 2880 samples this is exactly 60 Hz.
+                int target=i*rate*explorationSeconds/a.frames;
+                while(simulationStep<=target){
+                    float t=float(simulationStep++)/rate;
+                    if(explorationReel(app,w,t,1.f/rate)>.14f)
+                        throw std::runtime_error("Blocked benchmark route at "+std::to_string(t));
+                }
+                return;
+            }
             if(!a.route)return;
             float u=float(i)/a.frames;
             float z=18.55f-14.5f*u;
@@ -416,7 +506,9 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,cons
         for(int i=0;i<a.frames;i++){
             double before=glfwGetTime();
             constexpr float dt=1.f/60;
-            app.time+=dt;app.clock.tick(dt);app.options.air.tick(dt);
+            if(!a.exploreFilm){
+                app.time+=dt;app.clock.tick(dt);app.options.air.tick(dt);
+            }
             pose(i);
             frame();glfwSwapBuffers(window);glFinish();
             samples.push_back(1000*(glfwGetTime()-before));
@@ -442,7 +534,7 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,cons
     if(!a.path.empty())Renderer::capture(a.path,width,height);
     std::cout<<width<<"x"<<height<<" main triangles "<<renderer.triangles()<<"\n";
 }
-void run(GLFWwindow* window,App& app,Renderer& renderer,const World& world){
+void run(GLFWwindow* window,App& app,Renderer& renderer,World& world){
     Controls controls;
     controls.attach(window);
     setupUI(window);
@@ -539,18 +631,19 @@ int main(int argc,char** argv){
         std::cerr<<"OpenGL "<<glGetString(GL_VERSION)<<" / "<<glGetString(GL_RENDERER)<<"\n";
         {
             World world;world.build(a.model);
+            if(a.openDoors)for(auto& d:world.doors){d.opening=true;d.progress=1.f;}
             if(a.customPosition){
-                glm::vec2 p=world.nearestPath(glm::vec2(a.pose));
-                app.camera.eye={p.x,ground(p)+eyeHeight,p.y};
+                app.camera.eye=a.airborne?vec3(a.pose.x,a.altitude,a.pose.y):
+                    world.landing(glm::vec2(a.pose),a.floorHint)+up(eyeHeight);
                 app.camera.bodyYaw=app.camera.yaw=a.pose.z;
                 app.camera.pitch=glm::clamp(a.pose.w,-pitchLimit,pitchLimit);
-                app.camera.fly=app.camera.tour=false;
+                app.camera.fly=a.airborne;app.camera.tour=false;
             }
             if(a.facing)app.camera.bodyYaw=a.heading;
             if(a.inspect)app.camera.inspect();
             Renderer renderer(world);checkGL();
             if(a.hidden){
-                if(a.filmRate)a.showUI=!a.travelerFilm&&!a.paintingFilm;
+                if(a.filmRate)a.showUI=!a.travelerFilm&&!a.paintingFilm&&!a.exploreFilm;
                 if(a.showUI)setupUI(window);
                 offscreen(window,a,app,renderer,world);
                 if(a.showUI)shutdownUI();

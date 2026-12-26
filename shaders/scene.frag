@@ -1,5 +1,6 @@
 #version 410 core
 #include "frame.glsl"
+#include "mist.glsl"
 #include "materials.glsl"
 #ifdef INK_SPRIG
 #define kind Sprigs
@@ -47,7 +48,7 @@ void main(){
         if(texture(surface,tex,-1.15).a<.43)discard;
         if(dot(n,v)<0.)n=-n;
         if(n.y<0.)n=-n;
-        outColor=vec4(washHill(p,n,dist,true),1.);
+        outColor=vec4(reflectedMist(washHill(p,n,dist,true),p),1.);
         outNormal=vec4(n*.5+.5,.21);
         return;
     }
@@ -61,6 +62,7 @@ void main(){
     vec3 grain=texture(surface,uv*.235).rgb;
     float tint=grain.r-.5;
     float glow=0.,gloss=.025, shade=1.,edge=1.;
+    float interior=smoothstep(.04,.39,roomLight(p,n));
     vec3 emission=vec3(0);
 #ifdef INK_SPRIG
     vec3 tip=leafMark(tex,n,mat);
@@ -144,7 +146,7 @@ void main(){
         lacquer=mix(lacquer,mix(vec3(1.,.79,.27),vec3(.716,.163,.074),amber),printMask.z*.85);
         base=lacquer;
         float heart=pow(sat(r*max(dot(n,v),0.)+.01),2.);
-        emission=(.19+1.31*lampPower)*(lacquer*(.32+.45*r)+vec3(.58,.364,.107)*heart*.85);
+        emission=(.19+1.31*max(lampPower,.29*interior))*(lacquer*(.32+.45*r)+vec3(.58,.364,.107)*heart*.85);
         emission*=(1.-ribs)*vec3(1.,.93,.85);
         emission*=1.-.62*printMask.y;
         shade*=1.-ribs;
@@ -240,7 +242,7 @@ void main(){
         shade=.955+.074*sin(uv.x*31.)+.071*grain.r;
     }
     if(season.w>.001&&kind!=-2&&mat!=Lantern&&mat!=Glow&&mat!=Window&&mat!=Sign&&mat!=ArtGlass){
-        float coverage=smoothstep(.24,.63,n.y+.38*tint+.1*grain.g);
+        float coverage=smoothstep(.24,.63,n.y+.38*tint+.1*grain.g)*(1.-interior);
         if(mat==Paving)coverage*=.87+.12*grain.r;
         if(mat==Gold||mat==Lacquer||mat==Satin)coverage*=.08;
         if(mat==Wood)coverage*=.44;
@@ -265,7 +267,7 @@ void main(){
     if(kind!=-2)ao*=footContact(p,n);
     float local=localLight(p);
     if(kind!=-2)local*=lampVisibility(p,n,local);
-    local*=.051+.93*lampPower;
+    local*=.051+.93*max(lampPower,.135*interior);
     local=1.04*(1.-exp(-local*.96));
     if(mat==Window||mat==Lantern||mat==Glow||mat==ArtGlass)local*=.04;
     if(plant)local*=.62;
@@ -282,7 +284,7 @@ void main(){
     if(mat==Paving||mat==Rock)c+=sky.rgb*gloss*.23*pow(1.-abs(dot(v,n)),2.);
     if(wetness>.001&&passID==0&&n.y>.53&&(mat==Paving||mat==Tile||mat==Rock||mat==Wood)){
         float exposed=1.-smoothstep(.15,.71,topAt(p.xz)-p.y);
-        float wet=wetness*mix(.21,1.,exposed);
+        float wet=wetness*mix(.21,1.,exposed)*(1.-interior);
         c*=1.-.23*wet;
         if(abs(p.y-1.)<.045){
             float patchiness=smoothstep(.24,.61,grain.r+.27*(grain.g-.5));
@@ -304,6 +306,7 @@ void main(){
         outColor.rgb=mix(tuft,lineInk,tip.x*sat(artParams.x*1.72)*.932);
     }
 #endif
+    outColor.rgb=reflectedMist(outColor.rgb,p);
     // Ink distinguishes unpainted wall and stone from timber and roof tile.
     if(style==2&&(mat==Plaster||mat==Paving||mat==Rock||mat==Trim))edge=.51;
     outNormal=vec4(n*.5+.5,edge);

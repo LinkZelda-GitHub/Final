@@ -214,6 +214,37 @@ void exercise(GLFWwindow* win,bool visible){
         float hour=app.clock.hour;
         for(int i=0;i<180;i++)step();
         require(app.minimap&&near(app.options.air.rain,1.f)&&near(hour,app.clock.hour),"quick taps dropped");
+        tap(GLFW_KEY_B);
+        require(app.options.air.mode==4&&app.options.air.mistTarget==1.f,"fog shortcut");
+        for(int i=0;i<125;i++)step();
+        require(app.options.air.mist>.5f,"fog did not fade in");
+        draw();tap(GLFW_KEY_B);
+        require(app.options.air.mode==5&&app.options.air.mistTarget>0.f,"drizzle shortcut");
+        tap(GLFW_KEY_B);
+        require(app.options.air.mode==0&&!app.options.air.mistTarget,"weather wrap");
+        const auto& door=world.doors.back();
+        vec3 outside(-door.axis.y,0,door.axis.x);
+        cam.eye=door.sill+outside*1.18f+up(lane+eyeHeight-door.sill.y);
+        cam.yaw=glm::degrees(atan2f(-outside.x,outside.z));
+        ++cam.relocation;
+        draw();tap(GLFW_KEY_TAB);tap(GLFW_KEY_E);tap(GLFW_KEY_TAB);
+        require(!door.opening,"menu key leaked into world interaction");
+        tap(GLFW_KEY_E);require(door.opening&&door.progress>0,"open from street");
+        draw();
+        for(int i=0;i<40;i++)step();
+        require(near(door.progress,1),"door stalled");
+        key(GLFW_KEY_W,GLFW_PRESS);
+        for(int i=0;i<45;i++)step();
+        key(GLFW_KEY_W,GLFW_RELEASE);step();
+        float position=glm::dot(cam.feet()-door.sill,outside);
+        require(position<.43f&&position>-.43f,"missed threshold");
+        tap(GLFW_KEY_E);require(door.opening,"door closed on player");
+        key(GLFW_KEY_W,GLFW_PRESS);
+        for(int i=0;i<26;i++)step();
+        key(GLFW_KEY_W,GLFW_RELEASE);step();
+        require(glm::dot(cam.feet()-door.sill,outside)<-.43f,"did not enter shop");
+        tap(GLFW_KEY_E);require(!door.opening,"cannot close from inside");
+        draw();tap(GLFW_KEY_R);
         tap(GLFW_KEY_C);require(cam.tour,"start tour");
         key(GLFW_KEY_W,GLFW_PRESS);step();key(GLFW_KEY_W,GLFW_RELEASE);
         require(!cam.fly&&!cam.tour,"resume walking");
@@ -226,7 +257,7 @@ void exercise(GLFWwindow* win,bool visible){
         for(auto q:{Quality::Fast,Quality::Native,Quality::Balanced}){
             app.options.quality=q;draw();
         }
-        std::cout<<"Focus changes, Tab, RMB, zoom, walk, release, flight, rain and presets OK\n";
+        std::cout<<"Focus changes, Tab, RMB, zoom, walk, release, flight, rain, mist, doors and presets OK\n";
     }
     shutdownUI();controls.detach(win);
 }

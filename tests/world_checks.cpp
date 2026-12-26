@@ -194,19 +194,27 @@ void checkPanels(const World& w){
 }
 void checkPaths(const World& w){
     // Flood-fill a 20 cm grid. Bridge rails and shop corners are solid even at sprint speed.
-    constexpr int nx=191,nz=481;
+    constexpr int nx=191,nz=515; // Pad the new walkable decks that extend to +/-50.03 m.
     std::vector<int> grid(nx*nz);
     auto xy=[](int index){return vec2((index%nx-nx/2)*.2f,(index/nx-nz/2)*.2f);};
     auto index=[](vec2 p){return (nz/2+int(roundf(p.y*5)))*nx+nx/2+int(roundf(p.x*5));};
-    for(int i=0;i<int(grid.size());i++)grid[i]=w.walkable(xy(i))?1:0;
+    std::vector<float> elevation(grid.size());
+    for(int i=0;i<int(grid.size());i++){
+        vec2 p=xy(i);
+        elevation[i]=w.floorAt(p,ground(p));
+        grid[i]=w.canStand(p,elevation[i])?1:0;
+    }
     std::queue<int> todo;
-    todo.push(index({0,27}));
+    todo.push(index({views[startView].eye.x,views[startView].eye.z}));
     int n=0;
     while(!todo.empty()){
         int p=todo.front();todo.pop();
         if(grid[p]!=1)continue;
         n++;grid[p]=2;
-        for(int d:{1,-1,nx,-nx})if(grid[p+d]==1)todo.push(p+d);
+        require(p>=nx&&p+nx<int(grid.size())&&p%nx>0&&p%nx<nx-1,"world exceeded grid");
+        for(int d:{1,-1,nx,-nx})
+            if(grid[p+d]==1&&std::abs(elevation[p]-elevation[p+d])<=.221f)
+                todo.push(p+d);
     }
     auto target=[&](vec2 p){
         if(grid[index(p)]!=2){
@@ -228,6 +236,13 @@ void checkPaths(const World& w){
             target({s*4.93f,z});
             target({s*(z==-7.f&&s>0?17.4f:14.03f),z});
         }
+    }
+    for(auto& entry:w.doors)
+        target(vec2(entry.sill.x,entry.sill.z)+vec2(-entry.axis.y,entry.axis.x)*1.2f);
+    for(float side:{-1.f,1.f}){
+        target({side*10,side>0?33.52f:-13.8f});
+        target({0,side*46.83f});
+        for(float x:{-5.457f,5.457f})target({x,49.25f*side});
     }
     for(auto& v:views){
         vec2 p(v.eye.x,v.eye.z);

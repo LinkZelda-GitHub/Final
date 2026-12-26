@@ -113,7 +113,8 @@ vec3 lampCloth(inout Finish f,vec3 v,vec3 grain,float dist){
     transmit*=1.-.965*glyph;
     transmit+=vec3(.24,.078,.012)*core*(1.-glyph);
     float source=(.205+.47*r+1.32*core)*(1.-.226*age);
-    return transmit*(.027+lampPower*2.14)*source*grainFactor*(1.-rib);
+    float wick=max(lampPower,.34*smoothstep(.04,.44,roomLight(worldPos,f.normal)));
+    return transmit*(.027+wick*2.14)*source*grainFactor*(1.-rib);
 }
 void main(){
     vec3 p=worldPos,face=normalize(N),v=normalize(eye-p);
@@ -309,20 +310,23 @@ void main(){
         ao*=1.-groundContact*proximity*(1.-smoothstep(.0,.54,abs(p.y-1.)))*extra.x;
     }
     ao*=footContact(p,face);
-    float exposed=1.;
-    if((wetness>.001||season.w>.001)&&p.y<14.)exposed=1.-smoothstep(.15,.68,topAt(p.xz)-p.y);
+    float exposed=1.,outside=1.;
+    if((wetness>.001||season.w>.001)&&p.y<14.){
+        exposed=1.-smoothstep(.15,.68,topAt(p.xz)-p.y);
+        outside=1.-smoothstep(.04,.395,roomLight(p,face));
+    }
     if(season.w>.001&&!luminous&&mat!=Sign&&mat!=Pool){
         float coverage=smoothstep(.21,.64,face.y+.38*(grain.r-.5)+.1*grain.g);
         if(mat==Gold||mat==Lacquer||mat==Satin)coverage*=.08;
         if(mat==Wood)coverage*=.49;
-        float snow=season.w*coverage*(1.-.82*wetness)*mix(.128,1.,exposed);
+        float snow=season.w*coverage*(1.-.82*wetness)*mix(.128,1.,exposed)*outside;
         f.albedo=mix(f.albedo,vec3(.873,.91,.942),snow*(.95+.05*grain.g));
         f.rough=mix(f.rough,.89,snow);
         f.metallic*=1.-snow;
     }
     float wet=0.,pool=0.;
     if(wetness>.001&&!luminous&&(stone||mat==Wood||mat==Canopy||mat==Bamboo||mat==Lacquer||plant)){
-        wet=wetness*mix(.108,1.,exposed)*(.39+.61*sat(face.y));
+        wet=wetness*mix(.108,1.,exposed)*outside*(.39+.61*sat(face.y));
         pool=wet*smoothstep(.32,.592,grain.r+.31*(grain.g-.5))*smoothstep(.68,.98,face.y);
         f.albedo*=1.-.238*wet;
         f.rough=mix(f.rough,.148,wet*.32+.64*pool);

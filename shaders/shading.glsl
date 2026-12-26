@@ -1,3 +1,11 @@
+// BA of the ground atlas store window reach and ceiling height. Sample
+// just in front of the surface to distinguish the two sides of thin walls.
+float roomLight(vec3 p,vec3 n){
+    if(abs(p.x)<6.54||abs(p.x)>13.91||p.y>8.3||p.y<.96)return 0.;
+    vec2 q=(p.xz+.069*n.xz)/vec2(51.2,102.4)+.5;
+    vec2 room=textureLod(groundMap,q,0.).ba;
+    return room.x*smoothstep(-.12,.08,14.*room.y-p.y);
+}
 float staticVisibility(vec3 p,vec3 n){
     if(settings.w<.5)return 1.;
     vec3 q=(lightVP*vec4(p+n*.023,1)).xyz*.5+.5;

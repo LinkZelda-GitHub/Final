@@ -69,6 +69,40 @@ struct Obstacle {
     float c,s;
     bool contains(vec2 p,float padding) const;
 };
+// Heights and distances are metres. All registered geometry is in world
+// coordinates, even when the builder used a rotated shop or pavilion frame.
+struct Deck {
+    Obstacle area;
+    float height;
+    const char* label;
+};
+struct Barrier {
+    Obstacle area;
+    float bottom,top;
+};
+struct StairRun {
+    vec3 lower;
+    vec2 forward;
+    float width,run,rise;  // Full width, tread depth, height of one riser.
+    int count;
+    const char* label;
+    vec2 local(vec2 p) const;
+    float height(float along,bool smooth) const;
+};
+struct Door {
+    vec3 sill;
+    vec2 axis; // Unit local X. The facade faces (-axis.y,axis.x).
+    float width,height;
+    const char* label;
+    bool opening=false;
+    float progress=0;
+    std::vector<Instance> leaves; // Closed transforms, left leaf first.
+    float offset() const;
+    vec2 local(vec2 p) const;
+    Obstacle leaf(int side) const;
+    bool occupied(vec3 feet) const;
+    void pose(std::vector<Instance>& out) const;
+};
 struct Light {
     vec3 p;
     float size;
@@ -81,6 +115,10 @@ struct World {
     std::vector<Obstacle> walls;
     std::vector<Light> lights;
     std::vector<Obstacle> hulls;
+    std::vector<Deck> decks,shelters;
+    std::vector<Barrier> barriers;
+    std::vector<StairRun> steps;
+    std::vector<Door> doors;
     std::mt19937 gen{928105};
     int motion=0;
     vec3 hook{};
@@ -119,7 +157,23 @@ struct World {
     void makeShapes();
     void build(const std::string& model = {});
     void modelAt(const std::string& file,vec3 base,float height,float angle);
+    void deck(vec3 surfaceCenter,float width,float depth,const char* label);
+    void barrier(vec3 center,vec3 size);
+    void shelter(vec3 ceiling,float width,float depth);
+    void stairs(vec3 lower,vec3 upper,float width,int count,const char* label,Surface finish=Wood);
+    void door(vec3 sill,float width,float height,vec3 wood,const char* label);
+    void riverLanding(bool theatre);
+    int nearbyDoor(vec3 feet) const;
+    bool toggleDoor(vec3 feet);
+    void tickDoors(float dt,vec3 feet);
+    const StairRun* stepAt(vec2 p,float referenceY) const;
+    bool onSteps(vec2 p,float y) const {return stepAt(p,y)!=nullptr;}
+    float footing(vec2 p,float referenceY) const;
+    float floorAt(vec2 p,float referenceY) const;
+    const char* place(vec3 feet) const;
     bool walkable(vec2 p) const;
+    bool canStand(vec2 p,float height) const;
+    vec3 landing(vec2 p,float referenceY) const;
     vec2 nearestPath(vec2 p) const;
 };
 // Scoped local coordinates for facades, props, boats and pavilion stories.
@@ -178,7 +232,9 @@ struct Clock {
 };
 struct Weather {
     int mode=0;
+    static constexpr int count=6;
     float cloud=0,rain=0,wet=0,wind=1.f,angle=21.f;
+    float mist=0,mistTarget=0;
     vec2 drift{0};
     void choose(int index,bool instant=false);
     void tick(float dt);

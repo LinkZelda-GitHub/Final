@@ -129,6 +129,7 @@ struct Program {
         glUniform1i(glGetUniformLocation(id,"skyMaps"),15);
         glUniform1i(glGetUniformLocation(id,"hemisphere"),9);
         glUniform1i(glGetUniformLocation(id,"skyTransfer"),4);
+        glUniform1i(glGetUniformLocation(id,"mistOpening"),10);
         glUniform1i(glGetUniformLocation(id,"facadeColor"),5);
         glUniform1i(glGetUniformLocation(id,"facadeDepth"),6);
     }
@@ -181,7 +182,7 @@ GLuint bakeLights(const std::vector<Light>& lights){
 // Ground proximity for the contact darkening under shop fronts, trees and moored boats.
 GLuint bakeGround(const World& world){
     constexpr int W=512,H=1024;
-    std::vector<vec2> field(W*H,vec2(0));
+    std::vector<vec4> field(W*H,vec4(0));
     auto draw=[&](const Obstacle& o,int channel){
         float r=glm::length(o.half)+2.1f;
         glm::ivec2 center=glm::ivec2(glm::round(o.center*10.f))+glm::ivec2(W/2,H/2);
@@ -200,10 +201,28 @@ GLuint bakeGround(const World& world){
         }
     };
     for(auto& o:world.walls)draw(o,0);
+    for(auto& b:world.barriers)if(b.bottom<lane+.24f&&b.top>lane+.18f)draw(b.area,0);
     for(auto& o:world.hulls)draw(o,1);
+    // Store the diffuse window reach and ceiling in the unused channels.
+    // A filtered lookup can serve both floors without a per-pixel loop
+    // over stores. The front of every local shop points along its +Z.
+    for(const auto& room:world.shelters){
+        const auto& o=room.area;
+        int r=int(std::ceil(glm::length(o.half)*10));
+        int cx=W/2+int(roundf(o.center.x*10)),cz=H/2+int(roundf(o.center.y*10));
+        for(int z=std::max(cz-r,0);z<=std::min(cz+r,H-1);z++)
+        for(int x=std::max(cx-r,0);x<=std::min(cx+r,W-1);x++){
+            vec2 p=.1f*vec2(x-W/2+.5f,z-H/2+.5f)-o.center;
+            vec2 q(o.c*p.x-o.s*p.y,o.s*p.x+o.c*p.y);
+            if(std::abs(q.x)>o.half.x||std::abs(q.y)>o.half.y)continue;
+            float falloff=1.f/(1.f+.24f*sq(o.half.y-q.y)+.108f*sq(q.x));
+            field[z*W+x].z=.44f+.56f*falloff;
+            field[z*W+x].w=room.height/14.f;
+        }
+    }
     GLuint tex;
     glGenTextures(1,&tex);bind(10,tex);
-    glTexImage2D(GL_TEXTURE_2D,0,GL_RG8,W,H,0,GL_RG,GL_FLOAT,field.data());
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,W,H,0,GL_RGBA,GL_FLOAT,field.data());
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
     return tex;
@@ -555,7 +574,7 @@ FrameData dataFor(const Camera& cam,const Clock& clock,const Options& opt,float 
     float sunMix=glm::smoothstep(.18f,.5f,day);
     direct*=glm::mix(.37f,.69f,sunMix)*(.25f+.75f*std::abs(sunMix*2-1));
     const Weather& air=opt.air;
-    f.climate=vec4(air.cloud,air.rain,air.wet,0);
+    f.climate=vec4(air.cloud,air.rain,air.wet,air.mist);
     f.flow=vec4(air.direction(),air.drift);
     vec3 bank=glm::mix(rgb(0x202c47),rgb(0xa2becb),day);
     zenith=glm::mix(zenith,bank*.77f,air.cloud);
@@ -625,6 +644,23 @@ struct Renderer::Impl {
     size_t triangleCount=0;
     std::vector<std::unique_ptr<Geometry>> geo;
     std::vector<std::unique_ptr<Batch>> batches;
+    size_t wallBatches=0;
+    // Each pair of sliding leaves shares one instanced draw in the normal,
+    // depth, shadow and reflection passes. No stream updates while at rest.
+    struct DoorStream {
+        const Door* door;
+        Batch* batch;
+        float progress;
+        std::vector<Instance> posed;
+        void sync(){
+            if(progress==door->progress)return;
+            progress=door->progress;
+            door->pose(posed);
+            glBindBuffer(GL_ARRAY_BUFFER,batch->instances);
+            glBufferData(GL_ARRAY_BUFFER,posed.size()*sizeof(Instance),posed.data(),GL_STREAM_DRAW);
+        }
+    };
+    std::vector<DoorStream> sliding;
     CameraRig rig;
     Traveler traveler{Traveler::Output::Palette};
     std::unique_ptr<SkinStream> skin;
@@ -635,6 +671,7 @@ struct Renderer::Impl {
     float lastPose=-1;
     bool bodyVisible=false;
     Impl(const World& w):rig(w),lampSources(w.lights){
+        traveler.setWorld(&w);
         glGenVertexArrays(1,&quad);glBindVertexArray(quad);
         noise=png("assets/surface.png",4,GL_REPEAT);
         lettering=png("assets/brush.png",1,GL_CLAMP_TO_EDGE);
@@ -692,6 +729,13 @@ struct Renderer::Impl {
                 else batches.push_back(std::make_unique<Batch>(*geo[k],w.shapes[k],items.data(),
                                                               int(items.size()),k,alternate[k]));
             }
+            if(k==Box)for(const auto& d:w.doors){
+                auto batch=std::make_unique<Batch>(*geo[k],w.shapes[k],d.leaves.data(),int(d.leaves.size()),k);
+                batch->extents+=glm::abs(vec3(d.axis.x,0,d.axis.y))*(d.width*.5f+.05f);
+                sliding.push_back({&d,batch.get(),0.f,{}});
+                batches.push_back(std::move(batch));
+            }
+            if(k==Box)wallBatches=batches.size()-1;
             if(k==Sprigs&&!sprigs.cells.empty()){
                 // The sprig stream is filled with visible instances per pass.
                 batches.push_back(std::make_unique<Batch>(*geo[k],w.shapes[k],&identity,1,k,alternate[k]));
@@ -752,7 +796,12 @@ struct Renderer::Impl {
         bool dappled=leafShadow&&f.modes.w!=int(Quality::Fast);
         bool inkLeaves=f.modes.x==2&&(pass==0||reflected);
         bool leafProgram=scanLeaves||dappled||inkLeaves;
-        for(auto& batch:batches){
+        // The colour pass already has a depth prepass. In a mirror, draw
+        // the solid walls first to reject hidden panels, rails and interior
+        // details before evaluating their lighting. Keep the full geometry.
+        size_t panelSlot=reflected?wallBatches:0;
+        for(size_t i=0;i<batches.size();i++){
+            auto& batch=batches[i<panelSlot?i+1:i==panelSlot?0:i];
             int k=batch->kind;
             if(pass==3&&k!=Ball&&k!=Shade&&k!=Crown)continue;
             if(pass==1&&((k==Sprigs&&!dappled)||k==Tuft))continue;
@@ -1035,6 +1084,7 @@ struct Renderer::Impl {
     void draw(const Camera& player,const Clock& clock,const Options& opt,float time,int outWidth,int outHeight){
         timing.mark(Timing::Start);
         triangleCount=0;
+        for(auto& door:sliding)door.sync();
         bool fast=opt.quality==Quality::Fast,native=opt.quality==Quality::Native;
         // Scale the expensive 3D passes only. The HUD always uses the display's pixels.
         float budget=fast?1152.f*648.f:1600.f*900.f;
@@ -1108,8 +1158,8 @@ struct Renderer::Impl {
             uniforms(f,top,1);renderTown(f,1);coverReady=true;
         }
         bind(11,cover.depth);
+        bind(4,skyVisibility,GL_TEXTURE_3D);
         if(opt.style==0){
-            bind(4,skyVisibility,GL_TEXTURE_3D);
             bind(5,facades.color);bind(6,facades.depth);
             photoData.bind();
         }else bind(14,paint);
@@ -1189,6 +1239,7 @@ struct Renderer::Impl {
         if(upscale||antialias||paintInk)resolve.use();
         else {glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,width,height);}
         timing.mark(Timing::Ink);
+        if(opt.air.mist>.0001f)bind(10,skyVisibility,GL_TEXTURE_3D);
         rect(opt.style==0?post:opt.style==1?celPost:opt.style==2?inkPost:oilPost);
         if(antialias){
             bind(5,resolve.color);

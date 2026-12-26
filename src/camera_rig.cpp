@@ -41,9 +41,10 @@ struct CameraRig::Impl {
     static constexpr int sizeX=26,sizeZ=54;
     std::array<std::vector<int>,sizeX*sizeZ> grid;
     std::vector<Collider> objects;
+    const World& world;
     unsigned serial=0,relocation=0;
     vec3 previous{},previousDir{};
-    float time=-1,arm=0,settle=0,ink=0,photo=0;
+    float time=-1,arm=0,settle=0,ink=0,photo=0,shoulder=0;
     bool third=false,inspecting=false;
     float orbitYaw=0,inputYaw=0,orbitPitch=0,orbitRange=portraitDefault;
     static int col(float x){return std::clamp(int(floorf(x*.5f))+sizeX/2,0,sizeX-1);}
@@ -56,7 +57,7 @@ struct CameraRig::Impl {
         for(int z=row(c.z-r.z);z<=row(c.z+r.z);z++)
             for(int x=col(c.x-r.x);x<=col(c.x+r.x);x++)grid[z*sizeX+x].push_back(i);
     }
-    Impl(const World& world){
+    Impl(const World& world):world(world){
         for(auto& entry:world.blocks){
             auto& block=entry.second;
             for(int kind=Box;kind<=Crown;kind++)for(auto& instance:block.items[kind]){
@@ -101,6 +102,17 @@ struct CameraRig::Impl {
                 if(obj.tested==serial)continue;
                 obj.tested=serial;
                 distance=obj.limit(pivot,dir,radius,distance);
+            }
+        }
+        // Resolve the boom against the current opening on both sides.
+        for(const auto& door:world.doors){
+            if(glm::distance(door.sill,pivot)>distance+door.width+door.height)continue;
+            for(int side:{-1,1}){
+                auto a=door.leaf(side);
+                glm::mat3 axes(vec3(a.c,0,-a.s),up(1),vec3(a.s,0,a.c));
+                Collider leaf{{a.center.x,door.sill.y+.5f*door.height,a.center.y},
+                              {a.half.x,.5f*door.height,a.half.y},glm::transpose(axes)};
+                distance=leaf.limit(pivot,dir,radius,distance);
             }
         }
         if(dir.y<-.001f)distance=std::min(distance,(pivot.y-.29f)/-dir.y);
@@ -204,16 +216,34 @@ Lens CameraRig::evaluate(const Camera& player,const Options& opt,float seconds,f
         float room=state.available(pivot,dir,followMax,radius);
         float goal=std::min(room,player.followDistance);
         bool approaching=false;
+        bool confined=state.world.place(player.feet())!=nullptr;
         if(!lens.cut&&dt>0){
-            // Lead the walk by a tenth of a second so a thin post crossing
-            // the sight line does not require an abrupt three-metre cut.
-            vec3 travel=movement*std::min(.125f/dt,.48f/std::max(.0001f,glm::length(movement)));
-            vec3 turn=dir-state.previousDir;
-            turn*=std::min(.091f/dt,.225f/std::max(.0001f,glm::length(turn)));
-            if(glm::length(travel)+glm::length(turn)>.002f){
-                float next=state.available(pivot+travel,glm::normalize(dir+turn),goal,radius);
-                approaching=next+.08f<goal;
-                if(approaching)goal=glm::mix(goal,next,.81f);
+            // On an elevated turn, a diagonal line of sight can run into
+            // a post before the pivot does. Probe the arc of the boom and
+            // begin braking at a bounded speed before reaching the obstruction.
+            vec3 delta=dir-state.previousDir;
+            float moveRate=glm::length(movement)/dt,turnRate=glm::length(delta)/dt;
+            if((moveRate+turnRate)>.03f){
+                int probes=confined?7:1;
+                for(int i=0;i<probes;i++){
+                    float ahead=confined?.077f*(i+1):.091f;
+                    vec3 travel=movement*(std::min(confined?ahead:.125f,
+                        (confined?.96f:.48f)/std::max(moveRate,.001f))/dt);
+                    vec3 turn=delta*(std::min(ahead,
+                        (confined?.84f:.225f)/std::max(turnRate,.001f))/dt);
+                    float roomAhead=state.available(pivot+travel,glm::normalize(dir+turn),goal,radius);
+                    if(confined&&roomAhead<1.65f){
+                        // A short boom also rises from shoulder to eye height.
+                        vec3 high=pivot+travel+up(eyeHeight-1.24f);
+                        roomAhead=state.available(high,glm::normalize(dir+turn),roomAhead,radius);
+                    }
+                    float braking=confined?std::max(0.f,ahead-.094f)*4.08f:0.f;
+                    float next=roomAhead+braking;
+                    if(next<goal){
+                        approaching|=next+.065f<goal;
+                        goal=confined?next:glm::mix(goal,next,.81f);
+                    }
+                }
             }
         }
         state.previousDir=dir;
@@ -223,17 +253,33 @@ Lens CameraRig::evaluate(const Camera& player,const Options& opt,float seconds,f
         else if(goal<state.arm){
             if(room<state.arm-.045f||approaching)state.settle=.062f;
             float rate=approaching?19.f:12.f;
-            state.arm=std::min(room,glm::mix(state.arm,goal,1.f-expf(-dt*rate)));
+            float amount=(state.arm-goal)*(1.f-expf(-dt*rate));
+            state.arm=std::min(room,state.arm-(confined?std::min(amount,5.45f*dt):amount));
         }else if(state.settle>0)state.settle-=dt;
-        else state.arm=glm::mix(state.arm,goal,1.f-expf(-dt*7.8f));
-        lens.arm=state.arm;
-        lens.actorOpacity=glm::smoothstep(.66f,1.08f,state.arm);
-        float close=1-glm::smoothstep(.3f,1.42f,state.arm);
-        if(close>0){
-            pivot+=up(close*(eyeHeight-1.24f));
-            lens.arm=std::min(lens.arm,state.available(pivot,dir,lens.arm,radius));
-            lens.actorOpacity=glm::smoothstep(.66f,1.08f,lens.arm);
+        else{
+            float amount=(goal-state.arm)*(1.f-expf(-dt*7.8f));
+            state.arm+=confined?std::min(amount,3.72f*dt):amount;
         }
+        float confinedWeight=confined?1.f:0.f;
+        state.shoulder=glm::mix(state.shoulder,confinedWeight,lens.cut?1.f:1.f-expf(-dt*9.f));
+        lens.arm=state.arm;
+        float tight=1.f-glm::smoothstep(.3f,1.42f+.24f*state.shoulder,state.arm);
+        if(tight>0.f){
+            // In a stair turn look past the shoulder from just above the
+            // head. Sweep the vertical and lateral offsets separately: a
+            // low lintel should never push the lens through the ceiling.
+            float lead=state.shoulder*tight;
+            float lift=tight*(eyeHeight-1.24f)+lead*.053f;
+            float rise=lead>0?state.available(pivot,up(1),lift,radius):lift;
+            pivot+=up(rise);
+            float shift=lead>0?state.available(pivot,right,.198f*lead,radius):0.f;
+            pivot+=right*shift;
+            lens.arm=state.available(pivot,dir,lens.arm,radius);
+            if(confined)state.arm=lens.arm;
+            cam.fov+=7.12f*lead;
+        }
+        float overhead=state.shoulder*glm::smoothstep(1.48f,1.775f,pivot.y+dir.y*lens.arm-player.feet().y);
+        lens.actorOpacity=glm::smoothstep(.66f-.483f*overhead,1.08f-.767f*overhead,lens.arm);
         cam.eye=pivot+dir*lens.arm;
     }
     // A mild long lens and vertical shift organize the ink layers, retaining

@@ -99,18 +99,24 @@ void World::waterGate(float z){
     for(int i=-4;i<=4;i++){
         float x=i*1.72f;
         box({x,4.76f,-1.91f},{1.72f,3.01f,.26f},whitewash,Plaster);
+        if(z>0&&std::abs(i)<2)continue; // The painted silk screen fills these bays.
         box({x,4.78f,-1.76f},{1.32f,1.82f,.084f},dark,Wood);
         box({x,4.78f,-1.71f},{1.16f,1.67f,.06f},rgb(0xffce81),Window);
-        beam({x,3.31f,-.24f},{x,6.14f,-.24f},.105f,red,Wood);
-        box({x,3.76f,.046f},{.11f,.94f,.099f},red,Lacquer);
-        if(i%2==0)lantern({x+.12f,5.98f,.18f},1.2f);
+        if(std::abs(i)>=2){
+            // Keep the upper corridor and the centre of each stair clear.
+            float offset=std::abs(i)==3?4.576f:std::abs(i)==4?6.338f:3.44f;
+            vec3 post{std::copysign(offset,x),4.725f,.202f};
+            beam(post-up(1.415f),post+up(1.415f),.105f,red,Wood);
+            barrier(post,{.24f,2.83f,.24f});
+        }
+        if(std::abs(i)==4)lantern({x,5.98f,.18f},.91f);
+        if(std::abs(i)==2)lantern({std::copysign(3.98f,x),5.98f,.18f},.702f);
     }
-    for(int i=-28;i<=28;i++)box({i*.266f,3.72f,0},{.058f,.79f,.069f},dark,Wood);
-    box({0,4.14f,0},{15.5f,.079f,.143f},red,Lacquer);
     box({0,6.034f,-.73f},{15.91f,.269f,2.1f},dark,Wood);
     roof({0,6.12f,-1.21f},8.68f,2.11f,1.7f,1.8f,.78f);
-    box({0,2.694f,.08f},{2.39f,.74f,.22f},dark,Wood);
-    for(int k=0;k<3;k++)sign({(1-k)*.68f,2.69f,.204f},vec2(.608f),z<0?22+k:34+k,gold);
+    const auto sequence=gen;
+    riverLanding(z>0);
+    gen=sequence;
 }
 void World::moonGate(vec3 p,float yaw){
     Frame gate(*this,p,yaw);

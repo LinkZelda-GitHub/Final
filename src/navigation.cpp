@@ -27,26 +27,56 @@ bool Obstacle::contains(vec2 p,float padding) const {
     vec2 q=glm::abs(vec2(c*p.x-s*p.y,s*p.x+c*p.y))-half;
     return glm::length(glm::max(q,vec2(0)))<padding;
 }
-bool World::walkable(vec2 p) const {
+bool World::canStand(vec2 p,float height) const{
     float x=std::abs(p.x);
-    if(x>18.5f||std::abs(p.y)>46.8f)return false;
-    for(float z:bridges){
-        float d=std::abs(p.y-z), width=bridgeWidth(z);
-        if(x<reach+.2f&&d<width+.22f)return d<width-.34f;
+    if(x>18.5f||std::abs(p.y)>50.8f)return false;
+    // Only a registered upper surface can extend across the water at
+    // the south gate. Street obstacles still apply beneath a balcony.
+    bool raised=height>lane+.32f;
+    if(!raised){
+        if(std::abs(p.y)>46.8f)return false;
+        for(float z:bridges){
+            float d=std::abs(p.y-z),width=bridgeWidth(z);
+            if(x<reach+.2f&&d<width+.22f)return d<width-.34f;
+        }
+        if(x<bank+.17f)return x>=2.54f&&atDock(p);
+    }else if(std::abs(p.y)<41.f&&x<reach+.2f){
+        // A bridge crest is high too. Retain the stone parapet clearance.
+        for(float z:bridges){
+            float d=std::abs(p.y-z),width=bridgeWidth(z);
+            if(d<width+.22f)return d<width-.34f;
+        }
+        if(x<bank+.17f)return false;
     }
-    if(x<bank+.17f)return x>=2.54f&&atDock(p);
-    for(auto& o:walls)if(o.contains(p,.19f))return false;
+    if(height<lane+2.48f)
+        for(const auto& o:walls)if(o.contains(p,.19f))return false;
+    for(const auto& b:barriers)
+        if(b.top>height+.031f&&b.bottom<height+1.905f&&b.area.contains(p,.205f))return false;
+    for(const auto& d:doors){
+        if(d.sill.y>=height+1.905f||d.sill.y+d.height<=height)continue;
+        for(int side:{-1,1})if(d.leaf(side).contains(p,.215f))return false;
+    }
     return true;
 }
-vec2 World::nearestPath(vec2 p) const {
-    p=glm::clamp(p,vec2(-18,-46),vec2(18,46));
-    if(walkable(p))return p;
+bool World::walkable(vec2 p) const{
+    return canStand(p,floorAt(p,ground(p)));
+}
+vec3 World::landing(vec2 p,float referenceY) const{
+    p=glm::clamp(p,vec2(-18.5f,-50.5f),vec2(18.5f,50.5f));
+    auto floor=[&](vec2 q){return vec3(q.x,floorAt(q,referenceY),q.y);};
+    auto safe=[&](vec3 q){return canStand({q.x,q.z},q.y);};
+    vec3 here=floor(p);
+    if(safe(here))return here;
     for(int r=1;r<=80;r++)for(int i=0;i<48;i++){
         float a=i*PI/24;
-        vec2 q=p+vec2(cosf(a),sinf(a))*(.15f*r);
-        if(walkable(q))return q;
+        vec3 q=floor(p+vec2(cosf(a),sinf(a))*(.15f*r));
+        if(safe(q))return q;
     }
-    return {0,27};
+    return floor({0,27});
+}
+vec2 World::nearestPath(vec2 p) const{
+    vec3 q=landing(p,lane);
+    return {q.x,q.z};
 }
 
 static vec3 onFoot(float x,float z){return {x,ground({x,z})+eyeHeight,z};}
@@ -94,8 +124,8 @@ void Camera::toggleFlight(const World& w) {
     inspecting=false;
     tour=false;
     if(fly){
-        vec2 p=w.nearestPath({eye.x,eye.z});
-        eye=onFoot(p.x,p.y);
+        eye=w.landing({eye.x,eye.z},eye.y-eyeHeight)+up(eyeHeight);
+        ++relocation;
         bodyYaw=yaw;
     }
     fly=!fly;
@@ -113,12 +143,20 @@ void Camera::move(const World& w,vec3 input,float distance) {
         return;
     }
     vec2 p(eye.x,eye.z);
-    int n=std::max(1,int(ceilf(distance/.09f)));
+    float height=eye.y-eyeHeight;
+    int n=std::max(1,int(ceilf(glm::length(d)/.069f)));
+    auto advance=[&](vec2 q){
+        float floor=w.floorAt(q,height);
+        if(std::abs(floor-height)>.221f||!w.canStand(q,floor))return false;
+        p=q;height=floor;return true;
+    };
     for(int k=0;k<n;k++){
-        vec2 q=p+vec2(d.x/n,0);
-        if(w.walkable(q))p=q;
-        q=p+vec2(0,d.z/n);
-        if(w.walkable(q))p=q;
+        // Try the full vector first, so a diagonal step over a rotated
+        // stone threshold is not mistaken for an approach from the side.
+        vec2 step(d.x/n,d.z/n);
+        if(advance(p+step))continue;
+        if(step.x!=0)advance(p+vec2(step.x,0));
+        if(step.y!=0)advance(p+vec2(0,step.y));
     }
     // Use the successful, post-collision displacement. Pushing on a railing
     // must neither rotate the body nor advance its gait.
@@ -127,7 +165,7 @@ void Camera::move(const World& w,vec3 input,float distance) {
     // Do not turn through 90 degrees or shuffle sideways because of it.
     if(glm::dot(delta,delta)<sq(.048f*distance))return;
     if(glm::dot(delta,delta)>1.e-10f)bodyYaw=glm::degrees(atan2f(delta.x,-delta.y));
-    eye=onFoot(p.x,p.y);
+    eye={p.x,height+eyeHeight,p.y};
 }
 void Camera::cruise(float dt){
     inspecting=false;
@@ -183,14 +221,20 @@ vec4 Clock::weights() const {
     return w;
 }
 namespace {
-constexpr vec2 targets[]={{0,0},{.84f,0},{.87f,.37f},{1,1}};
+// Cloud cover, rain and waterborne mist. Preserve the four existing presets.
+constexpr vec3 targets[]={{0,0,0},{.84f,0,0},{.87f,.37f,0},{1,1,0},
+                          {.52f,0,1.f},{.76f,.18f,.53f}};
+static_assert(sizeof(targets)/sizeof(targets[0])==Weather::count);
 float approach(float value,float goal,float step){
     return value+glm::clamp(goal-value,-step,step);
 }
 }
 void Weather::choose(int index,bool instant){
-    mode=(index%4+4)%4;
-    if(instant){cloud=targets[mode].x;rain=targets[mode].y;wet=std::sqrt(rain);}
+    mode=(index%count+count)%count;
+    mistTarget=targets[mode].z;
+    if(instant){
+        cloud=targets[mode].x;rain=targets[mode].y;wet=std::sqrt(rain);mist=mistTarget;
+    }
 }
 vec2 Weather::direction()const{
     return {cosf(glm::radians(angle)),sinf(glm::radians(angle))};
@@ -198,6 +242,7 @@ vec2 Weather::direction()const{
 void Weather::tick(float dt){
     cloud=approach(cloud,targets[mode].x,.44f*dt);
     rain=approach(rain,targets[mode].y,.55f*dt);
+    mist=approach(mist,mistTarget,dt*(mistTarget>mist?.32f:.23f));
     float targetWet=std::sqrt(rain);
     wet=approach(wet,targetWet,dt*(targetWet>wet?.32f:.049f));
     drift+=direction()*speed()*dt;

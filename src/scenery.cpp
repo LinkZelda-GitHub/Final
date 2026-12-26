@@ -693,9 +693,11 @@ void World::landscape(){
         }
         for(float z:docks){
             if(z==9.8f&&s>0)continue;
+            // Six granite treads and the lip of the quay form one run.
+            steps.push_back({{s*(bank-1.32f),.23f,z},{s,0},2.83f,.22f,.11f,7,"浣花埠"});
             for(int i=0;i<6;i++){
-                float y=.9f-.112f*i;
-                box({s*(bank-.155f-.22f*i),.5f*(y-.094f),z},{.25f,y+.094f,2.83f},stone*rnd(.98f,1.27f),Rock);
+                float y=.89f-.11f*i;
+                box({s*(bank-.11f-.22f*i),.5f*(y-.094f),z},{.22f,y+.094f,2.83f},stone*rnd(.98f,1.27f),Rock);
             }
             for(float v:{z-1.52f,z+1.52f}){
                 beam({s*2.41f,-.28f,v},{s*2.41f,.78f,v},.132f,dark);
@@ -714,7 +716,9 @@ void World::details(){
     for(float z:{-37.6f,-22.6f,-7.9f,7.3f,20.76f,37.2f}){
         bool high=z>20&&z<22;
         auto point=[&](float t){
-            return vec3(6.076f*t,(high?5.93f:4.72f)+1.43f*t*t,z+.63f*t);
+            float lift=z==-22.6f?.974f*glm::smoothstep(.25f,1.f,-t):
+                       high?.82f*glm::smoothstep(.25f,.91f,t):0.f;
+            return vec3(6.076f*t,(high?5.93f:4.72f)+1.43f*t*t+lift,z+.63f*t-(high?1.58f:0.f));
         };
         for(int j=0;j<24;j++){
             float t=j/12.f-1;
@@ -726,12 +730,14 @@ void World::details(){
         // or to a short mast over a single-storey eave.
         for(float s:{-1.f,1.f}){
             vec3 a=point(s);
-            float anchor=(s<0&&z==7.3f)?3.814f:std::min(a.y-.278f,6.685f);
+            bool window=(s<0&&z==-22.6f)||(s>0&&high);
+            float anchor=window?7.027f:(s<0&&z==7.3f)?3.814f:std::min(a.y-.278f,6.685f);
             vec3 b{6.513f*s,anchor,a.z};
             beam(a,b+up(a.y-b.y),.031f,dark,Metal);
             beam(b,b+up(a.y-b.y+.076f),.029f,dark,Metal);
-            beam(b,{(z==7.3f&&s>0?8.047f:7.684f)*s,b.y,b.z},.031f,dark,Metal);
-            beam(b+up(.298f),b+dx(.647f*s),.019f,dark,Metal);
+            float mount=window?(s<0?6.587f:6.811f):(z==7.3f&&s>0?8.047f:7.684f);
+            beam(b,{mount*s,b.y,b.z},.031f,dark,Metal);
+            beam(b+up(.298f),b+dx(s*std::min(.647f,mount-6.52f)),.019f,dark,Metal);
         }
     }
     for(int side:{-1,1}){
@@ -749,6 +755,7 @@ void World::details(){
             lantern(p+vec3(-.85f*s,2.67f,0),1.05f,false,motif);
         }
         for(float z:{-41.f,-20.14f,-7.12f,7.63f,15.79f,23.31f,39.41f}){
+            if(s<0&&z==-20.14f)z+=.423f; // Leave the full doorway of the wine shop clear.
             float x=s>0&&z==7.63f?6.96f:6.29f;
             vase({s*x,lane,z},rnd(.74f,1.1f),true);
             vase({s*(x-.02f),lane,z-.65f},.71f,false);
@@ -900,6 +907,9 @@ void World::tree(vec3 p,float h,int variant){
             dir.z*=1.11f;
             // Train the riverside willow away from the covered walkway.
             if(willow&&p.z<-30.f&&dir.z>0)dir.z*=.285f;
+            // Keep willow tips to one side of the upper gallery sight line.
+            // Its trunk stays between the mooring steps and the market.
+            if(willow&&p.x<0&&p.z>0&&dir.z>0)dir.z*=.38f;
         }
         vec3 start=f<.25f?glm::mix(a,b,.584f+1.62f*f):f<.76f?glm::mix(b,c,1.89f*(f-.25f)):glm::mix(c,e,3.19f*(f-.76f));
         vec3 knee=start+dir*rnd(.061f,.137f)+up(rnd(.059f,.126f));
@@ -934,8 +944,8 @@ void World::tree(vec3 p,float h,int variant){
 void World::garden(){
     // Open gaps in the canopy on the canal axis keep the tower and moon visible.
     tree({-4.13f,1,20.2f},6.17f,0);
-    tree({4.22f,1,21.89f},6.54f,1);
-    tree({-4.14f,1,11.56f},5.43f,1);
+    tree({4.17f,1,24.05f},5.84f,1);
+    tree({-4.14f,1,11.46f},5.43f,1);
     tree({4.07f,1,7.11f},5.86f,0);
     tree({-5.927f,1,-4.61f},7.7f,0);
     tree({4.32f,1,-8.22f},6.93f,1);

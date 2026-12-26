@@ -1,5 +1,6 @@
 #version 410 core
 #include "frame.glsl"
+#include "mist.glsl"
 #include "materials.glsl"
 #include "art.glsl"
 in vec2 uv;
@@ -11,7 +12,7 @@ float clouds(vec2 p){
 void main(){
     vec3 r=ray(uv);
     if(style==2){
-        outColor=vec4(artSky(vec3(0.),r),1.);
+        outColor=vec4(reflectedSkyMist(artSky(vec3(0.),r),r),1.);
         outNormal=vec4(.5,.5,.5,0.);
         return;
     }
@@ -44,7 +45,7 @@ void main(){
         float wisps=texture(surface,p*vec2(.072,.43)+vec2(.002*seconds,0)).r;
         c+=daylight*.125*smoothstep(.58,.73,wisps)*smoothstep(.01,.23,altitude);
     }
-    outColor=vec4(artSky(c,r),1);
+    outColor=vec4(reflectedSkyMist(artSky(c,r),r),1);
     outNormal=vec4(.5,.5,.5,0);
 }
 

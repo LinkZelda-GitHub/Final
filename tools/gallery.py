@@ -42,6 +42,26 @@ VIEWS = {
     "35-ridges": "--view 7 --style 2 --time 2.4 --hour 16",
     "36-street": "--third --style 3 --hour 20.72 --time 4.6 --steps .21",
     "37-shower": "--third --style 3 --weather 3 --wind 3 --time 14 --hour 19.57 --steps .31",
+    "38-moon": "--eye .2 2.1 16.1 -8 1 --hour 21.3 --time 2.5 --fov 78 --season 0",
+    "39-tower": "--first --walk 0.35 -1.025 -4 8.5 --fov 55 --hour 22.25 --time 2.44 --season 0",
+    "40-clear": "--view 1 --hour 8.91 --season 1 --time 2.6 --weather 0",
+    "41-fog": "--view 1 --hour 8.91 --season 1 --time 2.6 --weather 4",
+    "42-drizzle": "--view 3 --weather 5 --hour 20.14 --season 1 --time 2.6",
+    "43-evening": "--view 4 --fov 65 --hour 19.88 --time 1.47 --weather 4",
+    "44-pavilion": "--third --walk 7.28 36.24 45 -9 --steps .31 --hour 15.37 --season 1",
+    "45-entrance": "--third --walk 5.924 21.28 90 1 --map --hour 16",
+    "46-silk": "--first --walk 8.19 21.24 90 -7 --hour 15.42 --open-doors",
+    "47-wine": "--first --walk -8.18 -21.7 -98 -9 --open-doors --hour 14.09",
+    "48-staircase": "--third --walk 11.656 20.35 180 2 --steps .23 --floor 3.18 --hour 16 --open-doors",
+    "49-loft": "--first --walk 10.59 22.82 -65 -8 --floor 4.56 --hour 14.92 --open-doors",
+    "50-veranda": "--first --walk 6.17 20.68 -51 -6 --floor 4.56 --hour 17.15 --season 0",
+    "51-nightlook": "--first --walk 6.17 20.68 -51 -6 --floor 4.56 --hour 19.55 --season 0",
+    "52-stage": "--eye 1.48 3.98 38.3 188 1 --hour 18.9 --weather 5 --season 2 --time 4.6",
+    "53-screen": "--first --walk -.1 45.89 181 -6 --floor 3.36 --hour 19.15",
+    "54-across": "--third --walk .04 46.34 -4 -6 --floor 3.36 --hour 18.91",
+    "55-terrace": "--third --walk .53 -46.68 184 -5 --floor 3.36 --hour 17.51 --season 0",
+    "56-weather": "--page 1 --weather 4 --view 1 --hour 9",
+    "57-route": "--third --walk 6.16 21.38 -93 -3 --floor 4.56 --hour 17.77 --open-doors --page 2",
 }
 
 
@@ -51,6 +71,8 @@ def main():
     parser.add_argument("--out", type=Path, default=Path("previews"))
     parser.add_argument("--previous-exe", type=Path,
                         help="Also record matching ink and oil frames from an earlier release")
+    parser.add_argument("--moon-reference", type=Path,
+                        help="Record the original moon from a pre-exploration release")
     args = parser.parse_args()
     args.out.mkdir(exist_ok=True, parents=True)
 
@@ -67,6 +89,9 @@ def main():
         render(args.previous_exe, "before-ink", VIEWS["28-color"])
         render(args.previous_exe, "before-oil", VIEWS["32-terrace"])
         page = page.replace('data-previous="0"', 'data-previous="1"')
+    if args.moon_reference:
+        render(args.moon_reference, "before-moon", VIEWS["39-tower"])
+        page = page.replace('data-moon="0"', 'data-moon="1"')
     (args.out / "index.html").write_text(page, encoding="utf-8")
 
 

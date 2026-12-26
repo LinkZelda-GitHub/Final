@@ -1,4 +1,5 @@
 // HDR light transport in linear RGB. The display response lives in photo_post.glsl.
+#include "mist.glsl"
 uniform sampler2DArray skyMaps;
 float fifth(float x){float a=x*x;return a*a*x;}
 vec3 linearRGB(vec3 c){
@@ -32,7 +33,7 @@ vec3 photoFog(vec3 c,vec3 p){
     float dist=max(.001,length(dir));
     float density=.00345*sky.w*(1.+.34*season.w);
     float factor=1.-exp(-density*max(0.,dist-2.4)*(.61+.39*exp(-.051*max(0.,p.y-5.))));
-    return mix(c,distantAir(dir/dist),factor);
+    return reflectedMist(mix(c,distantAir(dir/dist),factor),p);
 }
 vec3 atmosphere(vec3 d,float lod){
     d=normalize(d+vec3(.0015*flow.z,0.,.0015*flow.w)*max(.0,d.y));

@@ -225,6 +225,80 @@ void checkGrade(Traveler& actor,const Landmarks& marks,float z,float from,float 
     for(int k=0;k<42;k++)actor.update(p,yaw,1.f/60);
     for(int i=0;i<2;i++)require(marks.low(actor.mesh(),i)<.012f,"foot did not settle");
 }
+// The camera's smooth ramp lies as much as half a riser below a tread.
+// Compare the animated outsole vertices to the actual horizontal boards.
+// Rotating the assembly also catches solvers tied to one world axis.
+void checkSteps(Traveler& actor,const Landmarks& marks){
+    World world;
+    constexpr int count=13;
+    constexpr float depth=.27f,rise=.179f,end=depth*count,top=rise*count;
+    {
+        Frame room(world,{11,lane,16},.25f*PI);
+        world.stairs({0,0,0},{0,top,-end},1.22f,count,"flight");
+        world.deck({0,top,-end-1},2,2,"balcony");
+    }
+    actor.setWorld(&world);
+    const auto& run=world.steps.front();
+    const vec3 axis(run.forward.x,0,run.forward.y);
+    const float yaw=glm::degrees(atan2f(axis.x,-axis.z));
+    auto point=[&](float s){
+        vec3 p=run.lower+axis*s;
+        p.y=world.floorAt({p.x,p.z},run.height(s,true));
+        return p;
+    };
+    const auto& mesh=actor.mesh();
+    auto clearance=[&](int foot){
+        float gap=1000;
+        for(size_t j:marks.shoe[foot]){
+            vec3 p=mesh.v[j].p;
+            float tread=floorf(glm::dot(p-run.lower,axis)/depth+.0001f)+1;
+            float y=lane+rise*glm::clamp(tread,0.f,float(count));
+            gap=std::min(gap,p.y-y);
+        }
+        return gap;
+    };
+    auto rest=[&](vec3 p,float direction){
+        for(int i=0;i<38;i++)actor.update(p,direction,1.f/60);
+        for(int i=0;i<2;i++){
+            float height=clearance(i);
+            require(height>-.007f&&height<.012f,"boot not resting on the tread");
+            vec3 sole=actor.soles()[i];
+            require(std::abs(sole.y-world.footing({sole.x,sole.z},p.y))<.014f,
+                    "stair contact shadow off the board");
+        }
+    };
+    auto walk=[&](float from,float to,float direction,float speed,bool first){
+        int n=int(ceilf(std::abs(to-from)*60/speed));
+        std::array<int,2> locked{},raised{};
+        actor.reset(point(from),direction);
+        for(int k=1;k<=n;k++){
+            auto before=actor.soles();
+            actor.update(point(glm::mix(from,to,float(k)/n)),direction,1.f/60,first);
+            for(int i=0;i<2;i++){
+                float gap=clearance(i);
+                require(gap>-.007f,"boot penetrated a stair");
+                if(gap>.061f)++raised[i];
+                if(gap<.011f&&glm::distance(before[i],actor.soles()[i])<.002f)++locked[i];
+            }
+        }
+        for(int i=0;i<2;i++){
+            require(raised[i]>3,"missing upward knee action");
+            require(locked[i]>2,"missing stationary support on the stairs");
+        }
+        rest(point(to),direction);
+    };
+    walk(-.64f,end+.71f,yaw,1.23f,false);
+    walk(end+.39f,-.43f,yaw+180.f,2.15f,false);
+    walk(.67f,2.35f,yaw+90.f,1.17f,true);
+    // The same X/Z can be the outdoor pavement or the balcony overhead.
+    vec3 terrace=point(end+1.f);
+    for(float height:{lane,terrace.y}){
+        terrace.y=height;
+        actor.reset(terrace,yaw);
+        for(auto p:actor.soles())require(std::abs(p.y-height)<.009f,"wrong floor under balcony");
+    }
+    actor.setWorld(nullptr);
+}
 void checkShortCuts(Traveler& actor,const Landmarks& marks){
     // Returning to the starting view can move less than a metre, yet it
     // must not pull the old stride and torso momentum into the new view.
@@ -379,6 +453,7 @@ int main(){
         checkGrade(actor,marks,0,6,-6,3.70f);
         checkGrade(actor,marks,27,6,-6,2.15f);
         checkGrade(actor,marks,-16,4.3f,2.57f,1.5f);
+        checkSteps(actor,marks);
         checkArmSwing(actor,marks);
         checkPivot(actor,marks);
         checkInterruptedSteps(actor,marks);

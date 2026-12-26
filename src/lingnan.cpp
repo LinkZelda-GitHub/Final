@@ -17,6 +17,7 @@ struct Frontage {
     bool rear,upper,arcade,gallery,shop;
     vec3 wood,finish,molding;
     Surface masonry;
+    bool openShop() const {return gallery&&!rear;}
     Frontage(World& world,float width,float depth,int type,bool back)
         : g(world),w(width*.5f),d(depth),design(type),rear(back) {
         upper=rear||design!=2;
@@ -108,7 +109,8 @@ struct Frontage {
                 bar(u-pitch*.5f,y-.136f,z+.073f,.069f,.092f,.019f,brass,Metal);
             }
         }
-        bar(x,y-tall*.5f-.082f,z+.041f,width+.27f,.105f,.27f,granite,Rock);
+        bool track=openShop()&&y<level;
+        bar(x,y-tall*.5f-.082f,z+(track?-.058f:.041f),width+.27f,.105f,track?.194f:.27f,granite,Rock);
     }
     void sash(float x,float y,float z,float width,float tall,bool lit,bool shutter){
         face(x,y,z,width,tall,lit?rgb(0xd2ab7b):rgb(0x756954),Window);
@@ -178,9 +180,11 @@ struct Frontage {
         // The shelves have real parallax and receive light from under the cornice.
         vec3 amber=rgb(0xe4aa60);
         bar(x,.456f,-.262f,width,.87f,.706f,finish,masonry);
-        bar(x,.241f,.026f,width,.466f,.15f,granite*.89f,Bricks);
-        bar(x,.538f,.043f,width,.078f,.152f,granite*.935f,Rock);
-        bar(x,.903f,-.224f,width+.04f,.081f,.884f,wood);
+        // On a working frontage the door leaves slide past the stone sill.
+        float setback=openShop()?.047f:0.f;
+        bar(x,.241f,.026f-setback,width,.466f,.15f,granite*.89f,Bricks);
+        bar(x,.538f,.043f-setback,width,.078f,.152f,granite*.935f,Rock);
+        bar(x,.903f,openShop()?-.302f:-.224f,width+.04f,.081f,openShop()?.728f:.884f,wood);
         face(x,1.738f,-.548f,width,1.66f,amber*.48f,Window);
         frame(x,1.742f,-.154f,width+.116f,1.745f,.074f,.149f,wood);
         for(int j=0;j<3;j++){
@@ -219,7 +223,8 @@ struct Frontage {
                 }
             }
         }
-        for(float k:{-1.f,1.f})bar(x+k*width*.5f,1.711f,-.195f,.098f,1.668f,.744f,wood);
+        for(float k:{-1.f,1.f})
+            bar(x+k*width*.5f,1.711f,openShop()?-.26f:-.195f,.098f,1.668f,openShop()?.614f:.744f,wood);
         for(int j=-1;j<=1;j++)bar(x+j*width*.245f,1.762f,.002f,.043f,1.723f,.071f,wood);
         bar(x,2.265f,.011f,width,.048f,.084f,wood);
         bar(x,2.489f,-.124f,width,.028f,.057f,amber,Glow);
@@ -230,9 +235,12 @@ struct Frontage {
         // occupy different planes. The masonry behind them is continuous.
         const float pier=.263f,limit=w-pier,inner=1.107f,bay=limit-inner;
         float xcenter=inner+bay*.5f;
-        bar(0,level*.5f,-(d+.62f)*.5f,2*w,level,d-.62f,finish,masonry);
-        bar(0,.274f,(-d-.61f)*.5f,2*w+.035f,.548f,d-.57f,granite*.78f,Bricks);
-        bar(0,2.55f+(level-2.55f)*.5f,-.33f,2*w,level-2.55f,.6f,finish,masonry);
+        if(!openShop()){
+            bar(0,level*.5f,-(d+.62f)*.5f,2*w,level,d-.62f,finish,masonry);
+            bar(0,.274f,(-d-.61f)*.5f,2*w+.035f,.548f,d-.57f,granite*.78f,Bricks);
+        }
+        float lintelTop=openShop()?level-.223f:level;
+        bar(0,2.55f+(lintelTop-2.55f)*.5f,-.33f,2*w,lintelTop-2.55f,.6f,finish,masonry);
         for(int k:{-1,1}){
             float x=k*xcenter;
             bar(k*(w-pier*.5f),1.28f,-.302f,pier,2.56f,.638f,finish,masonry);
@@ -252,7 +260,8 @@ struct Frontage {
                 bar(k*(w-.19f),2.702f,.082f,.242f,.158f,.2f,wood);
             }
         }
-        if(shop)storefrontDoor();
+        if(openShop())shopEntry();
+        else if(shop)storefrontDoor();
         else loadingDoor();
         // Small fanlights across the head of a wide shopfront.
         bar(0,2.549f,.018f,2*w,.103f,.153f,arcade?wood:molding,arcade?Wood:Rock);
@@ -367,7 +376,7 @@ struct Frontage {
                 fillet(k*.362f,.67f,.109f,.568f,.908f,.021f,wood*1.64f);
                 sash(k*w*.61f,1.649f,.033f,1.156f,1.226f,k<0,design==3);
             }
-            bar(0,.075f,.21f,1.85f,.15f,.447f,granite,Rock);
+            if(!openShop())bar(0,.075f,.21f,1.85f,.15f,.447f,granite,Rock);
             bar(0,1.19f,.137f,.068f,2.219f,.067f,wood*1.26f);
             bar(0,2.47f,.19f,2.14f,.149f,.402f,slate,Trim);
             if(!rear){
@@ -398,15 +407,24 @@ struct Frontage {
         float half=w-.46f;
         auto edge=[&](float t){return vec3(half*t,level,z+.543f+.376f*(1-t*t));};
         int count=int(half*4);
+        float joint=openShop()?z:z-.02f;
         for(int j=0;j<count;j++){
             vec3 a=edge(2.f*j/count-1),b=edge(2.f*(j+1)/count-1);
-            vec3 c{b.x,b.y,z-.02f},d{a.x,a.y,z-.02f};
+            vec3 c{b.x,b.y,joint},d{a.x,a.y,joint};
             g.panel(a,b,c,d,granite,Rock);
             g.panel(a-up(.18f),d-up(.18f),c-up(.18f),b-up(.18f),molding,Plaster);
             g.panel(a-up(.18f),b-up(.18f),b,a,molding,Plaster);
             g.beam(a-up(.155f),b-up(.155f),.047f,granite,Rock,true);
             g.beam(a+up(.929f),b+up(.929f),.043f,iron,Metal,true);
             g.beam(a+up(.175f),b+up(.175f),.024f,iron,Metal,true);
+            if(openShop()){
+                // The plan has a bowed outline. Follow each actual rail segment
+                // so the curved tip is usable without letting feet overhang.
+                float extent=std::max(a.z,b.z)-z;
+                g.deck({(a.x+b.x)*.5f,level,z+.5f*extent},b.x-a.x,extent,balconyName());
+                Frame edgeFrame(g,(a+b)*.5f,atan2f(a.z-b.z,b.x-a.x));
+                g.barrier(up(.485f),{glm::length(b-a)+.012f,.97f,.087f});
+            }
             for(int k=0;k<3;k++){
                 vec3 u=glm::mix(a,b,k/3.f);
                 g.beam(u,u+up(.895f),k?.016f:.025f,iron,Metal,true);
@@ -432,6 +450,10 @@ struct Frontage {
             float x=(w-1.24f)*k;
             bar(x,level+.285f,z+.33f,.918f,.371f,.416f,rgb(0x935e47),Rock);
             bar(x,level+.438f,z+.33f,.995f,.099f,.472f,rgb(0xb9755c),Rock);
+            if(openShop()){
+                g.barrier({a.x,level+.498f,z+.286f},{.125f,.996f,.625f});
+                g.barrier({x,level+.267f,z+.33f},{1.01f,.534f,.49f});
+            }
             for(int j=-1;j<=1;j++){
                 vec3 p{x+j*.312f,level+.617f,z+.353f};
                 g.oval(p,{.383f,.311f,.467f},rgb(0x619048),Leaves,g.rnd(0,3),Sprigs);
@@ -469,10 +491,19 @@ struct Frontage {
     }
     void upstairs(float z){
         // The gallery and the projecting arcade have different floor plans.
-        bar(0,(height+level)*.5f,(z-d)*.5f,2*w,height-level,z+d,finish,masonry);
-        bar(0,level-.111f,(z-d)*.5f,2*w+.064f,.222f,z+d+.074f,arcade?molding:wood,arcade?Plaster:Wood);
-        bar(0,level+.042f,z+.058f,2*w+.163f,.087f,.21f,granite,Rock);
+        if(openShop())galleryEntrance(z);
+        else{
+            bar(0,(height+level)*.5f,(z-d)*.5f,2*w,height-level,z+d,finish,masonry);
+            bar(0,level-.111f,(z-d)*.5f,2*w+.064f,.222f,z+d+.074f,arcade?molding:wood,arcade?Plaster:Wood);
+            bar(0,level+.042f,z+.058f,2*w+.163f,.087f,.21f,granite,Rock);
+        }
         for(int j=-1;j<=1;j++){
+            if(openShop()&&j==0){
+                // Keep the pane tints and planting seeded as before even
+                // though the former central window is now an open doorway.
+                g.gen.discard(w*.44f>1.68f?3:2);
+                continue;
+            }
             float x=j*w*.631f;
             if(!rear&&(design==3||design==1||design==7||j==0))
                 colouredGlass(x,level+1.441f,z+.025f,w*.44f,1.57f,design+2+j);
@@ -652,8 +683,10 @@ struct Frontage {
             }
         }
     }
+#include "interiors.inl"
+
     void build(){
-        g.wall({0,0,-d*.5f+.06f},2*w,d+.23f);
+        if(!openShop())g.wall({0,0,-d*.5f+.06f},2*w,d+.23f);
         float z=arcade?.669f:0.f;
         shopfront();
         sidewalls();
@@ -663,6 +696,7 @@ struct Frontage {
         else bar(0,(height+level)*.5f,-d*.5f,2*w,height-level,d,finish,masonry);
         roofline(z);
         identity(z);
+        if(openShop())interior(z);
     }
 };
 } // namespace

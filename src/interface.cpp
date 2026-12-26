@@ -18,7 +18,7 @@ constexpr const char* seasons[]={"春 · 花朝","夏 · 风荷","秋 · 丹枫"
 constexpr const char* styles[]={"写实","动漫","水墨","油画"};
 constexpr const char* buffers[]={"最终画面","线性深度","世界法线","阴影贴图","边缘检测","平面反射","泛光提取"};
 constexpr const char* quarter[]={"春","夏","秋","冬"};
-constexpr const char* skies[]={"晴天","多云","细雨","大雨"};
+constexpr const char* skies[Weather::count]={"晴天","多云","细雨","大雨","大雾","烟雨"};
 void label(ImDrawList* dl,ImFont* font,float size,ImVec2 p,ImU32 col,const char* text,bool shadow=true){
     if(shadow)dl->AddText(font,size,{p.x+1,p.y+1},IM_COL32(15,20,26,200),text);
     dl->AddText(font,size,p,col,text);
@@ -54,11 +54,12 @@ void sunClock(ImDrawList* dl,ImVec2 p,float hour,float r){
         diamond(dl,{p.x+r*.29f,p.y-r*.28f},2.5f,gold);
     }
 }
-void hints(ImDrawList* dl,ImVec2 size,const App& a){
+void hints(ImDrawList* dl,ImVec2 size,const App& a,float margin){
     float y=size.y-51,x=size.x-25;
     auto hint=[&](const char* key,const char* text){
         float labelWidth=normal->CalcTextSizeA(16,1000,0,text).x;
         float width=normal->CalcTextSizeA(15,1000,0,key).x+14;
+        if(x-width-labelWidth-10<margin)return;
         x-=width+labelWidth+10;
         dl->AddRectFilled({x,y},{x+width,y+25},IM_COL32(19,31,36,161),5);
         dl->AddRect({x,y},{x+width,y+25},IM_COL32(255,250,227,142),5);
@@ -82,7 +83,29 @@ void hints(ImDrawList* dl,ImVec2 size,const App& a){
     else hint(a.travel.dragLook?"右键拖动":"鼠标","转向");
     hint("WASD",a.camera.fly?"移动":"行走");
 }
-void hud(App& a){
+const char* street(const Camera& c,const World& w){
+    if(!c.fly&&!c.tour)if(auto place=w.place(c.feet()))return place;
+    return c.location();
+}
+void entranceHint(ImDrawList* dl,ImVec2 size,const Camera& c,const World& w){
+    if(c.fly||c.tour||c.inspecting)return;
+    int i=w.nearbyDoor(c.feet());
+    if(i<0)return;
+    const Door& door=w.doors[i];
+    bool inWay=door.opening&&door.occupied(c.feet());
+    std::string title=std::string(door.label)+"    "+(inWay?"离开门槛后可关门":door.opening?"关门":"开门");
+    float width=normal->CalcTextSizeA(17,1000,0,title.c_str()).x+(inWay?32:68);
+    float x=floorf((size.x-width)*.5f),y=size.y-128;
+    if(c.following()&&size.y<820)x+=floorf(size.x*.183f);
+    dl->AddRectFilled({x,y},{x+width,y+40},IM_COL32(12,30,33,219),7);
+    dl->AddRect({x,y},{x+width,y+40},IM_COL32(235,211,156,167),7);
+    if(!inWay){
+        dl->AddRectFilled({x+9,y+7},{x+36,y+33},gold,4);
+        label(dl,normal,17,{x+17,y+10},ink,"E",false);
+    }
+    label(dl,normal,17,{x+(inWay?16:48),y+10},cream,title.c_str(),false);
+}
+void hud(App& a,const World& w){
     ImDrawList* dl=GetBackgroundDrawList();
     ImVec2 size=GetIO().DisplaySize;
     if(a.hud){
@@ -116,13 +139,17 @@ void hud(App& a){
             dl->AddRect({33,y+5},{53,y+44},IM_COL32(255,206,165,200),2);
             label(dl,script,19,{34,y+5},cream,"枕",false);
             label(dl,script,19,{34,y+24},cream,"河",false);
-            label(dl,script,40,{65,y},cream,a.camera.location());
-            float end=65+script->CalcTextSizeA(40,1000,0,a.camera.location()).x;
+            const char* place=street(a.camera,w);
+            float full=script->CalcTextSizeA(40,1000,0,place).x;
+            float fontSize=40*std::min(1.f,std::clamp(.315f*size.x,166.f,318.f)/std::max(full,1.f));
+            label(dl,script,fontSize,{65,y+(40-fontSize)*.6f},cream,place);
+            float end=65+script->CalcTextSizeA(fontSize,1000,0,place).x;
             dl->AddLine({68,y+45},{end+17,y+45},gold,1);
             diamond(dl,{end+22,y+45},3,gold);
             if(a.camera.fly&&!a.camera.tour)
                 label(dl,normal,15,{end+14,y+15},cream,"飞行  Q / E");
-            hints(dl,size,a);
+            hints(dl,size,a,end+(a.camera.fly?114:40));
+            if(a.focused&&!a.options.debug)entranceHint(dl,size,a.camera,w);
         }
     }
     if(a.noticeLife>0||!a.focused){
@@ -205,9 +232,9 @@ void weatherPage(App& a){
     auto& air=a.options.air;
     float width=GetContentRegionAvail().x;
     section("天气");
-    for(int i=0;i<4;i++){
-        if(i)SameLine();
-        if(choice(skies[i],i==air.mode,column(width,4),39))air.choose(i);
+    for(int i=0;i<Weather::count;i++){
+        if(i%3)SameLine();
+        if(choice(skies[i],i==air.mode,column(width,3),34))air.choose(i);
     }
     TextDisabled("B  切换天气      雨停后地面逐渐变干");
     section("风与雨");
@@ -217,6 +244,7 @@ void weatherPage(App& a){
     Checkbox("花瓣、萤火与飞雪",&a.options.particles);
     section("阳光与雾");
     slider("太阳偏角",a.options.sunAngle,-180,180,"%.0f°");
+    slider("水雾浓度",air.mistTarget,0,1.4f);
     slider("远雾",a.options.haze,0,2.4f);
     slider("灯光泛晕",a.options.bloom,0,2.25f);
     slider("曝光",a.options.exposure,.55f,1.65f);
@@ -241,6 +269,28 @@ void townMap(App& a,const World& w,bool overlay=false){
         dl->AddRectFilled(at(v.x-half.x,v.y+half.y),at(v.x+half.x,v.y-half.y),paint,2);
     }
     for(float z:bridges)dl->AddRectFilled(at(-5.66f,z+1.65f),at(5.66f,z-1.65f),IM_COL32(219,194,148,255),1);
+    for(auto& shelter:w.shelters){
+        auto& b=shelter.area;
+        auto v=b.center;
+        vec2 half=std::abs(b.s)>.5f?vec2(b.half.y,b.half.x):b.half;
+        dl->AddRectFilled(at(v.x-half.x,v.y+half.y),at(v.x+half.x,v.y-half.y),IM_COL32(168,116,83,235),2);
+    }
+    auto mark=[&](ImVec2 q,ImU32 color,const char* name){
+        diamond(dl,q,6,ink);diamond(dl,q,4.35f,color);
+        if(!overlay&&IsMouseHoveringRect({q.x-7,q.y-7},{q.x+7,q.y+7}))SetTooltip("%s",name);
+    };
+    for(const auto& d:w.doors)mark(at(d.sill.x,d.sill.z),gold,d.label);
+    for(const auto& platform:w.decks){
+        auto v=platform.area.center;
+        if(std::abs(platform.height-lane-.24f)<.001f)mark(at(v.x,v.y),cyan,platform.label);
+        if(std::abs(v.y)>48.f&&std::abs(v.x)<.1f){
+            float edge=std::copysign(50.f,v.y);
+            auto stair=[&](float x){dl->AddLine(at(x,.846f*edge),at(x,.972f*edge),cream,3);};
+            stair(-5.4f);stair(5.4f);
+            dl->AddLine(at(-5.4f,v.y),at(5.4f,v.y),cream,3);
+            mark(at(v.x,v.y),IM_COL32(250,126,96,255),platform.label);
+        }
+    }
     for(int i:{0,3,5}){
         auto q=at(-14,views[i].eye.z);
         label(dl,normal,13,{q.x-19,q.y-7},soft,views[i].name);
@@ -268,8 +318,11 @@ void journeyPage(App& a,const World& w){
     Checkbox("按住右键转向",&a.travel.dragLook);
     SameLine(width*.57f);Checkbox("中心点",&a.travel.centerDot);
     if(!a.camera.following())Checkbox("第一人称显示身体和影子",&a.options.firstBody);
-    if(!a.camera.fly&&Button(a.camera.inspecting?"返回行走    J":"查看猎装    J",{-1,32})){
-        a.camera.inspect();a.menu=false;
+    if(!a.camera.fly){
+        if(Button(a.camera.inspecting?"返回行走    J":"查看猎装    J",{column(width,2),32})){
+            a.camera.inspect();a.menu=false;
+        }
+        SameLine();
     }
     if(Button("恢复视角与步速",{-1,32})){
         a.camera.inspecting=false;
@@ -278,8 +331,17 @@ void journeyPage(App& a,const World& w){
     TextDisabled(a.camera.following()?"鼠标环视，滚轮调距离，中键复位":"滚轮调整视野，中键复位。Tab 返回行走");
     section("枕河镇");
     townMap(a,w);
-    TextColored(ImColor(gold),"当前位置    %s",a.camera.location());
-    SameLine(width*.54f);Checkbox("随身地图  M",&a.minimap);
+    TextColored(ImColor(gold),"当前位置    %s",street(a.camera,w));
+    SameLine(width*.64f);Checkbox("随身地图  M",&a.minimap);
+    auto key=[&](ImU32 color,const char* name){
+        ImVec2 p=GetCursorScreenPos();
+        diamond(GetWindowDrawList(),{p.x+5,p.y+10},4.f,color);
+        Dummy({13,17});SameLine(0,4);TextUnformatted(name);
+    };
+    key(gold,"可入店");SameLine(width*.31f);
+    key(cyan,"凉亭");SameLine(width*.56f);
+    key(IM_COL32(250,126,96,255),"戏台与望河台");
+    TextDisabled("靠近按 E 开关门，进店左转上楼看河景");
     section("移步换景");
     for(int i=0;i<int(views.size());i++){
         if(i%3)SameLine();
@@ -351,7 +413,8 @@ void panel(App& a,const World& w,size_t triangles){
     int& page=a.page;
     auto size=GetIO().DisplaySize;
     float width=std::min(406.f,size.x-32);
-    float height=std::min(size.y-36,741.f);
+    // Leave the map, legend and entry directions together on taller displays.
+    float height=std::min(size.y-36,page==2?990.f:741.f);
     ImVec2 corner(size.x-width-18,18);
     SetNextWindowPos(corner,ImGuiCond_Always);
     SetNextWindowSize({width,height},ImGuiCond_Always);
@@ -388,12 +451,13 @@ void setupUI(GLFWwindow* window){
     auto& io=GetIO();io.IniFilename=nullptr;
     ImFontGlyphRangesBuilder ranges;
     ranges.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+    ranges.AddText("醉月楼戏台云水居望河台听涛亭栖霞亭桂花酿酒楼锦绣坊绣楼木梯观景阳台后巷打开店门请先离开门槛，再关门后可入靠近按进左右转上凉亭看");
     ranges.AddText("曝光、，移动加速滚轮变焦允许权限降低天气全屏换季高度显示状态");
     ranges.AddText("第一三人称跟随距离鼠标环视调轮廓线笔锋淡彩设色色阶强度墨浓明暗过渡湿晕染空间层次触");
     ranges.AddText("显示身体和影子彩墨设色笔触大小颜料厚度");
     ranges.AddText("鼠标菜单右键拖动转向按住灵敏度倍米秒视角与步速垂直行走恢复调整中心点复位返回单击画面继续结束游览画质流畅均衡原生。");
     ranges.AddText("查看猎装时域抗锯齿天空补光景深强度对焦距离切换视角");
-    ranges.AddText("晴天多云细雨大雨风向风力切换天气停后地面逐渐变干雨量路湿度阳光与雾浣花埠月洞门太阳随身地图截图失败请检查目录权限全屏");
+    ranges.AddText("晴天多云细雨大雨大雾烟雨水雾浓度风向风力切换天气停后地面逐渐变干雨量路湿度阳光与雾浣花埠月洞门太阳随身地图截图失败请检查目录权限全屏");
     ranges.AddText("枕河镇四时听雨桥灯市长街水上看桥望月乌篷埠风荷廊云泛舟竹里巷南渡口栖霞塔园行朝丹枫晨曦灯夜落回到帧移步换景当前位置飞行漫游渲染写实动漫水墨油画三角形遮蔽影管线缓冲贴图描边粗细显示强度滤镜正午泛晕花瓣萤火与飘雪霜季暂停继续流动每天午夜气氛远雾调节快慢变焦视野提高降低自动保存纯画面退出收起接触光源偏角背外扩实时阴最终恢复默认值深法世界平反射边缘检测提取秒升高显隐雪每个调节·°");
     static ImVector<ImWchar> chars;
     ranges.BuildRanges(&chars);
@@ -405,6 +469,7 @@ void setupUI(GLFWwindow* window){
     if(!normal)normal=io.Fonts->AddFontDefault();
     script=normal;digits=normal;
     ImFontGlyphRangesBuilder brush;
+    brush.AddText("醉月楼戏台云水居望河台听涛亭栖霞亭桂花酿酒楼锦绣坊绣楼木梯观景阳台后巷");
     brush.AddText("枕河·四时听雨桥灯市长街水上看望月乌篷埠风荷廊云泛舟竹里巷南渡口栖霞塔园浣花洞门");
     brush.AddRanges(io.Fonts->GetGlyphRangesDefault());
     static ImVector<ImWchar> special;brush.BuildRanges(&special);
@@ -430,7 +495,7 @@ void drawUI(App& a,const World& world,size_t triangles){
     if(a.menu)GetIO().ConfigFlags&=~ImGuiConfigFlags_NoMouse;
     else GetIO().ConfigFlags|=ImGuiConfigFlags_NoMouse;
     ImGui_ImplOpenGL3_NewFrame();ImGui_ImplGlfw_NewFrame();NewFrame();
-    hud(a);
+    hud(a,world);
     if(a.minimap&&a.hud&&!a.menu)townMap(a,world,true);
     if(a.menu)panel(a,world,triangles);
     Render();ImGui_ImplOpenGL3_RenderDrawData(GetDrawData());

@@ -64,6 +64,7 @@ vec3 photoPost(vec2 coords,vec3 c,vec3 glow,float z){
     c*=photoOcclusion(coords,z);
     c+=min(vec3(9),glow)*sunlight.w*mix(.112,.046,daylight);
     c+=vec3(1.,.83,.61)*sunlightShafts()*(.065+.138*warmth)*sunlight.w;
+    c=riverMist(c,coords,z);
     vec2 field=(coords-.5)*vec2(1.1,1.);
     c*=ambient.w*(1.-.28*dot(field,field));
     c=cameraCurve(c);

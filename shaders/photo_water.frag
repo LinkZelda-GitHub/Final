@@ -49,8 +49,24 @@ void main(){
     vec3 water=scatter*light*(.56+.44*bank);
     water+=vec3(.084,.121,.085)*rings.z*daylight;
     vec3 color=mix(water,reflection*vec3(.94,.988,.973),.113+.854*fresnel);
+    // Broad highlights include forward scattering. The fallback moon image
+    // takes the full sky path, just as it would in a planar reflection.
+    float beam=climate.w>.0001?exp(-.5*skyMistDepth(key.y)):1.;
+    shade*=beam;
     float spec=pow(sat(dot(bounce,key.xyz)),1146.);
     color+=directLight()*shade*spec*2.17;
+    // A broken silver road widens along the vertical slope distribution
+    // of the ripples. A bridge or moored boat can shade the entire glint.
+    if(daylight<1.&&overcast<1.){
+        float across=bounce.x*moon.z-bounce.z*moon.x;
+        float up=bounce.y-moon.y;
+        float shine=sat(dot(bounce,moon.xyz));
+        float ribbon=exp(-273.*across*across-22.7*up*up)*smoothstep(.73,.95,shine);
+        float facets=smoothstep(.116,.395,swell.y+.77*windWave.x+.69*crossWave.y);
+        float silver=ribbon*facets*(.23+.41*fresnel)+.074*pow(shine,422.);
+        if(settings.z<.5)silver+=.29*beam*(1.-smoothstep(.034,.063,distance(bounce,moon.xyz)));
+        color+=vec3(.644,.807,1.)*silver*(1.-daylight)*(1.-overcast)*shade;
+    }
     float erosion=smoothstep(3.501,3.618,abs(p.x)+.09*swell.x);
     color+=erosion*vec3(.058,.066,.038)*light*(.58+windWave.y);
     color*=1.-.59*hull*extra.x;

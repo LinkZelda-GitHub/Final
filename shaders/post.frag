@@ -146,6 +146,8 @@ vec3 celFinish(vec3 c,vec3 glow,float z,vec4 normals,vec3 stroke){
 }
 
 #include "ink_finish.glsl"
+#define MIST_POST
+#include "mist.glsl"
 #include "photo_post.glsl"
 void main(){
     vec4 normals=texture(normalMap,uv);
@@ -172,7 +174,7 @@ void main(){
         outputColor=vec4(photoPost(uv,c,glow,z),1.);return;
     }
     if(style==2){
-        outputColor=vec4(inkFinish(c,glow,z,normals),1.);
+        outputColor=vec4(riverMist(inkFinish(c,glow,z,normals),uv,z),1.);
         return;
     }
     vec3 fibers=texture(surface,gl_FragCoord.xy/512.).rgb-.5;
@@ -187,6 +189,7 @@ void main(){
         c=compress(max(vec3(0),c*ambient.w));
     }
     vec2 q=uv-.5;
+    c=riverMist(c,uv,z);
     c*=1.-.19*dot(q,q);
     c+=fibers.b*.008;
     outputColor=vec4(c,1.);

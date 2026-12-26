@@ -340,6 +340,23 @@ void World::pagoda(vec3 origin,int floors,float scale,bool pavilion){
         float w=2.32f-.18f*i,y=3.02f*i;
         Frame tier(*this,up(y));
         box({0,.12f,0},{2*w+.24f,.24f,2*w+.24f},ceramic,Rock);
+        if(pavilion){
+            // The actual sandstone plinth is rotated 45 degrees. Register its
+            // four approaches in exactly the same frame as the columns.
+            const char* name=origin.x<0?"听涛亭":"栖霞亭";
+            deck({0,.24f,0},2*w+.24f,2*w+.24f,name);
+            for(int k=0;k<4;k++){
+                Frame entry(*this,vec3(0),k*PI*.5f);
+                stairs({0,0,w+.83f},{0,.24f,w+.12f},2.86f,2,name,Rock);
+                for(float side:{-1.f,1.f}){
+                    vec3 p{side*1.478f,.118f,w+.457f};
+                    box(p,{.096f,.236f,.684f},rgb(0x868579),Rock);
+                    barrier(p,{.096f,.24f,.684f});
+                    barrier({side*1.95f,.12f,w+.097f},{.98f,.24f,.064f});
+                    box({side*1.89f,.171f,w+.118f},{.69f,.044f,.023f},rgb(0xbdb39a),Trim);
+                }
+            }
+        }
         if(!pavilion)box({0,1.44f,0},{w*1.52f,2.65f,w*1.52f},chalk,Plaster);
         for(int j=0;j<4;j++){
             Frame face(*this,vec3(0),j*PI*.5f);
@@ -577,6 +594,13 @@ void World::build(const std::string& model){
                 // forecourt and a clear sweep for the follow camera.
                 bool corner=side>0&&i==5;
                 float depth=rnd(4.83f,5.84f),center=z+rnd(-.21f,.21f);
+                if(i==0||i==9){
+                    // Leave the gate stairs clear at head and shoulder level,
+                    // including the eave tiles and wind-driven lanterns.
+                    float recess=std::max(0.f,7.62f-frontage);
+                    frontage+=recess;
+                    depth-=recess;
+                }
                 if(corner){
                     frontage+=.82f;depth-=.82f;
                     center+=.42f;w-=.84f;

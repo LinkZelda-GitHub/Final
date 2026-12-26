@@ -25,6 +25,9 @@ public:
     std::vector<SkinVertex> skinVertices() const;
     Palette palette() const;
     ~Traveler();
+    // A non-owning contact surface for raised decks and stair flights.
+    // Bind before reset(). A null world keeps the original terrain sampler.
+    void setWorld(const World* world);
     // World-space air velocity in X/Z, shared with the vegetation and rain.
     void setWind(vec2 velocity);
     void reset(vec3 feet,float yaw);
