@@ -37,7 +37,7 @@ struct Args {
     float heading=0,walkSeconds=0;
     glm::vec4 pose{};
     bool smoke=false,showUI=false,benchmark=false,route=false,hidden=false;
-    bool profile=false,travelerFilm=false;
+    bool profile=false,travelerFilm=false,paintingFilm=false;
     std::string path,model;
 };
 int number(const char* s,int lo,int hi){
@@ -62,6 +62,7 @@ Args arguments(int argc,char** argv,App& app){
         if(arg=="--shot"){a.path=fs::absolute(next()).string();a.hidden=true;}
         else if(arg=="--stream"){a.hidden=true;a.filmRate=number(next(),1,120);}
         else if(arg=="--traveler")a.travelerFilm=true;
+        else if(arg=="--painting")a.paintingFilm=true;
         else if(arg=="--detail"){
             app.options.detailHeight=glm::clamp(decimal(next()),.1f,1.85f);
             app.options.detailDistance=glm::clamp(decimal(next()),.42f,5.2f);
@@ -90,6 +91,8 @@ Args arguments(int argc,char** argv,App& app){
         else if(arg=="--direction")app.options.air.angle=decimal(next());
         else if(arg=="--style")app.options.style=number(next(),0,3);
         else if(arg=="--ink-tint")app.options.inkTint=glm::clamp(decimal(next()),0.f,1.f);
+        else if(arg=="--oil-size")app.options.art[3].softness=glm::clamp(decimal(next()),0.f,1.f);
+        else if(arg=="--oil-relief")app.options.art[3].depth=glm::clamp(decimal(next()),0.f,1.f);
         else if(arg=="--debug")app.options.debug=number(next(),0,6);
         else if(arg=="--season")app.clock.seasonTarget=app.clock.season=float(number(next(),0,3));
         else if(arg=="--hour")app.clock.hour=fmodf(decimal(next()),24.f);
@@ -111,7 +114,8 @@ Args arguments(int argc,char** argv,App& app){
         else if(arg=="--paused")app.clock.running=false;
         else throw std::runtime_error("Unknown option "+arg);
     }
-    if(a.travelerFilm&&!a.filmRate)throw std::runtime_error("--traveler needs --stream FPS");
+    if((a.travelerFilm||a.paintingFilm)&&!a.filmRate)throw std::runtime_error("Film selection needs --stream FPS");
+    if(a.travelerFilm&&a.paintingFilm)throw std::runtime_error("Choose one film per stream");
     if(app.options.detailDistance>0&&(a.path.empty()||!app.camera.thirdPerson))
         throw std::runtime_error("--detail needs --shot PATH --third");
     if(a.route&&!a.benchmark)throw std::runtime_error("--route needs --benchmark N");
@@ -162,6 +166,63 @@ std::vector<unsigned char> validateFrame(int w,int h){
     if(hi-lo<12)throw std::runtime_error("Empty color buffer");
     return pixels;
 }
+// Use broad image statistics on a fixed street, not driver-specific PNG
+// hashes. Keep geometry, time, weather and exposure fixed between controls.
+void checkPaint(Renderer& renderer,int w,int h){
+    Camera camera;camera.jump(startView);
+    Options options;
+    Clock clock;clock.hour=17.35f;
+    clock.season=clock.seasonTarget=0;
+    options.style=2;
+    auto frame=[&]{
+        renderer.draw(camera,clock,options,4.f,w,h);
+        return validateFrame(w,h);
+    };
+    auto difference=[](const auto& a,const auto& b){
+        size_t changed=0;
+        for(size_t i=0;i<a.size();i+=4)
+            for(int c=0;c<3;c++)changed+=std::abs(a[i+c]-b[i+c])>5;
+        return double(changed)/(a.size()/4*3);
+    };
+    const auto total=size_t(w)*h;
+    {
+        auto painted=frame();
+        size_t white=0,chroma=0;
+        for(size_t i=0;i<painted.size();i+=4){
+            int r=painted[i],g=painted[i+1],b=painted[i+2];
+            int range=std::max({r,g,b})-std::min({r,g,b});
+            white+=.2126*r+.7152*g+.0722*b>218&&range<37;
+            chroma+=range;
+        }
+        options.inkTint=0;
+        auto tint=difference(painted,frame());
+        std::cout<<"Ink: neutral highlights "<<white<<"/"<<total<<", tint response "<<tint<<"\n";
+        if(white>total/25||chroma<total*28||tint<.2)
+            throw std::runtime_error("Lost ink pigment or washed-out paper");
+    }
+    options.style=3;
+    clock.hour=21.f;
+    ++camera.relocation;
+    {
+        auto night=frame();
+        size_t blue=0,amber=0;
+        for(size_t i=0;i<night.size();i+=4){
+            int r=night[i],g=night[i+1],b=night[i+2];
+            blue+=b>r+36&&b>g+18;
+            amber+=r>b+55&&g>b+23;
+        }
+        if(blue<total/27||amber<total/19)throw std::runtime_error("Missing blue or amber paint");
+    }
+    auto& oil=options.art[3];
+    oil.softness=.91f;oil.depth=0;
+    auto broad=frame();
+    oil.softness=.12f;
+    auto width=difference(broad,frame());
+    oil.softness=.91f;oil.depth=1;
+    auto relief=difference(broad,frame());
+    std::cout<<"Oil: size response "<<width<<", relief response "<<relief<<"\n";
+    if(width<.09||relief<.045)throw std::runtime_error("Inactive impasto control");
+}
 void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,const World& w){
     glfwSwapInterval(0);
     int width,height;
@@ -180,8 +241,8 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,cons
         glReadBuffer(GL_BACK);
         std::vector<unsigned char> rgb(size_t(width)*height*3);
         app.recording=true;
-        int duration=a.travelerFilm?travelerSeconds:showcaseSeconds;
-        auto sequence=a.travelerFilm?travelerReel:showcase;
+        int duration=a.paintingFilm?paintingSeconds:a.travelerFilm?travelerSeconds:showcaseSeconds;
+        auto sequence=a.paintingFilm?paintingReel:a.travelerFilm?travelerReel:showcase;
         for(int i=0;i<duration*a.filmRate;i++){
             float t=float(i)/a.filmRate;
             if(sequence(app,w,t,1.f/a.filmRate)>.14f)
@@ -320,6 +381,7 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,cons
                 app.options.style=i;app.time+=1.f/30;frame();validateFrame(width,height);
             }
         }
+        if(!a.showUI)checkPaint(renderer,width,height);
         std::cout<<"Smoke checks passed\n";return;
     }
     if(a.walkSeconds>0){
@@ -389,6 +451,17 @@ void run(GLFWwindow* window,App& app,Renderer& renderer,const World& world){
     glfwSwapInterval(0);
     int width,height;glfwGetFramebufferSize(window,&width,&height);
     if(width>0&&height>0){
+        // Some drivers defer shader setup until first draw. Prime every
+        // painted pass before mouse capture, with no clock or gait advance.
+        // A distinct relocation resets the live lens and temporal history.
+        auto preview=app.camera;
+        ++preview.relocation;
+        auto options=app.options;
+        options.shadow=false;
+        for(int style:{0,1,2,3})if(style!=app.options.style){
+            options.style=style;
+            renderer.draw(preview,app.clock,options,app.time,width,height);
+        }
         renderer.draw(app.camera,app.clock,app.options,app.time,width,height);
         drawUI(app,world,renderer.triangles());
         glFinish();checkGL();
@@ -477,7 +550,7 @@ int main(int argc,char** argv){
             if(a.inspect)app.camera.inspect();
             Renderer renderer(world);checkGL();
             if(a.hidden){
-                if(a.filmRate)a.showUI=!a.travelerFilm;
+                if(a.filmRate)a.showUI=!a.travelerFilm&&!a.paintingFilm;
                 if(a.showUI)setupUI(window);
                 offscreen(window,a,app,renderer,world);
                 if(a.showUI)shutdownUI();
@@ -496,4 +569,3 @@ int main(int argc,char** argv){
         glfwTerminate();return 1;
     }
 }
-

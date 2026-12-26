@@ -21,7 +21,7 @@ section{margin:38px 0 84px;scroll-margin-top:26px}
 .head{margin-bottom:18px;flex-wrap:wrap}
 h1,h2{font:500 clamp(25px,3vw,36px)/1.3 "SimSun","Songti SC",serif;letter-spacing:.06em;margin:0}
 .eyebrow{color:var(--brass);font-size:12px;letter-spacing:.22em;margin:0 0 8px}
-.tabs{gap:.3rem;flex-wrap:wrap}
+.tabs{gap:.3rem;flex-wrap:wrap}.tabs button{font-size:15px;padding:.54em .88em}
 button{border:0;border-radius:3px;background:transparent;color:inherit;font:inherit;cursor:pointer;padding:.54em 1.25em}
 button[aria-pressed="true"]{background:var(--brass);color:#112223}
 button:hover:not([aria-pressed="true"]){background:#1e3333}
@@ -61,18 +61,20 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
 @media(max-width:410px){header{flex-wrap:wrap;justify-content:center;gap:6px;height:auto;padding:14px 0}nav{width:100%;justify-content:center;gap:1.65em}.tabs{width:100%;display:grid;grid-template-columns:repeat(3,1fr);margin:0}.tabs button{padding:.55em .15em}}
 </style>
 </head>
-<body id="top">
+<body id="top" data-previous="0">
 <header><a class="logo" href="#top"><span class="seal">枕河</span>枕河 · 四时</a>
-<nav aria-label="页内导航"><a href="#compare">画风对照</a><a href="#traveler">猎人</a><a href="#film">漫游</a><a href="#gallery">取景</a></nav></header>
+<nav aria-label="页内导航"><a href="#compare">对照</a><a href="#painting">画风</a><a href="#traveler">猎人</a><a href="#film">漫游</a><a href="#gallery">取景</a></nav></header>
 <main>
 <section id="compare">
   <div class="head">
     <div><p class="eyebrow" id="place">听雨桥　夏日 16:42</p><h1 id="heading">一座桥，四种画法</h1></div>
     <div class="tabs" aria-label="对照内容" role="group">
+      <button data-mode="beforeInk" hidden aria-pressed="false">水墨新旧</button>
+      <button data-mode="beforeOil" hidden aria-pressed="false">油画新旧</button>
       <button data-mode="anime" aria-pressed="false">动漫</button>
       <button data-mode="ink" aria-pressed="true">水墨</button>
       <button data-mode="oil" aria-pressed="false">油画</button>
-      <button data-mode="tint" aria-pressed="false">淡彩设色</button>
+      <button data-mode="tint" aria-pressed="false">彩墨设色</button>
       <button data-mode="boots" aria-pressed="false">靴面受光</button>
       <button data-mode="walk" aria-pressed="false">行走视角</button>
     </div>
@@ -88,6 +90,20 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
     <a id="openLeft" href="11-photo.png" target="_blank" rel="noopener">写实原图</a>
     <a id="openRight" href="07-ink.png" target="_blank" rel="noopener">水墨原图</a>
   </div>
+</section>
+<section id="painting">
+  <div class="head"><div><p class="eyebrow">水墨与油画　00:16</p><h2>从花树走到灯下</h2></div></div>
+  <div class="film"><div>
+    <video id="paintStudy" controls playsinline preload="metadata" src="Painting.mp4" poster="32-terrace.png" aria-label="水墨春日和油画夜景的无界面行走演示"></video>
+    <p class="warning" hidden>请把录制好的 Painting.mp4 放在本页旁边，再打开页面播放。</p>
+  </div>
+  <div class="chapter" role="group" aria-label="画风演示章节">
+    <button data-start="0"><span>00:00</span>春日沿街看花</button>
+    <button data-start="5"><span>00:05</span>登高看远山</button>
+    <button data-start="8"><span>00:08</span>水上望灯桥</button>
+    <button data-start="11"><span>00:11</span>夜市里的脚步</button>
+    <p>按 3 走到花树下，再按 4，把时间调到 21 时。灯笼、木梁和脚下石板上的笔触会随光照变化。</p>
+  </div></div>
 </section>
 <section id="traveler">
   <div class="head"><div><p class="eyebrow">人物与步态　00:24</p><h2>猎人穿过长街</h2></div></div>
@@ -136,10 +152,12 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
 const el=id=>document.getElementById(id);
 const bridge=['11-photo','写实','听雨桥　夏日 16:42','一座桥，四种画法'];
 const modes={
+  beforeInk:['before-ink','原版','灯市长街　春日 17:21','花影入河','28-color','新版彩墨','沿着檐口、树梢和水面看墨色浓淡。两边取自相同时间、机位和步态。'],
+  beforeOil:['before-oil','原版','灯市长街　春夜 21:00','长街灯火','32-terrace','新版油画','对照蓝色夜空、灯下的木梁和石板，看看短笔触如何沿街道向远处收拢。'],
   anime:[...bridge,'12-anime','动漫','沿着桥栏和衣袖看线条粗细、亮边和背光侧的色阶。'],
   ink:[...bridge,'07-ink','水墨','看近处檐线的断笔、柳梢的新绿和远塔的淡墨。水墨镜头稍微收窄视野，调轻竖线的倾斜。'],
-  oil:[...bridge,'08-oil','油画','看木板、水面和树叶上不同方向的笔触，以及光照下的冷暖色块。'],
-  tint:['29-plain','素墨','灯市长街　春日 17:21','点染春色','28-color','淡彩','留意粉墙的留白、桃花和河面的浅青。按 3，在「Tab → 渲染」调节「淡彩设色」。'],
+  oil:[...bridge,'08-oil','油画','看斜撑上的长笔、石板上的短笔和水上的横笔。按 4，在「Tab → 渲染」里分别调节笔触大小和颜料厚度。'],
+  tint:['29-plain','素墨','灯市长街　春日 17:21','点染春色','28-color','彩墨','留意暖色粉墙、花瓣上的墨边和河面的石青。按 3，在「Tab → 渲染」调节「彩墨设色」。'],
   boots:['26-shade','檐下','灯市长街　夏日 14:00 与 23:18','同一步，晴与雨','27-wet','夜雨','对照同一落脚姿势下的皮革、浅色沿边、靴底接触阴影以及湿石上的反光。'],
   walk:['19-first','第一人称','灯市长街　春日 17:21','同一步，两种视角','06-walking','第三人称','两张图取自同一步。按 P 切换视角。第一人称低头能看见自己的脚步，第三人称用滚轮调跟随距离。']
 };
@@ -164,7 +182,10 @@ function show(mode){
 }
 el('bar').addEventListener('input',updateSlider);
 buttons.forEach(b=>b.addEventListener('click',()=>show(b.dataset.mode)));
-show('ink');
+const previous = document.body.dataset.previous==='1';
+for(const b of buttons)if(b.dataset.mode.startsWith('before'))b.hidden=!previous;
+const requested=buttons.find(b=>!b.hidden&&b.dataset.mode===location.hash.slice(1));
+show(requested?requested.dataset.mode:(previous?'beforeInk':'tint'));
 const films=[...document.querySelectorAll('.film')];
 for(const film of films){
   const video=film.querySelector('video'), warning=film.querySelector('.warning');
@@ -187,9 +208,12 @@ for(const film of films){
   }));
 }
 const pictures=[
+ ['34-petals','花树下','花瓣与柳叶的墨边'],['35-ridges','云上枕河','远山与薄雾'],
+ ['32-terrace','灯市夜色','群青与金黄的短笔触'],['33-water','舟上星河','水面灯影与桥洞'],
+ ['36-street','灯下漫步','脚下冷暖色块'],['37-shower','夜雨','湿石和流动的灯影'],
  ['24-hunter','春桥猎装','翠羽、毛领与蓝钢护肩'],['25-travel','行囊','皮革背带与地图卷'],
  ['26-shade','檐下','靴跟的铜钉与沿边'],['27-wet','雨中落脚','灯火和湿石反光'],
- ['28-color','长街春色','淡彩设色'],['29-plain','墨分浓淡','同景素墨'],
+ ['28-color','长街春色','彩墨设色'],['29-plain','墨分浓淡','同景素墨'],
  ['30-blue','花青夜色','夏夜水墨'],['31-canal','桥下看春','桃花和水纹'],
  ['01-spring','长街花影','春日写实'],['02-summer','月照灯河','夏夜写实'],
  ['03-autumn','桥边茶座','秋日下午'],['04-winter','望月桥','冬日清晨'],

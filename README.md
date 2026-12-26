@@ -4,13 +4,13 @@
 
 这座原创小镇把窄河、乌篷船和拱桥与岭南街屋放在一起。街巷和店铺参考了广州的[西关永庆坊旅游区](https://wglj.gz.gov.cn/ztmb/gzhyn/ajjq/4a/content/post_8930795.html)与[西关大屋](https://www.lw.gov.cn/zjlw/tslw/content/post_7043849.html)，可以近看青砖石脚、趟栊门、彩色玻璃窗和檐下的摊位。场景采用程序化建模，街道布局经过重新设计。
 
-[写实光照与人物动作](docs/photography.md) · [动漫、水墨和油画的设计](docs/art-styles.md) · [扫描材质及开源库来源](LICENSES.md)
+[写实光照与人物动作](docs/photography.md) · [动漫、水墨和油画的设计](docs/art-styles.md) · [行走性能与复测](docs/performance.md) · [扫描材质及开源库来源](LICENSES.md)
 
 ## 运行
 
 Windows x64 运行包解压后双击 **Zhenhe.exe**。请保留旁边的 `shaders` 和 `assets` 两个文件夹。运行需要能够创建 OpenGL 4.1 Core 上下文的显卡和驱动。中文界面优先读取系统的微软雅黑，题字使用华文行楷或楷体。运行包无需安装编译器或联网。
 
-程序在窗口显示前完成场景和字体加载。窗口显示并获得焦点后，直接移动鼠标就能转头，指针会隐藏。如果系统把焦点留在其他窗口，单击画面即可。按 **Tab** 显示指针和面板，再按一次或单击面板外的场景即可返回。切换到其他程序时会释放鼠标。按 **R** 回到长街并复位视野，**Esc** 先关闭面板，在漫游中按则退出。
+程序在窗口显示前加载场景、字体，并预先绘制四种画风，减少首次切换时的停顿。窗口显示并获得焦点后，直接移动鼠标就能转头，指针会隐藏。如果系统把焦点留在其他窗口，单击画面即可。按 **Tab** 显示指针和面板，再按一次或单击面板外的场景即可返回。切换到其他程序时会释放鼠标。按 **R** 回到长街并复位视野，**Esc** 先关闭面板，在漫游中按则退出。
 
 ### 视角与流畅度
 
@@ -26,14 +26,16 @@ Windows x64 运行包解压后双击 **Zhenhe.exe**。请保留旁边的 `shader
 | 均衡 | 1600 × 900 | 2048² | 河面、积水和近处池塘分别绘制 |
 | 原生 | 与窗口一致 | 3072² | 提高倒影分辨率和阴影更新频率 |
 
+街屋网格按原绘制顺序合并。主视图、阴影和倒影各自筛选可见区间，再把相邻区间一起提交。流苏和船只的裁剪边界考虑了强风和起伏。写实树叶按距离分组，着色器沿用逐株渐隐。均衡档和流畅档下，步行跨过阴影区域边界时也分两帧更新，完成后整张替换。原生档保持每帧更新。
+
 ### 四种画法
 
 | 按键 | 风格 | 在同一镜头下可以观察的细节 |
 | --- | --- | --- |
 | 1 | 写实 | 天空补光、石板的细小起伏、雨后反射、玻璃内外的视差、树叶透下的光斑。均衡和原生默认启用时域抗锯齿 |
 | 2 | 动漫 | 冷暖分层的投影、深浅不同的轮廓线、衣褶与发丝的亮边。调「明暗过渡」看背光侧的变化 |
-| 3 | 水墨 | 粉墙留白、柳叶点染、浅青水纹和断续的檐线。「淡彩设色」可从素墨调到彩墨，「空间层次」控制镜头和远近浓淡 |
-| 4 | 油画 | 笔触沿轮廓转折，瓦面和木板方向不同，亮部有厚涂起伏。调「笔触强度」看混色范围 |
+| 3 | 水墨 | 桃花沿瓣尖收锋，粉墙暖黄，石青河面保留断续金光。「彩墨设色」从素墨调到浓彩，「空间层次」控制镜头和远近浓淡 |
+| 4 | 油画 | 把时间调到 21 时，看群青夜空、灯下的暖黄和石板上的冷暖短笔。「笔触强度」「笔触大小」「颜料厚度」分别可调 |
 
 三种绘画风格独立保留本次运行中的参数。按 G 可查看深度与法线如何参与描边。按 F12 保存当前镜头的无界面截图。
 
@@ -87,18 +89,20 @@ cmake --install build --prefix release
 
 第一次编译包含 Assimp 和 zlib，耗时较长。只有以 `-DZH_ASSIMP=OFF` 配置时才会跳过该模块和外部石灯模型。正常运行包已启用 Assimp。若只修改着色器或 PNG，直接启动 `build/Zhenhe.exe` 可从项目目录加载最新资源，更新运行包时再执行安装命令。
 
-- `exploration` 用 20 厘米网格检查可达性，验证桥、石阶、出生点、落地、时钟、季节、风雨、湿度和 24、30、60、144 FPS 下的连续行走。
+- `exploration` 用 20 厘米网格检查可达性，验证桥、石阶、出生点、落地、时钟、季节、风雨、湿度和 24、30、60、144 FPS 下的连续行走。另检查合批后的三角形顺序、倒影索引和风中灯穗的裁剪范围。
 - `locomotion` 检查左右脚交替、支撑期滑移、鞋跟触地速度、坡面贴合、摆臂幅度、手肘与手掌的时差、刹停和重新起步，还检查衣带随风、静止呼吸、侧移、倒退和步行中连续切换视角。
 - `cameras` 验证镜头投影、墙面和屋檐避障、16 种宽高比与帧率组合下的过桥路线，以及随机视角中倒影裁剪范围。
-- `offscreen` 在隐藏的 GLFW 窗口编译着色器，绘制四季、天气、四种画风和各缓冲区，检查 OpenGL 错误、空画面、三档画质切换及分帧和完整阴影绘制的一致性。还会逐个对照 CPU 与 GPU 蒙皮结果，在第一、第三人称下统计檐下和夜雨中的靴面可见像素及亮度。此测试需要图形驱动。
+- `offscreen` 在隐藏的 GLFW 窗口编译着色器，绘制四季、天气、四种画风和各缓冲区，检查 OpenGL 错误、空画面、三档画质切换及分帧和完整阴影绘制的一致性。还会逐个对照 CPU 与 GPU 蒙皮结果，在第一、第三人称下统计檐下和夜雨中的靴面可见像素及亮度。另用固定街景检查水墨的高亮面积、设色变化、油画夜景的冷暖分布和笔触参数。此测试需要图形驱动。
 - `controls` 通过内置 GLFW 的事件处理函数向测试窗口输入按键和鼠标事件，验证第一帧转向、焦点切换、菜单交互、缩放、步速、飞行与天气。默认在隐藏窗口中模拟焦点。运行 `.\build\input_checks.exe --visible` 会短暂打开窗口，检查 Windows 是否授予焦点和启用鼠标转向，随后自动关闭。
 - `tools/make_assets.cpp` 是程序材质、书法字片和石灯 OBJ 的生成工具。成品已随项目提供，正常编译无需重新生成。
 - `tools/preview.py` 使用 Python 3 和带 libx264 的 FFmpeg 录制 56 秒无声演示。前 20 秒通过实际移动与碰撞函数沿街走、过桥、穿门，途中切换两种视角。随后是夏季 24 小时缩时、秋景油画、冬雪水墨，最后 12 秒在同一桥头对比四种画风。演示输入只用于 `--stream`，交互窗口可以自由漫游。输出帧率由录制器指定，实时性能请用 `--benchmark` 测量。
 - 加上 `--traveler` 可以录制另一段 24 秒人物短片。开头是猎装近景，4 秒起沿街走停和加速，10 秒起从侧面观察摆臂和屈膝，15 秒起看雨夜落脚，19 秒起在水墨模式转身上桥。
-- `tools/gallery.py` 用同一渲染器输出 31 张 PNG 和本地对照页。将两段视频与图片放在一起，双击 `index.html` 即可拖动对照画风、视角、素墨与淡彩、白天檐下与雨夜靴面，也可点选视频章节。
+- 运行 `python tools/preview.py --painting` 录制 16 秒的无界面画风短片。前 8 秒沿街看花、登高看山，后 8 秒看夜色里的桥灯和第三人称行走。
+- `python tools/gallery.py` 输出 37 张 PNG 和本地对照页。可加 `--previous-exe 路径`，用带有配套着色器和素材的早期版本多录制两张同机位图片，启用水墨和油画的新旧对比。三段视频和图片默认写到 `previews`，双击其中的 `index.html` 可以拖动分界线、查看原图或选播视频章节。
 
 ```powershell
 python tools/gallery.py
+python tools/preview.py --painting --width 1920 --height 1080 --fps 60
 python tools/preview.py --width 1920 --height 1080 --fps 60
 python tools/preview.py --traveler --width 1920 --height 1080 --fps 60
 .\build\Zhenhe.exe --shot previews/moon.png --size 1920 1080 --view 1 --season 0 --hour 17.35
@@ -124,7 +128,9 @@ python tools/preview.py --traveler --width 1920 --height 1080 --fps 60
 | `--hour 0…24`、`--paused` | 设置时刻和暂停时钟 |
 | `--season 0…3`、`--weather 0…3` | 春夏秋冬，晴天至大雨 |
 | `--wind 0…3`、`--direction 度数`、`--sun 度数` | 风力、风向和日照偏角 |
-| `--ink-tint 0…1` | 水墨的淡彩设色，默认 0.80。与 `--style 2` 合用，设为 0 可看素墨 |
+| `--ink-tint 0…1` | 水墨的彩墨设色，默认 0.80。与 `--style 2` 合用，设为 0 可看素墨 |
+| `--oil-size 0…1`、`--oil-relief 0…1` | 搭配 `--style 3` 设置油画笔触大小和颜料厚度，默认 0.60 与 0.65 |
+| `--stream FPS` | 输出无界面或带界面的录制帧，配合 `tools/preview.py` 使用。加 `--painting` 或 `--traveler` 可选择短片 |
 | `--style 0…3`、`--debug 0…6` | 从 0 开始选择风格与缓冲区，与面板顺序一致 |
 | `--shot 文件.png`、`--size 宽 高`、`--time 秒` | 固定动画时刻渲染单帧，默认隐藏界面 |
 | `--ui`、`--map`、`--page 0…3` | 截图带界面、地图或指定面板 |
@@ -136,7 +142,7 @@ python tools/preview.py --traveler --width 1920 --height 1080 --fps 60
 | 模块 | 对应代码 | 实现 |
 | --- | --- | --- |
 | A　渲染管线和相机 | `src/render.cpp`、`src/navigation.cpp`、`src/camera_rig.cpp`、`src/controls.hpp`、`src/main.cpp` | GLFW、GLAD、GLM、OpenGL 4.1 Core、GLSL 410。分块视锥裁剪、实例化、FBO、MRT、PCF 阴影、步行碰撞和自由飞行 |
-| B　光照与风格化着色 | `src/photometry.cpp`、`shaders/photo.frag`、`scene.frag`、`art.glsl`、`inkpass.frag`、`post.frag` | 线性 HDR 与 GGX 材质，动漫明暗色阶、边缘高光、几何描边、宣纸渗墨和沿边缘切线的方差加权笔触 |
+| B　光照与风格化着色 | `src/photometry.cpp`、`shaders/photo.frag`、`scene.frag`、`art.glsl`、`wash.glsl`、`inkpass.frag`、`ink_finish.glsl`、`impasto.glsl`、`src/paint_texture.hpp` | 线性 HDR 与 GGX 材质，动漫明暗色阶、边缘高光、几何描边、彩墨积染和顺着物体表面的厚涂笔触 |
 | C　场景和动态效果 | `src/world.cpp`、`scenery.cpp`、`courtyard.cpp`、`lingnan.cpp`、`traveler.cpp`、`traveler_head.inl`、`hunter_gear.inl`、`shaders/skin.vert`、`shaders/photo_water.frag`、`water.frag`、`sprites.vert` | 原创建筑、山峦和植被，Assimp 模型导入，stb_image 贴图加载，人物骨骼、足部逆运动学、风场、摇船、雨丝、倒影和游鱼 |
 | D　后处理与交互 | `src/interface.cpp`、`shaders/blur.frag`、`post.frag`、`temporal.frag` | Dear ImGui 中文面板、动态地图、雾、接触暗部、泛光、抗锯齿和缓冲区可视化 |
 

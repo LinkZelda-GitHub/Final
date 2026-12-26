@@ -1,7 +1,11 @@
 #version 410 core
 #include "frame.glsl"
 #include "materials.glsl"
+#ifdef INK_SPRIG
+#define kind Sprigs
+#endif
 #include "shading.glsl"
+#define SURFACE_PASS
 #include "art.glsl"
 in vec3 worldPos,N;
 in vec2 tex;
@@ -24,6 +28,9 @@ vec3 plants(vec3 albedo,float shade){
     vec3 winter=mix(vec3(.36,.435,.46),vec3(.89,.94,.95),smoothstep(.24,.57,shade));
     return spring*season.x+summer*season.y+fall*season.z+winter*season.w;
 }
+#ifdef INK_SPRIG
+#include "ink_foliage.glsl"
+#endif
 void main(){
     vec3 p=worldPos,n=normalize(N),base=color;
     vec3 v=normalize(eye-p);
@@ -33,7 +40,21 @@ void main(){
         outNormal=vec4(n*.5+.5,1);
         return;
     }
+#ifdef INK_SPRIG
+    // Distant pines retain their porous silhouettes. The remaining
+    // sprig instances are exclusively leaves, blossom and willow.
+    if(mat==Pine){
+        if(texture(surface,tex,-1.15).a<.43)discard;
+        if(dot(n,v)<0.)n=-n;
+        if(n.y<0.)n=-n;
+        outColor=vec4(washHill(p,n,dist,true),1.);
+        outNormal=vec4(n*.5+.5,.21);
+        return;
+    }
+    const bool plant=true;
+#else
     bool plant=mat==Blossom||mat==Leaves||mat==Willow||mat==Foliage||mat==Grass;
+#endif
     if(kind==-2&&playerInfo.w<1.&&hash(floor(gl_FragCoord.xy))>playerInfo.w)discard;
     if(plant&&viewParams.z>.5&&passID==0&&dist<.75)discard;
     vec2 uv=abs(n.y)>.65?p.xz:vec2(abs(n.x)>abs(n.z)?p.z:p.x,p.y);
@@ -41,11 +62,16 @@ void main(){
     float tint=grain.r-.5;
     float glow=0.,gloss=.025, shade=1.,edge=1.;
     vec3 emission=vec3(0);
+#ifdef INK_SPRIG
+    vec3 tip=leafMark(tex,n,mat);
+    shade=.91+.179*tip.y;
+#else
     if(kind==Sprigs){
         float leaf=texture(surface,tex,-1.15).a;
         if(leaf<.43)discard;
         shade=.59+.54*leaf;
     }
+#endif
     if(mat==Foliage){
         float across=tex.x*2.-1.+.069*sin(tex.y*17.);
         float side=abs(across);
@@ -269,6 +295,15 @@ void main(){
         }else c+=wet*.11*sky.rgb*pow(1.-abs(dot(v,n)),1.42);
     }
     outColor=vec4(artSurface(c,base,p,n,v,lambert,shade,light,local,emission,ao,mat,plant),1.+glow);
+#ifdef INK_SPRIG
+    {
+        vec3 petal=mix(vec3(.981,.457,.683),vec3(1.,.891,.864),tip.y);
+        vec3 tuft=mix(outColor.rgb,petal*(.41+.59*daylight),.47*tip.z);
+        tuft*=.926+.111*tip.y;
+        vec3 lineInk=mix(vec3(.059,.093,.093),vec3(.105,.033,.081),tip.z);
+        outColor.rgb=mix(tuft,lineInk,tip.x*sat(artParams.x*1.72)*.932);
+    }
+#endif
     // Ink distinguishes unpainted wall and stone from timber and roof tile.
     if(style==2&&(mat==Plaster||mat==Paving||mat==Rock||mat==Trim))edge=.51;
     outNormal=vec4(n*.5+.5,edge);

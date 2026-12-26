@@ -18,7 +18,11 @@ const float tau=6.28318530718;
 #define overcast climate.x
 #define rain climate.y
 #define wetness climate.z
+#ifdef FIXED_ART
+#define style FIXED_ART
+#else
 #define style modes.x
+#endif
 #define debugMode modes.y
 #define passID modes.z
 uniform sampler2D surface;
@@ -65,4 +69,3 @@ vec3 fog(vec3 c,vec3 p){
     if(style==2)factor=1.-pow(1.-factor,1.84);
     return mix(c,air,factor);
 }
-

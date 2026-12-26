@@ -1,4 +1,5 @@
 #include "world.hpp"
+#include "panel_ranges.hpp"
 #include "showcase.hpp"
 #include <algorithm>
 #include <cmath>
@@ -62,6 +63,13 @@ void checkWalkAndWeather(const World& w){
             }
         }
         require(shown[0]&&shown[1]&&shown[2]&&shown[3],"missing comparison style");
+        App reel;
+        for(int i=0;i<paintingSeconds*fps;i++){
+            const float t=i/fps;
+            require(paintingReel(reel,w,t,1/fps)<.028f,"blocked art walk");
+            require(reel.camera.fly==(t>=5&&t<11),"wrong painting camera");
+            require(reel.options.style==(t<8?2:3),"wrong painting mode");
+        }
     }
     Weather a;
     a.choose(3);a.angle=90.f;
@@ -148,6 +156,42 @@ void checkGeometry(const World& w){
     require(carvingVertices==8&&paperVertices>0,"missing bridge inscription or floating lights");
     std::cout<<items<<" instances, "<<triangles<<" triangles, "<<w.lights.size()<<" lights\n";
 }
+void checkPanels(const World& w){
+    TownPanels panels(w);
+    size_t vertex=0,index=0;
+    for(const auto& entry:w.blocks){
+        const auto& m=entry.second.mesh;
+        for(auto i:m.idx)
+            require(index<panels.mesh.idx.size()&&panels.mesh.idx[index++]==vertex+i,
+                    "panel merge altered draw order");
+        vertex+=m.v.size();
+    }
+    require(vertex==panels.mesh.v.size()&&index==panels.mesh.idx.size(),"panel count");
+    int full=0,coarse=0;
+    Weather gust;gust.wind=3;gust.choose(3,true);
+    auto swing=2.f*sinf(.5f*.137f*gust.speed());
+    for(const auto& part:panels.ranges){
+        require(part.full.first==full&&part.coarse.first==coarse,"gap between panel spans");
+        int end=full+part.full.count,limit=coarse+part.coarse.count;
+        require(end<=int(index)&&limit<=int(panels.coarse.size())&&end%3==0&&limit%3==0,"panel span");
+        for(;full<end;full++){
+            auto i=panels.mesh.idx[full];
+            if(coarse<limit&&panels.coarse[coarse]==i)++coarse;
+            const auto& v=panels.mesh.v[i];
+            int tag=int(v.tint.w+.5f);
+            float travel=tag>=100?.021f+.011f*gust.speed():0.f;
+            if(v.hook.y>0.f){
+                float extra=tag%100==SilkFringe?.336f*v.uv.y*sinf(.54f):0.f;
+                travel+=(extra+swing)*glm::distance(v.p,v.hook);
+            }
+            vec3 required=glm::abs(v.p-part.center)+vec3(travel);
+            require(glm::all(glm::lessThanEqual(required,part.extent)),"moving panel escaped culling bounds");
+        }
+        require(coarse==limit,"reflection span reorders triangles");
+    }
+    require(full==int(index)&&coarse==int(panels.coarse.size())&&coarse>0&&coarse<full,
+            "incomplete panel stream");
+}
 void checkPaths(const World& w){
     // Flood-fill a 20 cm grid. Bridge rails and shop corners are solid even at sprint speed.
     constexpr int nx=191,nz=481;
@@ -211,7 +255,7 @@ int main(){
     try{
         checkTime();
         World w;w.build();
-        checkGeometry(w);checkPaths(w);checkWalkAndWeather(w);
+        checkGeometry(w);checkPanels(w);checkPaths(w);checkWalkAndWeather(w);
         std::cout<<"All world checks passed\n";
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

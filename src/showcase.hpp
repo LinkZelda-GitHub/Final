@@ -97,6 +97,51 @@ inline float showcase(App& a,const World& world,float t,float dt){
     return error;
 }
 
+// Short, HUD-free painting study. The two street segments replay movement
+// on the walkable path. Only the overview and boat shots use flying cameras.
+constexpr int paintingSeconds=16;
+inline float paintingReel(App& a,const World& w,float t,float dt){
+    auto& camera=a.camera;
+    auto& air=a.options.air;
+    a.options.style=t<8?2:3;
+    a.clock.season=a.clock.seasonTarget=0;
+    a.time=t;
+    float error=0;
+    if(t<5||t>=11){
+        bool night=t>=11;
+        float u=t-(night?11.f:0.f);
+        if(t==0.f||(night&&t-dt<11.f)){
+            camera.jump(startView);
+            camera.perspective(w,night);
+            air.choose(0,true);
+        }
+        a.clock.hour=night?20.72f:17.22f;
+        camera.fov=defaultFov;
+        float look=glm::smoothstep(.6f,5.f,u);
+        auto goal=bridgeWalk(camera,u*(night?.78f:.528f));
+        camera.yaw=-.8f-(night?14.f:13.f)*look;
+        camera.pitch=-4.f+(night?2.5f:18.f)*look;
+        error=walkTo(camera,w,goal);
+    }else if(t<8){
+        if(t-dt<5.f)camera.jump(6);
+        float u=(t-5.f)/3.f;
+        camera.fov=72.f;
+        a.clock.hour=16.f;
+        camera.eye.x=12.5f-3.2f*u;
+        camera.yaw=-17.f+3.f*u;
+    }else{
+        if(t-dt<8.f)camera.jump(2);
+        float u=(t-8.f)/3.f;
+        camera.fov=71.f;
+        a.clock.hour=21.f;
+        camera.eye.z=10.85f-.72f*u;
+        camera.yaw=5.3f+4.f*u;
+        camera.pitch=4.4f-1.4f*u;
+    }
+    air.tick(dt);
+    return error;
+}
+
 // Close inspection of the same player and walk cycle. Shot changes are cuts,
 // all motion within a shot goes through Camera::move and town collision.
 constexpr int travelerSeconds=24;

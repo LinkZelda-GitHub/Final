@@ -69,77 +69,30 @@ float ambientOcclusion(float z){
     }
     return 1.-sum*.042;
 }
-vec3 antialias(vec2 p,out vec2 tangent){
-    vec2 d=screen.zw;
-    vec3 center=color(p);
-    float a=luma(color(p-d)),b=luma(color(p+vec2(d.x,-d.y)));
-    float c=luma(color(p+vec2(-d.x,d.y))),e=luma(color(p+d));
-    float lo=min(min(a,b),min(c,e)),hi=max(max(a,b),max(c,e));
-    tangent=vec2(a+b-c-e,b+e-a-c);
-    if(hi-lo<.061)return center;
-    vec2 dir=tangent;
-    dir=clamp(dir/(min(abs(dir.x),abs(dir.y))+.083),vec2(-5),vec2(5))*d;
-    vec3 filtered=.5*(color(p+dir*.167)+color(p-dir*.167));
-    vec3 soft=.5*filtered+.25*(color(p+dir*.5)+color(p-dir*.5));
-    float x=luma(soft);
-    return mix(center,x<lo||x>hi?filtered:soft,.79);
-}
-// Directional Kuwahara variant. A five-sample brush is laid on the tangent
-// and two parallel rows. Prefer coherent rows near edges without a hard min.
+#include "edge_aa.glsl"
+// Impasto is already on the surfaces. Reinforce the thinnest silhouette
+// in blue or earth pigment without averaging the colours on its two sides.
 vec3 painter(vec2 p,vec3 center,vec2 tangent,float z,vec4 normals){
+    float distanceFade=1.-smoothstep(9.,43.,z);
+    float leaf=strokeTag(normals.a,.28);
+    float face=strokeTag(normals.a,.64);
+    float figure=face+.68*strokeTag(normals.a,.72);
+    vec2 x=vec2(screen.z,0.),y=vec2(0.,screen.w);
+    float d=texture(depthMap,p).r;
+    vec2 a=vec2(texture(depthMap,p+x).r,texture(depthMap,p+y).r);
+    vec2 b=vec2(texture(depthMap,p-x).r,texture(depthMap,p-y).r);
+    vec2 jump=(a+b-2.*d)*z*(1./params.x-1./params.y);
+    float rim=smoothstep(.02,.237,max(jump.x,jump.y));
+    float edge=length(tangent);
+    float channel=smoothstep(.238,.759,edge);
+    float thin=max(.18*channel,.97*rim)*(.63+.37*distanceFade);
+    thin*=mix(.38,1.,step(.16,normals.a))*(1.-.692*leaf-.493*figure);
+    vec3 stroke=mix(vec3(.016,.047,.127),vec3(.173,.061,.036),sat(.4+center.r-center.b));
+    vec3 paint=mix(center,stroke,thin*.67);
+    // Soft highlights stop at the boundary of the painted object.
     float strength=artParams.y;
-    float scale=clamp(screen.y/864.,.79,2.1);
-    float skin=strokeTag(normals.a,.64);
-    float fine=skin+.66*strokeTag(normals.a,.72)+.61*strokeTag(normals.a,.87);
-    float skyOrWater=1.-step(.18,normals.a);
-    float falloff=smoothstep(7.,39.,z)*(1.-skyOrWater);
-    vec2 sheet=gl_FragCoord.xy/scale;
-    vec2 turn=texture(surface,sheet/273.).rg-.5;
-    float angle=(.192+3.61*turn.x+1.28*turn.y)*(1.-.759*skyOrWater);
-    vec2 dir=vec2(cos(angle),sin(angle));
-    float magnitude=length(tangent);
-    tangent/=max(.017,magnitude);
-    float edge=smoothstep(.058,.377,magnitude);
-    if(dot(dir,tangent)<0.)tangent=-tangent;
-    dir=normalize(mix(dir,tangent,edge));
-    vec2 side=vec2(-dir.y,dir.x);
-    float size=(.84+2.37*strength)*scale*(1.-.32*falloff)*(1.-.57*fine);
-    vec2 stepUV=screen.zw*size;
-    vec2 along=dir*stepUV;
-    vec2 across=side*(.737-.38*edge)*stepUV;
-    vec2 base=p+(dir*turn.x+side*turn.y)*stepUV*1.396;
-    vec3 total=vec3(0.);
-    float sum=0.,slope=0.;
-    for(int row=-1;row<=1;row++){
-        vec2 start=base+across*float(row);
-        vec3 mean=vec3(0.);
-        float squares=0.;
-        for(int x=-2;x<=2;x++){
-            vec3 s=color(start+along*float(x));
-            mean+=s;
-            squares+=dot(s,s);
-        }
-        mean*=.2;
-        float variance=max(0.,squares*.2-dot(mean,mean));
-        vec3 diff=mean-center;
-        float cost=.0029+variance+(.122+.323*edge)*dot(diff,diff);
-        float weight=(row==0?1.3:1.)/cost;
-        slope+=float(row)*luma(mean);
-        total+=mean*weight;
-        sum+=weight;
-    }
-    vec3 paint=total/sum;
-    // Fine ridges sit under the colour. A slight slope picks up the light.
-    vec2 clay=mat2(.816,.577,-.577,.816)*sheet/512.;
-    float acrossNib=texture(surface,clay*vec2(1.36,6.9)+turn*.13).g-.5;
-    float alongNib=texture(surface,clay*vec2(6.3,1.63)+turn.yx*.17).g-.5;
-    float striation=mix(acrossNib,alongNib,abs(dot(dir,vec2(.577,.816))));
-    float raised=clamp(slope,-.217,.217)*dot(side,vec2(-.466,.885));
-    vec3 grain=vec3(.098,.087,.069)*striation+vec3(.209,.18,.149)*raised;
-    paint+=grain*(.41+.59*daylight)*(1.-.69*fine);
-    paint+=vec3(.039,.026,.009)*turn.x;
-    float preserve=.68*fine+.10*edge;
-    return mix(center,paint,strength*(1.-preserve));
+    paint+=vec3(.028,.034,.041)*channel*(1.-thin);
+    return mix(center,paint,strength);
 }
 vec3 compress(vec3 c){
     // Keep mid-tones unchanged and roll bright sky and lanterns into white.
@@ -192,110 +145,16 @@ vec3 celFinish(vec3 c,vec3 glow,float z,vec4 normals,vec3 stroke){
     return compress(max(vec3(0.),graded*ambient.w));
 }
 
-// The broad and narrow pools measure ink, while chroma stays with the
-// underlying object. Reserve strokes draw from the same paper as sky and water.
-vec3 inkFinish(vec3 c,vec3 glow,float z,vec4 normals){
-    float skin=strokeTag(normals.a,.64);
-    float cloth=strokeTag(normals.a,.72);
-    float figure=skin+cloth;
-    float lamp=strokeTag(normals.a,.87);
-    float water=strokeTag(normals.a,.12);
-    float blank=strokeTag(normals.a,.51);
-    float plant=strokeTag(normals.a,.28);
-    float wet=artParams.z;
-    float dark=1.-daylight;
-    float depthFade=smoothstep(7.,35.,z);
-    float scale=clamp(screen.y/878.,.78,2.);
-    // Reconstruct metre-scale pressure on the wall and timber, independent
-    // of the camera's off-axis perspective. Do not restart dabs each frame.
-    float solid=(step(.95,normals.a)+blank)*(1.-smoothstep(6.,23.,z));
-    vec4 farPoint=invVP*vec4(uv*2.-1.,1.,1.);
-    vec3 point=eye+z*(farPoint.xyz-eye*farPoint.w);
-    vec2 ground=vec2(dot(point,vec3(1.,.367,.733)),dot(point,vec3(-.487,1.,.664)));
-    float mip=max(0.,log2(max(z,.05)*136./screen.y));
-    vec2 inkLoad=textureLod(surface,ground*.213,mip).rg-.5;
-    vec2 run=textureLod(surface,ground*.41+inkLoad*.139,mip+.58).rg-.5;
-    float load=smoothstep(-.164,.218,.69*inkLoad.x+.78*inkLoad.y+.59*run.x+.17*run.y);
-    float pressure=solid*load*sat(artParams.x*1.37)*(1.-.28*blank);
-    vec3 stroke=borders(uv,z,normals,pressure);
-    vec2 sheet=gl_FragCoord.xy/512.;
-    vec3 fibers=texture(surface,sheet).rgb-.5;
-    vec2 stain=texture(surface,mat2(.94,.49,-.49,.94)*sheet+fibers.rg*.059).rg-.5;
-    vec2 bristle=texture(surface,sheet*vec2(.87,4.2)+stain*.17).rg-.5;
-    vec2 offset=(fibers.gr*.32+stain*.37+bristle.gr*.36)*scale;
-    offset*=mix(.57,2.09,wet)*(1.-.84*skin-.63*cloth);
-    offset+=solid*(inkLoad.gr*2.06+run*1.56)*scale;
-    vec2 q=uv+offset*screen.zw;
-    vec4 wash=texture(inkMap,q+stain*screen.zw*scale*1.68);
-    float slope=length(wash.ba);
-    vec2 tangent=vec2(-wash.a,wash.b)/max(.062,slope);
-    // Pull the wash along a contour. Reflections instead disperse horizontally.
-    tangent=mix(tangent,vec2(min(slope*6.,1.),0.),water);
-    vec2 drag=screen.zw*scale*tangent*(1.95+2.86*wet+1.43*water);
-    float comb=texture(surface,sheet*vec2(5.9,.47)+stain*.135).g-.5;
-    float hair=mix(bristle.y,comb,abs(tangent.y));
-    vec2 drawn=.5*(texture(inkMap,q+drag).rg+texture(inkMap,q-drag).rg);
-    float joint=sat(2.28*slope);
-    vec2 side=vec2(tangent.y,-tangent.x);
-    q+=screen.zw*side*scale*solid*(load-.41)*1.64;
-    vec3 source=mix(c,color(q),.38+.293*solid-.225*figure);
-    float density=sat(1.-luma(source));
-    float fine=mix(.078,.421,wet)+.106*plant+.038*depthFade;
-    fine*=1.-.77*skin-.61*cloth-.47*lamp;
-    vec2 wetInk=mix(wash.rg,drawn,.18+.39*joint);
-    float area=mix(wetInk.r,wetInk.g,.265+.17*plant);
-    float ink=mix(density,area,fine);
-    float bleed=max(0.,area-density)*(.24+.528*stain.x);
-    float sediment=max(0.,wetInk.r-wetInk.g)*.73;
-    ink+=(bleed+sediment)*wet*(1.-.81*figure)*(1.-.61*blank);
-    ink+=.213*(1.-ambientOcclusion(z));
-    ink-=(ambient.w-1.)*.37;
-    // Separate the palest and darkest loads. Leave the midtones open for colour.
-    float cluster=.158*smoothstep(.036,.174,ink)+.182*smoothstep(.172,.358,ink)
-                 +.278*smoothstep(.363,.636,ink)+.23*smoothstep(.613,.813,ink)
-                 +.152*smoothstep(.781,.98,ink);
-    ink=mix(ink,cluster,.344);
-    float paperTooth=.055*fibers.x+.073*stain.x+.065*hair;
-    ink+=paperTooth*(.113+.53*joint+.58*ink)*(1.-.71*figure);
-    // A wetter brush keeps material touches but loses the fine dry breaks.
-    float dryness=smoothstep(.013,.327,.39*bristle.x+.72*hair+.29*fibers.x);
-    float press=sat(.635+.896*stain.x+.66*fibers.g-.587*dryness-.146*stroke.z);
-    press*=mix(1.,.157+1.21*load,solid);
-    press=mix(press,.63-.14*stroke.z,figure*.8);
-    float weight=clamp(artParams.x*1.39,0.,1.92);
-    float brushLine=max(stroke.x,stroke.y*(.457-.227*skin));
-    // Reserve the strongest contours for the underside of eaves, small
-    // joints, and the shadow side of a stone arch. Ease off at lit corners.
-    float slopeLight=smoothstep(.19,.79,normals.g);
-    float carving=blank*(1.-slopeLight)*(.43+.57*load);
-    float nib=weight*press*(1.-.68*ink)*(1.-.12*blank-.34*lamp-.19*figure+.33*carving);
-    float crawl=max(0.,wetInk.g-density)*(.164+.384*wet)*joint;
-    ink+=nib*(brushLine+crawl*(1.-.71*figure));
-    ink-=dryness*(.163*joint+.039*ink)*(1.-.62*wet)*(1.-figure);
-    ink-=solid*(1.-load)*joint*(.032+.153*dryness)*(1.-.51*wet);
-    ink=sat(ink*mix(.67,1.175,artParams.y));
-    vec3 paper=mix(vec3(.996,.979,.933),vec3(.931,.943,.915),dark*.81);
-    paper+=.026*fibers.b+.023*fibers.r+.014*bristle.g;
-    vec3 lightWash=mix(vec3(.523,.537,.511),vec3(.403,.47,.526),dark);
-    vec3 pineBlack=mix(vec3(.055,.075,.069),vec3(.057,.088,.132),dark);
-    vec3 paint=mix(paper,lightWash,min(1.,ink*2.035));
-    paint=mix(paint,pineBlack,sat((ink-.491)*2.02));
-    vec3 tint=source-luma(source);
-    float glaze=settings.y*(1.14-.13*ink)*(1.-.29*depthFade);
-    glaze*=1.-.67*smoothstep(.578,.973,ink);
-    paint+=glaze*tint;
-    // Small lamp pools tint nearby paper after dusk, without a hard red mask.
-    paint+=vec3(.104,.054,.014)*max(0.,glow.r-glow.g)*lampPower*sunlight.w*settings.y;
-    return clamp(paint,vec3(.018),vec3(1.));
-}
-
+#include "ink_finish.glsl"
 #include "photo_post.glsl"
 void main(){
     vec4 normals=texture(normalMap,uv);
     float z=depth(uv);
     vec3 glow=texture(bloomMap,uv).rgb;
     vec2 tangent;
-    vec3 c=antialias(uv,tangent);
+    vec3 c;
+    if(style==2&&debugMode==0)c=color(uv);
+    else c=antialias(uv,.061,.79,tangent);
     if(debugMode!=0){
         if(debugMode==1)c=vec3(1.-exp(-z*.046));
         if(debugMode==2)c=normals.rgb;

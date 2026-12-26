@@ -1,7 +1,6 @@
 """Create a reproducible set of PNGs directly with the OpenGL renderer."""
 from argparse import ArgumentParser
 from pathlib import Path
-import shutil
 import subprocess
 
 BRIDGE = "--view 1 --third --face -32 --season 1 --hour 16.7 --time 4"
@@ -37,6 +36,12 @@ VIEWS = {
     "29-plain": "--third --steps .18 --style 2 --ink-tint 0",
     "30-blue": "--third --walk 5.25 17.8 -6 -6 --steps .19 --season 1 --hour 21.4 --style 2",
     "31-canal": "--view 3 --fov 55 --style 2 --hour 15.4",
+    "32-terrace": "--first --hour 21 --time 4 --style 3",
+    "33-water": "--view 3 --hour 22 --time 4 --style 3",
+    "34-petals": "--first --walk 5.12 14.22 -14 14 --hour 17 --style 2 --time 2.4",
+    "35-ridges": "--view 7 --style 2 --time 2.4 --hour 16",
+    "36-street": "--third --style 3 --hour 20.72 --time 4.6 --steps .21",
+    "37-shower": "--third --style 3 --weather 3 --wind 3 --time 14 --hour 19.57 --steps .31",
 }
 
 
@@ -44,14 +49,25 @@ def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, default=Path("build/Zhenhe.exe"))
     parser.add_argument("--out", type=Path, default=Path("previews"))
+    parser.add_argument("--previous-exe", type=Path,
+                        help="Also record matching ink and oil frames from an earlier release")
     args = parser.parse_args()
     args.out.mkdir(exist_ok=True, parents=True)
-    for name, view in VIEWS.items():
+
+    def render(exe, name, view):
         dest = args.out / (name + ".png")
         print(dest, flush=True)
-        subprocess.run([str(args.exe.resolve()), "--shot", str(dest.resolve()),
+        subprocess.run([str(exe.resolve()), "--shot", str(dest.resolve()),
                         "--size", "1920", "1080", *view.split()], check=True)
-    shutil.copyfile(Path(__file__).with_name("compare.html"), args.out / "index.html")
+
+    for name, view in VIEWS.items():
+        render(args.exe, name, view)
+    page = Path(__file__).with_name("compare.html").read_text(encoding="utf-8")
+    if args.previous_exe:
+        render(args.previous_exe, "before-ink", VIEWS["28-color"])
+        render(args.previous_exe, "before-oil", VIEWS["32-terrace"])
+        page = page.replace('data-previous="0"', 'data-previous="1"')
+    (args.out / "index.html").write_text(page, encoding="utf-8")
 
 
 if __name__ == "__main__":

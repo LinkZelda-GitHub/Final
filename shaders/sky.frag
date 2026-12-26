@@ -10,6 +10,11 @@ float clouds(vec2 p){
 }
 void main(){
     vec3 r=ray(uv);
+    if(style==2){
+        outColor=vec4(artSky(vec3(0.),r),1.);
+        outNormal=vec4(.5,.5,.5,0.);
+        return;
+    }
     float altitude=max(.0,r.y);
     vec3 c=mix(horizon.rgb,sky.rgb,1.-exp(-altitude*3.95));
     float ds=length(r-sun.xyz),dm=length(r-moon.xyz);

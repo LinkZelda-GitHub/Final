@@ -27,6 +27,11 @@ void main(){
     mat3 m=mat3(model);
     vec3 size=vec3(dot(m[0],m[0]),dot(m[1],m[1]),dot(m[2],m[2]));
     if(kind==Shade)imprint=vec2(hinge.w,sqrt(size.x/size.y));
+#ifdef INK_SPRIG
+    // One stable seed per four-vertex leaf card. Never choose its
+    // silhouette from a fragment-interpolated normal.
+    if(kind==Sprigs)imprint=vec2(fract(gl_VertexID/4*.618034+model[3].x*.739),0.);
+#endif
     grainAxis=normalize(size.x>max(size.y,size.z)?m[0]:(size.z>size.y?m[2]:m[1]));
     if(kind==Box){
         vec3 u=abs(normal.y)>.5?vec3(0,0,1):cross(vec3(0,1,0),normal);

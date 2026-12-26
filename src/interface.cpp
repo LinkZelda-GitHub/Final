@@ -322,9 +322,12 @@ void renderPage(App& a,size_t tris){
         slider(o.style==1?"色阶强度":"墨色浓度",art.strength,0,1);
         slider(o.style==1?"明暗过渡":"湿墨晕染",art.softness,0,1);
         slider("空间层次",art.depth,0,1);
-        if(o.style==2)slider("淡彩设色",o.inkTint,0,1);
-    }else if(o.style==3)slider("笔触强度",art.strength,0,1);
-    else{
+        if(o.style==2)slider("彩墨设色",o.inkTint,0,1);
+    }else if(o.style==3){
+        slider("笔触强度",art.strength,0,1);
+        slider("笔触大小",art.softness,0,1);
+        slider("颜料厚度",art.depth,0,1);
+    }else{
         slider("天空补光",o.skyFill,.45f,1.8f);
         slider("景深强度",o.aperture,0,1);
         if(o.aperture>.001f)slider("对焦距离",o.focus,.65f,21.f,"%.2f 米");
@@ -387,7 +390,7 @@ void setupUI(GLFWwindow* window){
     ranges.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
     ranges.AddText("曝光、，移动加速滚轮变焦允许权限降低天气全屏换季高度显示状态");
     ranges.AddText("第一三人称跟随距离鼠标环视调轮廓线笔锋淡彩设色色阶强度墨浓明暗过渡湿晕染空间层次触");
-    ranges.AddText("显示身体和影子");
+    ranges.AddText("显示身体和影子彩墨设色笔触大小颜料厚度");
     ranges.AddText("鼠标菜单右键拖动转向按住灵敏度倍米秒视角与步速垂直行走恢复调整中心点复位返回单击画面继续结束游览画质流畅均衡原生。");
     ranges.AddText("查看猎装时域抗锯齿天空补光景深强度对焦距离切换视角");
     ranges.AddText("晴天多云细雨大雨风向风力切换天气停后地面逐渐变干雨量路湿度阳光与雾浣花埠月洞门太阳随身地图截图失败请检查目录权限全屏");
@@ -436,4 +439,3 @@ void shutdownUI(){
     ImGui_ImplOpenGL3_Shutdown();ImGui_ImplGlfw_Shutdown();DestroyContext();
 }
 }
-
