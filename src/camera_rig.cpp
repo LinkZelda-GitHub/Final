@@ -47,6 +47,7 @@ struct CameraRig::Impl {
     vec3 previous{},previousDir{};
     float time=-1,arm=0,settle=0,ink=0,photo=0,shoulder=0;
     vec2 offset{};
+    float slide=0,slideHold=0;
     bool third=false,inspecting=false;
     float orbitYaw=0,inputYaw=0,orbitPitch=0,orbitRange=portraitDefault;
     static int col(float x){return std::clamp(int(floorf(x*.5f))+sizeX/2,0,sizeX-1);}
@@ -119,6 +120,81 @@ struct CameraRig::Impl {
         }
         if(dir.y<-.001f)distance=std::min(distance,(pivot.y-.29f)/-dir.y);
         return distance;
+    }
+    // On foot a small parallel shift can clear the rim of a lamp without
+    // pulling the lens in to the character's face. Keep yaw and the world
+    // position of the actor unchanged. Try the same side over a short arc
+    // of the walk, so steps near adjoining posts don't alternate shoulders.
+    float frameStreet(vec3 pivot,vec3 right,vec3 dir,vec3 movement,
+                      float distance,float radius,float dt,float room){
+        if(dt<=0.f)return distance;
+        float speed=glm::length(movement)/dt;
+        if(slide==0&&(speed<.03f||arm<1.5f))return distance;
+        vec3 mid=movement*(std::min(.145f,.4f/std::max(speed,.001f))/dt);
+        auto span=[&](vec3 start,float clearance){
+            clearance=available(start+mid,dir,clearance,radius);
+            return available(start+2.f*mid,dir,clearance,radius);
+        };
+        float target=0;
+        float center=span(pivot,std::min(room,distance));
+        float brake=distance;
+        if(center<distance-.36f&&arm>=1.5f){
+            float best=center+.21f;
+            for(float side:{-.12f,.12f,-.28f,.28f,-.40f,.40f}){
+                float penalty=.57f*std::abs(side-slide);
+                if(distance<=best+penalty)continue;
+                vec3 shifted=pivot+right*side;
+                float clear=available(shifted,dir,distance,radius);
+                if(clear<1.75f||clear<=best+penalty)continue;
+                clear=span(shifted,clear);
+                if(clear>1.75f&&clear>best+penalty){
+                    best=clear-penalty;
+                    target=side;
+                    brake=clear;
+                }
+            }
+        }
+        // Finish passing the obstacle before crossing to the other side.
+        if(slide*target<0&&available(pivot+right*slide,dir,distance,radius)>=distance){
+            target=slide;
+            brake=distance;
+        }
+        if(target!=0)slideHold=.14f;
+        else if(slideHold>0){
+            slideHold-=dt*std::max(1.f,speed/1.8f);
+            if(span(pivot+right*slide,distance)>.8f*center)target=slide;
+        }
+        // Slow the lateral change while easing in under a low overhang.
+        float rate=target==0?1.06f:1.46f;
+        if(brake>distance-.35f&&arm>brake+.025f)rate=.5f;
+        float step=dt*rate;
+        slide+=glm::clamp(target-slide,-step,step);
+        if(std::abs(slide)<.0001f)slide=0;
+        return brake;
+    }
+    // Keep both the lateral sweep and the diagonal view to the actor
+    // clear. When returning past a parapet the parallel ray can graze
+    // the parapet at the shoulder even though the lens clears it.
+    float shiftBoom(vec3& pivot,vec3 right,vec3 dir,float radius,float distance,float center){
+        vec3 side=slide<0?-right:right;
+        float lateral=available(pivot,side,std::abs(slide),.04f);
+        vec3 shift=side*lateral;
+        float room=available(pivot+shift,dir,distance,radius);
+        float base=std::min(center,distance);
+        if(room<base){
+            float tip=std::min(arm,base);
+            if(available(pivot+dir*tip,side,lateral,radius)>=lateral&&
+               available(pivot+shift+dir*tip,dir,base-tip,radius)>=base-tip)room=base;
+        }
+        vec3 sight=dir*room+shift;
+        float reach=glm::length(sight);
+        if(room<base-.34f||reach<.001f||available(pivot,sight/reach,reach,.035f)<reach){
+            slide=slideHold=0;
+            return center;
+        }
+        slide=std::copysign(lateral,slide);
+        pivot+=shift;
+        return room;
     }
 };
 
@@ -246,16 +322,24 @@ Lens CameraRig::evaluate(const Camera& player,const Options& opt,float seconds,f
         vec3 pivot=player.feet()+up(followHeight);
         float radius=glm::clamp(.075f*tanf(glm::radians(cam.fov)*.5f)*std::sqrt(1+aspect*aspect)+.04f,.13f,.19f);
         float room=state.available(pivot,dir,followMax,radius);
-        float goal=std::min(room,player.followDistance);
-        bool approaching=false;
         bool confined=boat.seated()||state.world.place(player.feet())!=nullptr;
+        float brake=player.followDistance;
+        if(lens.cut||confined)state.slide=state.slideHold=0;
+        else{
+            brake=state.frameStreet(pivot,right,dir,movement,player.followDistance,radius,dt,room);
+            if(state.slide!=0)
+                room=state.shiftBoom(pivot,right,dir,radius,player.followDistance,room);
+        }
+        float goal=std::min(room,brake);
+        bool approaching=brake<player.followDistance;
         if(!lens.cut&&dt>0){
             // On an elevated turn, a diagonal line of sight can run into
             // a post before the pivot does. Probe the arc of the boom and
             // begin braking at a bounded speed before reaching the obstruction.
             vec3 delta=dir-state.previousDir;
             float moveRate=glm::length(movement)/dt,turnRate=glm::length(delta)/dt;
-            if((moveRate+turnRate)>.03f){
+            // The sidestep already sampled the straight part of the route.
+            if((moveRate+turnRate)>.03f&&(state.slide==0||turnRate>.02f)){
                 int probes=confined?7:1;
                 for(int i=0;i<probes;i++){
                     float ahead=confined?.077f*(i+1):.091f;
@@ -281,7 +365,8 @@ Lens CameraRig::evaluate(const Camera& player,const Options& opt,float seconds,f
             if(room<state.arm-.045f||approaching)state.settle=.062f;
             float rate=approaching?19.f:12.f;
             float amount=(state.arm-goal)*(1.f-expf(-dt*rate));
-            state.arm=std::min(room,state.arm-(confined?std::min(amount,5.45f*dt):amount));
+            if(confined||state.slide!=0)amount=std::min(amount,5.45f*dt);
+            state.arm=std::min(room,state.arm-amount);
         }else if(state.settle>0)state.settle-=dt;
         else{
             float amount=(goal-state.arm)*(1.f-expf(-dt*7.8f));

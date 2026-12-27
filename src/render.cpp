@@ -768,6 +768,12 @@ struct Renderer::Impl {
         oilPost{"screen.vert","post.frag","FIXED_ART 3"},
         temporal{"screen.vert","temporal.frag"},inkAA{"screen.vert","line_aa.frag"};
     Target main,mirror,puddle,pond,shadows[2],cover,glow[2],resolve,ink,facades;
+    Program footfall{"screen.vert","destination.frag"};
+    mat4 pickVP{1.f},pickInverse{1.f},markerVP{1.f};
+    float markerEyeY=0;
+    int windowWidth=0,windowHeight=0,previewOffset=0;
+    const Target* finalImage=nullptr;
+    bool inkFinish=false;
     Target history[2];
     mat4 previousVP{1};
     vec3 previousForward{};
@@ -1325,7 +1331,36 @@ struct Renderer::Impl {
         }
         glDisable(GL_POLYGON_OFFSET_FILL);
     }
-    void draw(const Camera& player,const Clock& clock,const Options& opt,float time,int outWidth,int outHeight){
+    // Centre the existing view in the unobscured part of the screen.
+    // Cropping at presentation leaves the lens, velocity and TAA history
+    // untouched. The same image can still be saved at full frame.
+    void present(int offset,bool sourceBound=false){
+        if(!finalImage)return;
+        int w=windowWidth,h=windowHeight;
+        // After drawing the image it is already bound for reading. Only
+        // F12 needs to restore it after a previous presentation.
+        glBindFramebuffer(inkFinish?GL_FRAMEBUFFER:GL_DRAW_FRAMEBUFFER,0);
+        if(offset){
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(w-offset,0,offset,h);
+            const GLfloat deep[]={.04f,.09f,.1f,1.f};
+            glClearBufferfv(GL_COLOR,0,deep);
+            glDisable(GL_SCISSOR_TEST);
+        }
+        if(inkFinish){
+            glViewport(-offset,0,w,h);
+            bind(5,finalImage->color);rect(inkAA);
+            glBindVertexArray(0);glUseProgram(0);
+        }else{
+            if(!sourceBound)glBindFramebuffer(GL_READ_FRAMEBUFFER,finalImage->id);
+            glBlitFramebuffer(0,0,finalImage->w,finalImage->h,-offset,0,w-offset,h,GL_COLOR_BUFFER_BIT,GL_LINEAR);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER,0);
+        }
+        glViewport(0,0,w,h);
+    }
+    void draw(const Camera& player,const Clock& clock,const Options& opt,float time,int outWidth,int outHeight,
+              int offset){
+        previewOffset=std::clamp(offset,0,outWidth/2);
         timing.mark(Timing::Start);
         triangleCount=0;
         bool doorsMoved=false;
@@ -1336,7 +1371,7 @@ struct Renderer::Impl {
         float scale=native?1.f:std::min(1.f,std::sqrt(budget/(float(outWidth)*outHeight)));
         int width=std::max(1,int(std::round(scale*outWidth)));
         int height=std::max(1,int(std::round(scale*outHeight)));
-        bool upscale=width!=outWidth||height!=outHeight;
+        bool intermediate=width!=outWidth||height!=outHeight||previewOffset>0;
         float aspect=float(outWidth)/outHeight;
         Lens lens=rig.evaluate(player,opt,time,aspect);
         if(lens.relocated)shadowReady=shadowPending=false;
@@ -1394,7 +1429,7 @@ struct Renderer::Impl {
         bool paintInk=opt.style==2&&opt.debug==0;
         if(!coverReady)facades.resize(2048,1024,Target::Reflect);
         if(paintInk)ink.resize((width+1)/2,(height+1)/2,Target::GlowBuffer);
-        if(upscale||antialias||paintInk)resolve.resize(width,height,Target::Resolve);
+        if(intermediate||antialias||paintInk)resolve.resize(width,height,Target::Resolve);
         bind(0,noise);bind(1,lettering);bind(2,volume,GL_TEXTURE_3D);
         bind(10,groundAO);
         glDisable(GL_BLEND);glDisable(GL_CULL_FACE);
@@ -1463,6 +1498,11 @@ struct Renderer::Impl {
             previousSleeves=vec2(f.viewParams);
         }
         previousBody=antialias&&bodyVisible;
+        // Keep the exact matrices used to write depth, including the
+        // temporal offset and the off-axis third-person camera.
+        pickVP=vp;pickInverse=f.inv;
+        markerVP=stableVP;markerEyeY=cam.eye.y;
+        windowWidth=outWidth;windowHeight=outHeight;
         drawStreets(f);
         if(opt.outline){
             uniforms(f,vp,3);
@@ -1500,7 +1540,7 @@ struct Renderer::Impl {
             rect(inkPass);
             bind(13,ink.color);
         }
-        if(upscale||antialias||paintInk)resolve.use();
+        if(intermediate||antialias||paintInk)resolve.use();
         else {glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,width,height);}
         timing.mark(Timing::Ink);
         if(opt.air.mist>.0001f)bind(10,skyVisibility,GL_TEXTURE_3D);
@@ -1527,14 +1567,9 @@ struct Renderer::Impl {
             historySamples=historySamples==1023?64:historySamples+1;
             previousVP=stableVP;previousHour=clock.hour;previousForward=cam.forward();
         }
-        if(paintInk){
-            glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,outWidth,outHeight);
-            bind(5,resolve.color);rect(inkAA);
-        }else if(upscale||antialias){
-            glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
-            glBlitFramebuffer(0,0,width,height,0,0,outWidth,outHeight,GL_COLOR_BUFFER_BIT,GL_LINEAR);
-            glBindFramebuffer(GL_READ_FRAMEBUFFER,0);glViewport(0,0,outWidth,outHeight);
-        }
+        finalImage=antialias?&history[previousIndex]:(intermediate||paintInk?&resolve:nullptr);
+        inkFinish=paintInk;
+        present(previewOffset,true);
         glBindVertexArray(0);glUseProgram(0);
         timing.mark(Timing::Finish);
     }
@@ -1542,10 +1577,80 @@ struct Renderer::Impl {
 Renderer::Renderer(const World& w):impl(std::make_unique<Impl>(w)){}
 Renderer::~Renderer()=default;
 void Renderer::profile(bool active){impl->timing.enable(active);}
-void Renderer::draw(const Camera& c,const Clock& t,const Options& o,float s,int w,int h){
-    impl->draw(c,t,o,s,w,h);
+void Renderer::draw(const Camera& c,const Clock& t,const Options& o,float s,int w,int h,int offset){
+    impl->draw(c,t,o,s,w,h,offset);
+}
+void Renderer::captureScene(const std::string& path){
+    auto& r=*impl;
+    if(r.previewOffset)r.present(0);
+    try{capture(path,r.windowWidth,r.windowHeight);}
+    catch(...){
+        if(r.previewOffset)r.present(r.previewOffset);
+        throw;
+    }
+    if(r.previewOffset)r.present(r.previewOffset);
 }
 size_t Renderer::triangles() const{return impl->triangleCount;}
+bool Renderer::groundHit(vec2 cursor,vec3& hit) const{
+    const auto& src=impl->main;
+    if(!impl->windowWidth||!(cursor.x>=0&&cursor.y>=0&&cursor.x<1&&cursor.y<1))return false;
+    int x=int(cursor.x*src.w),y=src.h-1-int(cursor.y*src.h);
+    float depth=1.f;
+    // Only on a new mouse command. No readback while walking or hovering.
+    GLint previous=0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&previous);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,src.id);
+    glReadPixels(x,y,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,&depth);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,GLuint(previous));
+    if(!(depth>0.f&&depth<1.f))return false;
+    vec4 ndc((x+.5f)*2/src.w-1,(y+.5f)*2/src.h-1,depth*2-1,1);
+    vec4 world=impl->pickInverse*ndc;
+    if(!(world.w>0.f))return false;
+    hit=vec3(world)/world.w;
+    return true;
+}
+vec2 Renderer::project(vec3 world) const{
+    vec4 clip=impl->pickVP*vec4(world,1);
+    if(clip.w<=0)return vec2(-1);
+    return vec2(.5f)+vec2(clip)*vec2(.5f,-.5f)/clip.w;
+}
+void Renderer::destination(vec3 goal,float time) const{
+    // A small screen-space decal conforms to paving and the actual treads.
+    // Crop its draw to the projection of the decal volume.
+    auto& r=*impl;
+    if(!r.windowWidth)return;
+    vec4 anchor=r.markerVP*vec4(goal,1.f);
+    if(anchor.w<=.075f)return;
+    float grazing=1.f-glm::smoothstep(.16f,.34f,std::abs(r.markerEyeY-goal.y)/anchor.w);
+    float beacon=std::max(grazing,glm::smoothstep(7.f,12.f,anchor.w))*glm::smoothstep(.5f,1.5f,anchor.w);
+    vec2 center=vec2(anchor)/anchor.w;
+    vec2 lo(1),hi(-1);
+    if(beacon>0){
+        vec2 pad=std::max(1.f,r.main.h/900.f)/vec2(r.main.w,r.main.h);
+        lo=center-vec2(32,6)*pad;hi=center+vec2(32,100)*pad;
+    }
+    for(float x:{-.49f,.49f})for(float y:{-.24f,.24f})for(float z:{-.49f,.49f}){
+        vec4 p=r.pickVP*vec4(goal+vec3(x,y,z),1.f);
+        if(p.w<.01f){lo=vec2(-1);hi=vec2(1);continue;}
+        lo=glm::min(lo,vec2(p)/p.w);hi=glm::max(hi,vec2(p)/p.w);
+    }
+    auto pixel=[&](vec2 p){
+        return (.5f+.5f*glm::clamp(p,vec2(-1),vec2(1)))*vec2(r.windowWidth,r.windowHeight);
+    };
+    lo=glm::floor(pixel(lo));hi=glm::ceil(pixel(hi));
+    if(lo.x>=hi.x||lo.y>=hi.y)return;
+    glEnable(GL_SCISSOR_TEST);glScissor(int(lo.x),int(lo.y),int(hi.x-lo.x),int(hi.y-lo.y));
+    glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    auto& program=r.footfall;
+    bind(6,r.main.normal);bind(7,r.main.depth);
+    program.use();
+    glUniformMatrix4fv(glGetUniformLocation(program.id,"unproject"),1,GL_FALSE,glm::value_ptr(r.pickInverse));
+    glUniform4f(glGetUniformLocation(program.id,"destination"),goal.x,goal.y,goal.z,time);
+    glUniform4f(glGetUniformLocation(program.id,"anchor"),.5f+.5f*center.x,.5f+.5f*center.y,anchor.w,beacon);
+    r.rect(program);
+    glDisable(GL_BLEND);glDisable(GL_SCISSOR_TEST);
+    glBindVertexArray(0);glUseProgram(0);
+}
 void Renderer::checkSkinning()const{
     if(!impl->bodyVisible)throw std::runtime_error("Cannot check hidden skin");
     impl->skin->validate(impl->traveler);

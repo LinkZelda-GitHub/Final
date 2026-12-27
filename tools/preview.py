@@ -7,6 +7,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--exe", type=Path, default=Path("build/Zhenhe.exe"))
 parser.add_argument("--out", type=Path)
 reels = parser.add_mutually_exclusive_group()
+reels.add_argument("--controls", action="store_true", help="Replay the tested mouse, keyboard and gamepad inputs")
 reels.add_argument("--traveler", action="store_true", help="Record the close-up character and gait study")
 reels.add_argument("--journey", action="store_true", help="Cross the town by lane, tea trail, canoe and tower stair")
 reels.add_argument("--motion", action="store_true", help="Watch turns, rail clearance and stair footfalls")
@@ -16,7 +17,7 @@ parser.add_argument("--width", type=int, default=1920)
 parser.add_argument("--height", type=int, default=1080)
 parser.add_argument("--fps", type=int, default=60)
 args = parser.parse_args()
-films = {"journey": "Journey", "motion": "Movement", "explore": "Exploration", "painting": "Painting", "traveler": "Traveler"}
+films = {"controls": "Controls", "journey": "Journey", "motion": "Movement", "explore": "Exploration", "painting": "Painting", "traveler": "Traveler"}
 selected = next((key for key in films if getattr(args, key)), None)
 if args.out is None:
     film = films.get(selected, "Zhenhe")
@@ -27,9 +28,17 @@ if args.width % 2 or args.height % 2:
     parser.error("The H.264 video needs even width and height")
 args.out.parent.mkdir(exist_ok=True, parents=True)
 choice = ["--" + selected] if selected else []
-renderer = subprocess.Popen([str(args.exe.resolve()), "--size", str(args.width), str(args.height),
-                            "--stream", str(args.fps), *choice],
-                           stdout=subprocess.PIPE)
+if selected == "controls":
+    if args.width < 960 or args.height < 540 or args.fps < 20:
+        parser.error("The control replay requires 960 × 540 or larger and at least 20 fps")
+    # The test client has access to the same private GLFW event queue as
+    # the input checks. The live game doesn't accept injected replay input.
+    client = args.exe.resolve().with_name("input_checks" + args.exe.suffix)
+    command = [str(client), "--reel", str(args.width), str(args.height), str(args.fps)]
+else:
+    command = [str(args.exe.resolve()), "--size", str(args.width), str(args.height),
+               "--stream", str(args.fps), *choice]
+renderer = subprocess.Popen(command, stdout=subprocess.PIPE)
 try:
     encode = subprocess.run(["ffmpeg", "-loglevel", "error", "-stats", "-y",
                              "-f", "rawvideo", "-pix_fmt", "rgb24", "-video_size",

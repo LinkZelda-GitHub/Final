@@ -185,6 +185,32 @@ void inTown(){
         }
     }
     require(closest>2.1f,"follow camera too near on town walk");
+    // The point-walk route from the fruit stall to the arch runs past
+    // the overhang of a stone lantern and then the opposite parapet.
+    // Sweep the same line independently of pathfinding or animation.
+    float shortest=followMax,largestStep=0;
+    for(float tilt:{-9.f,0.f,-13.f})for(float speed:{2.15f,1.1f,3.4f})
+    for(float aspect:{4.f/3,1.5f,16.f/9,21.f/9})for(int rate:{20,30,60,120}){
+        c.jump(startView);
+        c.perspective(w,true);
+        c.yaw=c.bodyYaw=0;c.pitch=tilt;
+        vec3 before{};
+        for(int i=0;i<int(7.75f*rate/speed);++i){
+            float s=float(i)*speed/(rate*7.75f);
+            c.eye.x=glm::mix(5.15f,6.12f,s);
+            c.eye.z=glm::mix(8.37f,.11f,s);
+            auto pos=c.eye;
+            auto sample=rig.evaluate(c,opt,float(i)/rate,aspect);
+            vec3 relative=sample.view.eye-pos;
+            require(c.eye==pos&&sample.view.yaw==c.yaw,"street camera steered the player");
+            require(sample.actorOpacity>.999f&&sample.arm>1.6f,"street camera clipped the lamp");
+            shortest=std::min(shortest,sample.arm);
+            if(i)largestStep=std::max(largestStep,glm::length(relative-before));
+            before=relative;
+        }
+    }
+    std::cout<<"Street lamp: shortest "<<shortest<<" m, largest camera step "<<largestStep<<" m\n";
+    require(largestStep<.31f,"camera snapped on the way to the bridge");
     // Lowering the portrait pivot beside a sign or a railing must stop
     // smoothly at the last clear pose. Test both zoom directions.
     for(auto p:{vec2(10.564f,24.975f),vec2(11.12f,-37.74f)}){

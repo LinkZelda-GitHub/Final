@@ -61,7 +61,7 @@ VIEWS = {
     "54-across": "--third --walk .04 46.34 -4 -6 --floor 3.36 --hour 18.91",
     "55-terrace": "--third --walk .53 -46.68 184 -5 --floor 3.36 --hour 17.51 --season 0",
     "56-weather": "--page 1 --weather 4 --view 1 --hour 9",
-    "57-route": "--third --walk 6.16 21.38 -93 -3 --floor 4.56 --hour 17.77 --open-doors --page 2",
+    "57-route": "--third --walk 6.16 21.38 -93 -3 --floor 4.56 --hour 17.77 --open-doors --page 4",
     "58-rail": "--walk -6.041 -44.35 0 -9 --floor 2.1 --hour 15.8 --third --detail 1.02 1.89 --face 180",
     "59-shadow": "--eye 4.46 1.69 11.61 23 -42 --hour 15.63 --quality 1 --season 1 --wind 0 --no-temporal --time 4 --fov 61",
     "60-footwork": "--walk -4.91 -43.57 0 -11 --floor 1.68 --third --detail .37 1.88 --steps .24 --season 1 --hour 15.84",
@@ -88,11 +88,17 @@ VIEWS = {
     "81-through": "--walk 5.2 -5.72 90 0 --third --hour 14.17 --open-doors",
     "82-skywalk": "--eye -8.7 6.13 19.68 0 -9 --hour 17.32 --fov 62 --open-doors",
     "83-terrace": "--eye -7.893 6.106 6.072 60 -10 --hour 17.23",
-    "84-itinerary": "--walk -5.1 -39 0 -8 --third --hour 17.89 --pin 1 --page 2",
+    "84-itinerary": "--walk -5.1 -39 0 -8 --third --hour 17.89 --pin 1 --page 4",
     "85-ridge": "--walk -27.15 -9.12 46 -17 --third --floor 11.092 --hour 16.9 --season 2",
     "86-corner": "--eye -9.92 6.16 21.87 85 -10 --hour 17.68 --fov 66",
     "87-threshold": "--walk 5.27 -5.72 90 -8 --third --steps .78 --hour 15.07",
     "88-jade": "--walk 5.27 -5.72 90 -8 --third --steps .78 --hour 15.07 --open-doors",
+    "89-clock": "--page 0 --hour 19.12 --third --season 1 --view 1",
+    "90-options": "--bindings 0 --third --ui-zoom 2 --hour 17.35",
+    "91-keyboard": "--bindings 1 --third --pointer --hour 16.93",
+    "92-gamepad": "--bindings 2 --third --hour 18.45 --season 2",
+    "93-point": "--third --walk 4.9 18.8 -1 -14 --target 5.29 14.7 --time 2.6 --hour 17.2 --steps .32",
+    "94-large": "--page 2 --pointer --third --ui-zoom 3 --quality 1",
 }
 
 
@@ -108,6 +114,8 @@ def main():
                         help="Record the same railing and tree shadow with a pre-movement executable")
     parser.add_argument("--world-reference", type=Path,
                         help="Record the old tower and player scale from the preceding town build")
+    parser.add_argument("--menu-reference", type=Path,
+                        help="Record the travel tab before the scalable menu update")
     args = parser.parse_args()
     args.out.mkdir(exist_ok=True, parents=True)
 
@@ -128,12 +136,16 @@ def main():
         ("moon", args.moon_reference, {"moon": "39-tower"}),
         ("motion", args.movement_reference, {"rail": "58-rail", "shadow": "59-shadow"}),
         ("world", args.world_reference, {"tower": "67-pagoda", "size": "68-lanes"}),
+        ("menu", args.menu_reference, {"menu": "10-camera"}),
     ):
         if exe:
             for name, view in pairs.items():
                 render(exe, "before-" + name, VIEWS[view])
         if all((args.out / f"before-{name}.png").is_file() for name in pairs):
             page = page.replace(f'data-{switch}="0"', f'data-{switch}="1"')
+    if (args.out / "Controls.mp4").is_file():
+        page = page.replace('<section id="controls" hidden>', '<section id="controls">')
+        page = page.replace('<a href="#controls" hidden>', '<a href="#controls">')
     if (args.out / "Stability.mp4").is_file():
         page = page.replace('<section id="stability" hidden>', '<section id="stability">')
     (args.out / "index.html").write_text(page, encoding="utf-8")

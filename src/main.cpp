@@ -1,5 +1,6 @@
 #include "interface.hpp"
 #include "controls.hpp"
+#include "preferences.hpp"
 #include "exploration.hpp"
 #include "movement.hpp"
 #include "journey.hpp"
@@ -35,13 +36,15 @@ using namespace zh;
 namespace {
 struct Args {
     int w=1440,h=810,view=startView,frames=1,filmRate=0;
-    bool customPosition=false,airborne=false;
+    bool customPosition=false,airborne=false,userScale=false;
     float altitude=0;
     bool facing=false,inspect=false;
     float heading=0,walkSeconds=0,floorHint=lane;
     bool openDoors=false,sailing=false,powerStroke=false;
     float cycle=0.f,bellAge=-1.f;
     glm::vec4 pose{};
+    glm::vec2 target{};
+    bool pick=false;
     bool smoke=false,showUI=false,benchmark=false,route=false,hidden=false;
     bool profile=false,travelerFilm=false,paintingFilm=false,exploreFilm=false,movementFilm=false,journeyFilm=false;
     std::string path,model,gallery;
@@ -123,12 +126,21 @@ Args arguments(int argc,char** argv,App& app){
         else if(arg=="--time")app.time=decimal(next());
         else if(arg=="--tour"){app.camera.tour=true;app.camera.tourTime=decimal(next());}
         else if(arg=="--ui")a.showUI=true;
+        else if(arg=="--ui-zoom"){a.userScale=true;app.zoomUI(number(next(),0,int(menuZoom.size())-1));}
+        else if(arg=="--bindings"){
+            a.showUI=app.menu=true;app.page=5;app.panel.bindings=number(next(),0,2);
+        }
+        else if(arg=="--pointer")app.travel.clickWalk=true;
+        else if(arg=="--target"){
+            a.target={decimal(next()),decimal(next())};
+            a.pick=a.showUI=app.travel.clickWalk=true;
+        }
         else if(arg=="--map")a.showUI=app.minimap=true;
         else if(arg=="--pin"){
             a.showUI=true;
             app.guide.set(highlights[number(next(),1,int(highlights.size()))-1]);
         }
-        else if(arg=="--page"){a.showUI=app.menu=true;app.page=number(next(),0,3);}
+        else if(arg=="--page"){a.showUI=app.menu=true;app.page=number(next(),0,menuPages-1);}
         else if(arg=="--panel")a.showUI=app.menu=true;
         else if(arg=="--model")a.model=fs::absolute(next()).string();
         else if(arg=="--no-reflection")app.options.reflection=false;
@@ -142,6 +154,8 @@ Args arguments(int argc,char** argv,App& app){
         throw std::runtime_error("--gallery needs still-camera settings on standard input");
     if(mist>=0)app.options.air.mist=app.options.air.mistTarget=mist;
     if(a.bellAge>=0)app.options.bellStrike=app.time-a.bellAge;
+    if(a.pick&&(a.path.empty()||app.menu||a.smoke||a.benchmark||a.filmRate||a.sailing||app.options.debug))
+        throw std::runtime_error("--target needs a walking still without menu or debug buffers");
     if(a.powerStroke&&!a.sailing)throw std::runtime_error("--stroke requires --canoe");
     if(a.sailing&&(a.inspect||a.walkSeconds>0))throw std::runtime_error("Cannot walk or inspect equipment in --canoe");
     int selected=int(a.travelerFilm)+int(a.paintingFilm)+int(a.exploreFilm)+int(a.movementFilm)+int(a.journeyFilm);
@@ -372,12 +386,28 @@ void checkPaint(Renderer& renderer,int w,int h){
     std::cout<<"Oil: size response "<<width<<", relief response "<<relief<<"\n";
     if(width<.09||relief<.045)throw std::runtime_error("Inactive impasto control");
 }
+int previewOffset(GLFWwindow* window,const App& app,int pixels){
+    if(!app.menu)return 0;
+    int w,h;glfwGetWindowSize(window,&w,&h);
+    if(!w||!h)return 0;
+    MenuLayout sheet(float(w),float(h),app.panel.zoom);
+    if(sheet.corner.x<240*sheet.unit)return 0;
+    return int(std::round((w-sheet.corner.x)*.5f*pixels/w));
+}
 void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,World& w){
     glfwSwapInterval(0);
     int width,height;
     glfwGetFramebufferSize(window,&width,&height);
-    auto frame=[&]{
-        renderer.draw(app.camera,app.clock,app.options,app.time,width,height);
+    if(a.showUI&&app.menu)drawUI(app,w,renderer.triangles(),{},false);
+    auto frame=[&](bool still=false){
+        renderer.draw(app.camera,app.clock,app.options,app.time,width,height,previewOffset(window,app,width));
+        if(a.pick&&still){
+            vec3 point(a.target.x,w.footing(a.target,app.camera.feet().y),a.target.y),hit{};
+            if(!renderer.groundHit(renderer.project(point),hit)||glm::distance(hit,point)>.35f||
+               !app.route.start(w,app.camera,hit)||!app.route.active())
+                throw std::runtime_error("Expected a visible nearby ground target");
+            renderer.destination(app.route.goal(),app.time);
+        }
         if(a.showUI)drawUI(app,w,renderer.triangles());
     };
     auto path=a.journeyFilm?journeyReel:a.movementFilm?movementReel:a.exploreFilm?explorationReel:nullptr;
@@ -614,7 +644,7 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,Worl
         for(int i=0;i<7;i++)
             renderer.draw(app.camera,app.clock,app.options,app.time,width,height);
     }
-    frame();checkGL();
+    frame(true);checkGL();
     if(!a.path.empty())Renderer::capture(a.path,width,height);
     std::cout<<width<<"x"<<height<<" main triangles "<<renderer.triangles()<<"\n";
 }
@@ -670,7 +700,7 @@ void run(GLFWwindow* window,App& app,Renderer& renderer,World& world){
             options.style=style;
             renderer.draw(preview,app.clock,options,app.time,width,height);
         }
-        renderer.draw(app.camera,app.clock,app.options,app.time,width,height);
+        renderer.draw(app.camera,app.clock,app.options,app.time,width,height,previewOffset(window,app,width));
         drawUI(app,world,renderer.triangles());
     }
     // Synthesize the impact once while the driver finishes those draws.
@@ -691,23 +721,25 @@ void run(GLFWwindow* window,App& app,Renderer& renderer,World& world){
             sample=last=glfwGetTime();count=0;
             continue;
         }
-        controls.update(window,app,world,dt);
+        controls.update(window,app,world,dt,&renderer);
         glfwGetFramebufferSize(window,&width,&height);
         if(width<=0||height<=0)continue;
         app.clock.tick(dt);app.options.air.tick(dt);app.time+=dt;app.noticeLife-=dt;
         if(++count>=5&&now-sample>=.55){
             app.fps=float(count/(now-sample));sample=now;count=0;
         }
-        renderer.draw(app.camera,app.clock,app.options,app.time,width,height);
+        renderer.draw(app.camera,app.clock,app.options,app.time,width,height,previewOffset(window,app,width));
         if(app.save){
             app.save=false;
             try{
-                auto path=stamp();Renderer::capture(path,width,height);
+                auto path=stamp();renderer.captureScene(path);
                 app.notify("已保存至 "+path);
             }catch(const std::exception& e){
                 std::cerr<<e.what()<<"\n";app.notify("截图失败，请检查目录权限");
             }
         }
+        if(app.route.active()&&app.hud&&!app.menu&&!app.options.debug)
+            renderer.destination(app.route.goal(),app.time);
         drawUI(app,world,renderer.triangles());
         controls.syncCursor(window,app);
         glfwSwapBuffers(window);
@@ -757,7 +789,23 @@ int main(int argc,char** argv){
                 if(a.gallery.empty())offscreen(window,a,app,renderer,world);
                 else gallery(window,a,renderer,world);
                 if(a.showUI)shutdownUI();
-            }else run(window,app,renderer,world);
+            }else{
+                // Headless shots, films and benchmarks are reproducible and
+                // never read or overwrite the player's settings.
+                constexpr auto file="Zhenhe-input.ini";
+                int zoom=app.panel.zoom;
+                bool pointer=app.travel.clickWalk;
+                if(std::ifstream previous{file})loadControls(previous,app);
+                if(a.userScale)app.zoomUI(zoom);
+                if(pointer)app.travel.clickWalk=true;
+                auto initial=controlSettings(app);
+                run(window,app,renderer,world);
+                auto updated=controlSettings(app);
+                if(updated!=initial){
+                    std::ofstream output(file);
+                    if(!(output<<updated<<std::flush))std::cerr<<"Cannot save "<<file<<"\n";
+                }
+            }
         }
         glfwDestroyWindow(window);glfwTerminate();
         return 0;

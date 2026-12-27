@@ -61,14 +61,15 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
 @media(max-width:480px){header{flex-wrap:wrap;justify-content:center;gap:6px;height:auto;padding:14px 0}nav{width:100%;justify-content:center;flex-wrap:wrap;gap:clamp(.48em,2.5vw,1.6em)}.tabs{width:100%;display:grid;grid-template-columns:repeat(3,1fr);margin:0}.tabs button{padding:.55em .15em}}
 </style>
 </head>
-<body id="top" data-previous="0" data-moon="0" data-motion="0" data-world="0">
+<body id="top" data-previous="0" data-moon="0" data-motion="0" data-world="0" data-menu="0">
 <header><a class="logo" href="#top"><span class="seal">枕河</span>枕河 · 四时</a>
-<nav aria-label="页内导航"><a href="#compare">对照</a><a href="#journey">登塔</a><a href="#motion">动作</a><a href="#explore">探索</a><a href="#painting">画风</a><a href="#traveler">猎人</a><a href="#film">漫游</a><a href="#gallery">取景</a></nav></header>
+<nav aria-label="页内导航"><a href="#compare">对照</a><a href="#controls" hidden>操控</a><a href="#journey">登塔</a><a href="#motion">动作</a><a href="#explore">探索</a><a href="#painting">画风</a><a href="#traveler">猎人</a><a href="#film">漫游</a><a href="#gallery">取景</a></nav></header>
 <main>
 <section id="compare">
   <div class="head">
     <div><p class="eyebrow" id="place">栖霞塔六层　17:58 与 19:25</p><h1 id="heading">满城灯火次第亮起</h1></div>
     <div class="tabs" aria-label="对照内容" role="group">
+      <button data-mode="menu" hidden aria-pressed="false">全屏面板</button>
       <button data-mode="tower" hidden aria-pressed="false">步行高塔</button>
       <button data-mode="scale" hidden aria-pressed="false">角色比例</button>
       <button data-mode="sunset" aria-pressed="true">塔顶暮色</button>
@@ -102,12 +103,29 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
     <a id="openRight" href="74-lights.png" target="_blank" rel="noopener">夜色原图</a>
   </div>
 </section>
+<section id="controls" hidden>
+  <div class="head"><div><p class="eyebrow">操作回放　00:30</p><h2>从灯市长街走上望月桥</h2></div></div>
+  <div class="film"><div>
+    <video id="walking" controls playsinline preload="none" src="Controls.mp4" poster="93-point.png" aria-label="面板缩放、鼠标点地、转向环视和手柄操作回放"></video>
+    <p class="warning" hidden>请把 Controls.mp4 和本页放在一起。</p>
+    <p class="route-note">按 X 沿河前行，按 Tab 调出面板，按 Q 切换点地行走。看见青色涟漪，就能边走边转动镜头。片中使用游戏内按键回放和模拟手柄。</p>
+  </div>
+  <div class="chapter" role="group" aria-label="漫游操控章节">
+    <button data-start="0"><span>00:00</span>持续前行，再按 X 停下</button>
+    <button data-start="3"><span>00:03</span>放大面板，选择鼠标点地</button>
+    <button data-start="7.4"><span>00:07</span>点前方的石板，沿河散步</button>
+    <button data-start="14"><span>00:14</span>按住右键，转向望月桥</button>
+    <button data-start="16.8"><span>00:17</span>选择桥面，沿坡走到桥顶</button>
+    <button data-start="20.25"><span>00:20</span>用肩键翻页，查看按键图解</button>
+    <button data-start="26.6"><span>00:27</span>用左摇杆接手，眺望对岸</button>
+  </div></div>
+</section>
 <section id="journey">
   <div class="head"><div><p class="eyebrow">山径、水路与塔楼　01:36</p><h2>从茶馆走到栖霞塔</h2></div></div>
   <div class="film"><div>
     <video id="crossing" controls playsinline preload="metadata" src="Journey.mp4" poster="75-paddle.png" aria-label="茶馆穿堂、绣桥连廊、过山涧、从东岸划船到西岸、步行登塔与敲钟"></video>
     <p class="warning" hidden>请把 Journey.mp4 和本页放在一起。</p>
-    <p class="route-note">这段无声录像节选了几条相连的路线。登塔从二层切到五层，游戏里每层都能自己走。按 M 看地图，在「Tab → 漫游」选择地点即可查看走法。</p>
+    <p class="route-note">这段无声录像节选了几条相连的路线。登塔从二层切到五层，游戏里每层都能自己走。按 M 看地图，在「Tab → 地图」选择地点即可查看走法。</p>
   </div>
   <div class="chapter" role="group" aria-label="山径、水路与塔楼章节">
     <button data-start="0"><span>00:00</span>靠近门槛，收步开门</button>
@@ -224,9 +242,10 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
 </section>
 <div class="controls">
   <span><kbd>E</kbd>开关门、上下船或敲钟</span><span><kbd>M</kbd>地图</span>
-  <span><kbd>J</kbd>查看猎装</span><span><kbd>P</kbd>切换人称</span><span><kbd>WASD</kbd>行走</span><span><kbd>Shift</kbd>快走</span>
+  <span><kbd>J</kbd>查看猎装</span><span><kbd>P</kbd>切换人称</span><span><kbd>左键</kbd>按住行走</span><span><kbd>X</kbd>持续前行</span><span><kbd>Q</kbd>鼠标点地</span>
+  <span><kbd>WASD</kbd>行走</span><span><kbd>Shift</kbd>快走</span><span><kbd>Ctrl</kbd>慢走</span>
   <span><kbd>滚轮</kbd>视野或跟随距离</span><span><kbd>1 – 4</kbd>切换画风</span>
-  <span><kbd>Tab</kbd>鼠标与面板</span>
+  <span><kbd>Tab</kbd>打开面板</span><span><kbd>− / +</kbd>面板缩放</span>
 </div>
 </main>
 <footer><span>枕河 · 四时　OpenGL 实时渲染</span><a href="#top">返回画风对照 ↑</a></footer>
@@ -234,6 +253,7 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
 const el=id=>document.getElementById(id);
 const bridge=['11-photo','写实','听雨桥　夏日 16:42','一座桥，四种画法'];
 const modes={
+  menu:['10-camera','新版','灯市长街　1920 × 1080','在全屏下边看边调','before-menu','旧版','按 Tab 打开漫游页，角色和街道会出现在左侧。用加减键调整大小，在「操控」里查看键鼠或手柄图解。'],
   tower:['before-tower','旧版','北岸　18:13','栖霞塔的六层飞檐','67-pagoda','新版','沿西岸走上望河台，在挂着「登塔」匾额的门下穿过。石阶连着首层回廊，逐层登高能看到不同高度的屋脊。'],
   scale:['before-size','旧版','兰亭茶门前　15:04','转身时的余地','68-lanes','新版','同一处街道和朝向。角色缩小了 12%，视点、活动范围和脚步落点跟着调整。'],
   sunset:['73-view','黄昏','栖霞塔六层　17:58 与 19:25','满城灯火次第亮起','74-lights','夜色','沿着河道望向南边的醉月阁。按住 ] 推进时间，观察瓦面的余晖、桥下的水光和巷里的灯笼。'],
@@ -271,12 +291,13 @@ function show(mode){
   el('heading').textContent=heading;
   el('explanation').textContent='左右拖动分界线。'+description;
   buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)));
-  el('bar').value=mode==='walk'?32:mode==='scale'?33:50; updateSlider();
+  el('bar').value=mode==='menu'?77:mode==='walk'?32:mode==='scale'?33:50; updateSlider();
 }
 el('bar').addEventListener('input',updateSlider);
 buttons.forEach(b=>b.addEventListener('click',()=>show(b.dataset.mode)));
 const previous = document.body.dataset.previous==='1';
 for(const b of buttons)if(b.dataset.mode.startsWith('before'))b.hidden=!previous;
+buttons.find(b=>b.dataset.mode==='menu').hidden=document.body.dataset.menu!=='1';
 const hasMoon=document.body.dataset.moon==='1';
 buttons.find(b=>b.dataset.mode==='moon').hidden=!hasMoon;
 const hasMotion=document.body.dataset.motion==='1';
@@ -307,6 +328,9 @@ for(const film of films){
   }));
 }
 const pictures=[
+ ['93-point','鼠标点地','按 Q 显示指针，左键选落点，右键拖动环视'],['94-large','大字漫游页','按加减键调节，按 0 恢复标准大小'],
+ ['91-keyboard','键鼠图解','按住左键沿视线走，按 X 切换持续前行'],['92-gamepad','手柄图解','左摇杆行走，右摇杆环视'],
+ ['89-clock','时令','拖动时刻条，观察河面的灯影'],['90-options','操控偏好','界面大小、鼠标和摇杆设置'],
  ['67-pagoda','栖霞塔','六层飞檐与临河水门'],['69-way','望河台西门','门楣下的登塔入口'],
  ['70-approach','登塔道','沿石阶上行'],['71-turn','塔内折返','层层木梯，半层停歇'],
  ['65-summit','栖霞晚照','六层南廊'],['72-bell','东廊悬钟','走近按 E 敲钟'],

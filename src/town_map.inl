@@ -1,13 +1,14 @@
 // On the town plan north follows the river to the right, west is uphill.
 // Draw approach paths from the same coordinates used by the stair builders.
-void townMap(App& a,const World& w,bool overlay=false){
+void townMap(App& a,const World& w,bool overlay,float unit,float pageWidth=0,int focus=-1){
     auto dl=overlay?GetBackgroundDrawList():GetWindowDrawList();
-    float width=overlay?std::clamp(GetIO().DisplaySize.x*.246f,238.f,405.f):GetContentRegionAvail().x;
+    float width=overlay?std::clamp(GetIO().DisplaySize.x*.246f,224.f*unit,398.f*unit):pageWidth;
     float scale=width/140,h=scale*62;
-    float icon=std::clamp(scale,1.7f,3.f);
-    ImVec2 p=overlay?ImVec2(GetIO().DisplaySize.x-width-24,24):GetCursorScreenPos();
+    float icon=std::clamp(scale,1.7f*unit,3.2f*unit);
+    ImVec2 p=overlay?ImVec2(GetIO().DisplaySize.x-width-24*unit,24*unit):GetCursorScreenPos();
     if(!overlay)InvisibleButton("##town",{width,h},ImGuiButtonFlags_MouseButtonLeft|ImGuiButtonFlags_MouseButtonRight);
-    bool mouse=!overlay&&IsItemHovered();
+    if(!overlay&&a.panel.inspect)a.panel.inspect("枕河镇",{p.x,p.y},{width,h});
+    bool mouse=!overlay&&!a.panel.navigating&&IsItemHovered();
     auto& guide=a.guide;
     auto at=[&](float x,float z){return ImVec2(p.x+width*.5f-z*scale,p.y+(38.f+x)*scale);};
     auto point=[&](vec2 q){return at(q.x,q.y);};
@@ -17,7 +18,8 @@ void townMap(App& a,const World& w,bool overlay=false){
     ImU32 warm=IM_COL32(252,150,108,255),water=IM_COL32(134,221,251,255);
     ImU32 path=IM_COL32(171,186,151,255),frost=IM_COL32(198,220,203,215);
     dl->AddRectFilled(p,{p.x+width,p.y+h},IM_COL32(21,44,45,226),9);
-    dl->AddRect(p,{p.x+width,p.y+h},IM_COL32(225,208,162,168),9);
+    bool highlighted=overlay&&a.shortcuts.add(HudButtons::Plan,{p.x,p.y,p.x+width,p.y+h});
+    dl->AddRect(p,{p.x+width,p.y+h},highlighted?gold:IM_COL32(225,208,162,168),9,0,highlighted?2*unit:1.f);
     // A contour behind the tea gardens, then the two parallel village lanes.
     dl->AddRectFilled(at(-34.8f,10.f),at(-19.f,-31.f),IM_COL32(59,90,69,193),5);
     for(float x:{-16.42f,-5.1f,5.1f,15.03f})
@@ -50,18 +52,18 @@ void townMap(App& a,const World& w,bool overlay=false){
         line({-5.16f,z},{5.16f,z},frost,1.34f);
         line({5.16f*v.sign,z},v.center,frost,1.28f);
         dl->AddCircleFilled(point(v.center),4.33f*scale,IM_COL32(170,107,71,235),8);
-        dl->AddCircle(point(v.center),4.33f*scale,warm,8,1.35f);
+        dl->AddCircle(point(v.center),4.33f*scale,warm,8,1.35f*unit);
     }
     // Pick the nearest mark in screen space so neighbours have distinct,
     // predictable hit targets even where two floors overlap.
     ImVec2 cursor=GetIO().MousePos;
-    float best=sq(7.3f);
+    float best=sq(10.f*unit);
     FieldGuide::Pin hover{};
     const char* help=nullptr;
     auto mark=[&](FieldGuide::Pin target,ImU32 color,float radius,const char* hint=nullptr){
         auto q=at(target.point.x,target.point.z);
         float r=radius*icon;
-        diamond(dl,q,r+1.1f,ink);diamond(dl,q,r,color);
+        diamond(dl,q,r+1.1f*unit,ink);diamond(dl,q,r,color);
         if(mouse){
             float d=sq(cursor.x-q.x)+sq(cursor.y-q.y);
             if(d<best){best=d;hover=target;help=hint;}
@@ -85,7 +87,7 @@ void townMap(App& a,const World& w,bool overlay=false){
     }
     for(size_t i=0;i<highlights.size();++i){
         const auto& site=highlights[i];
-        if(guide.seen[i])dl->AddCircle(at(site.point.x,site.point.z),icon*2.44f,cream,16,1.55f);
+        if(guide.seen[i])dl->AddCircle(at(site.point.x,site.point.z),icon*2.44f,cream,16,1.55f*unit);
         mark({site.point,site.title,!site.water},i<2?warm:cyan,1.58f,site.way);
     }
     if(mouse){
@@ -93,10 +95,10 @@ void townMap(App& a,const World& w,bool overlay=false){
         if(IsMouseClicked(ImGuiMouseButton_Right))guide.clear();
         else if(IsMouseClicked(ImGuiMouseButton_Left))guide.pin=hover;
         if(help)SetTooltip("%s\n%s",hover.title,help);
-        else if(best<sq(7.3f))SetTooltip("%s",hover.title);
+        else if(best<sq(10.f*unit))SetTooltip("%s",hover.title);
     }
     auto caption=[&](float x,float z,const char* name){
-        auto q=at(x,z);float font=icon<2.35f?12:13;
+        auto q=at(x,z);float font=overlay?(icon<2.35f*unit?13:14)*unit:17*unit;
         float w=normal->CalcTextSizeA(font,1000,0,name).x;
         label(dl,normal,font,{q.x-w*.5f,q.y-font*.58f},soft,name);
     };
@@ -108,50 +110,29 @@ void townMap(App& a,const World& w,bool overlay=false){
     if(!a.camera.boat.active()){
         auto q=point(a.camera.boat.center);
         dl->AddCircleFilled(q,icon*1.23f,ink);
-        dl->AddCircle(q,icon*1.22f,water,16,1.52f);
+        dl->AddCircle(q,icon*1.22f,water,16,1.52f*unit);
     }
     auto v=a.camera.eye;
     float theta=glm::radians(a.camera.yaw);
     auto pt=at(glm::clamp(v.x,-33.f,20.f),glm::clamp(v.z,-65.f,65.f));
-    auto offset=[&](float a,float r){return ImVec2(pt.x+cosf(a)*r,pt.y+sinf(a)*r);};
+    auto offset=[&](float a,float r){return ImVec2(pt.x+cosf(a)*r*unit,pt.y+sinf(a)*r*unit);};
     if(guide.pin.title){
         auto target=at(guide.pin.point.x,guide.pin.point.z);
-        dl->AddLine(pt,target,IM_COL32(231,242,190,159),1.38f);
-        dl->AddCircle(target,9.4f,cream,24,2.f);
-        dl->AddCircle(target,11.f,ink,24);
+        dl->AddLine(pt,target,IM_COL32(231,242,190,159),1.38f*unit);
+        dl->AddCircle(target,9.4f*unit,cream,24,2.f*unit);
+        dl->AddCircle(target,11.f*unit,ink,24);
     }
-    dl->AddCircleFilled(pt,9,IM_COL32(25,39,48,215),24);
+    if(focus>=0){
+        const auto& selected=highlights[focus];
+        auto q=at(selected.point.x,selected.point.z);
+        dl->AddCircle(q,15*unit,ink,32,4*unit);
+        dl->AddCircle(q,15*unit,gold,32,2*unit);
+        float widthLabel=normal->CalcTextSizeA(18*unit,3000,0,selected.title).x;
+        ImVec2 anchor{std::clamp(q.x-widthLabel*.5f,p.x+9*unit,p.x+width-widthLabel-9*unit),
+            q.y-p.y<56*unit?q.y+21*unit:q.y-41*unit};
+        dl->AddRectFilled({anchor.x-7*unit,anchor.y-3*unit},{anchor.x+widthLabel+7*unit,anchor.y+21*unit},ink,4*unit);
+        label(dl,normal,18*unit,anchor,gold,selected.title,false);
+    }
+    dl->AddCircleFilled(pt,9*unit,IM_COL32(25,39,48,215),24);
     dl->AddTriangleFilled(offset(theta,10),offset(theta+2.4f,7),offset(theta-2.4f,7),gold);
-}
-void guidebook(App& a){
-    auto& guide=a.guide;
-    float width=GetContentRegionAvail().x;
-    TextDisabled("单击地图标记位置，右键清除");
-    TextColored(ImColor(gold),"漫游手记    %d / %d",guide.count(),int(highlights.size()));
-    if(guide.pin.title){
-        SameLine(width*.64f);
-        if(SmallButton("清除标记"))guide.clear();
-    }
-    for(size_t i=0;i<highlights.size();++i){
-        auto& mark=highlights[i];
-        if(i%2)SameLine();
-        PushID(int(i));
-        bool selected=guide.pin.title==mark.title;
-        if(choice(mark.title,selected,column(width,2))){
-            if(selected)guide.clear();
-            else guide.set(mark);
-        }
-        if(guide.seen[i]){
-            // Pair colour with a tick, also legible on the gold selected tab.
-            auto p=GetItemRectMin();
-            auto dl=GetWindowDrawList();
-            ImU32 markColor=selected?ink:cyan;
-            dl->AddLine({p.x+11,p.y+16},{p.x+14.5f,p.y+19.5f},markColor,1.7f);
-            dl->AddLine({p.x+14.5f,p.y+19.5f},{p.x+21.f,p.y+12.5f},markColor,1.7f);
-        }
-        if(IsItemHovered())SetTooltip("%s",mark.way);
-        PopID();
-    }
-    for(auto& mark:highlights)if(mark.title==guide.pin.title)
-        TextWrapped("%s",mark.way);
 }

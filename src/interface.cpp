@@ -1,4 +1,5 @@
 #include "interface.hpp"
+#include "menu_art.hpp"
 #include "canoe.hpp"
 #include "bell.hpp"
 #include <imgui.h>
@@ -15,6 +16,9 @@ namespace zh {
 namespace {
 using namespace ImGui;
 ImFont *normal,*script,*digits;
+struct Fonts {ImFont *normal,*script,*digits;};
+constexpr float fontPixels[]={19,24,32,47,64};
+Fonts fonts[std::size(fontPixels)];
 constexpr ImU32 cream=IM_COL32(255,247,221,255), gold=IM_COL32(252,203,127,255),
     soft=IM_COL32(211,227,222,250), ink=IM_COL32(16,34,39,250), cyan=IM_COL32(134,219,195,255);
 constexpr const char* seasons[]={"春 · 花朝","夏 · 风荷","秋 · 丹枫","冬 · 听雪"};
@@ -57,50 +61,64 @@ void sunClock(ImDrawList* dl,ImVec2 p,float hour,float r){
         diamond(dl,{p.x+r*.29f,p.y-r*.28f},2.5f,gold);
     }
 }
-void hints(ImDrawList* dl,ImVec2 size,const App& a,float margin){
+void hints(ImDrawList* dl,ImVec2 size,App& a,float margin,float scale){
     float y=size.y-51,x=size.x-25;
-    auto hint=[&](const char* key,const char* text){
+    auto hint=[&](const char* key,const char* text,HudButtons::Button action=HudButtons::Count){
         float labelWidth=normal->CalcTextSizeA(16,1000,0,text).x;
         float width=normal->CalcTextSizeA(15,1000,0,key).x+14;
         if(x-width-labelWidth-10<margin)return;
         x-=width+labelWidth+10;
+        if(a.shortcuts.add(action,vec4(x-6,y-9,x+width+labelWidth+15,y+34)*scale)){
+            dl->AddRectFilled({x-6,y-8},{x+width+labelWidth+15,y+33},IM_COL32(17,58,59,229),6);
+            dl->AddRect({x-6,y-8},{x+width+labelWidth+15,y+33},gold,6);
+        }
         dl->AddRectFilled({x,y},{x+width,y+25},IM_COL32(19,31,36,161),5);
         dl->AddRect({x,y},{x+width,y+25},IM_COL32(255,250,227,142),5);
         label(dl,normal,15,{x+7,y+4},cream,key,false);
         label(dl,normal,16,{x+width+8,y+3},cream,text);
         x-=18;
     };
-    hint("Tab",a.travel.dragLook?"菜单":"鼠标菜单");
-    if(a.camera.inspecting){
-        hint("J","返回行走");
-        if(size.x>810)hint("滚轮","调距离");
-        if(size.x>616)hint(a.travel.dragLook?"右键拖动":"鼠标","环视");
-        return;
+    if(!a.travel.hints)return;
+    const auto& c=a.camera;
+    bool pad=a.padActive;
+    hint(pad?"Start":"Tab","菜单",HudButtons::Panel);
+    if(c.inspecting){
+        hint(pad?"B":"J","返回行走");
+        hint(pad?"LB / RB":"滚轮","调距离");
+        hint(pad?"右摇杆":a.travel.dragLook?"右键拖动":"鼠标","环视");
+    }else if(c.boat.active()){
+        hint(pad?"A":"E","靠岸");
+        hint(pad?"RT":"Shift","加速");
+        hint(pad?"Y":"P","视角");
+        hint(pad?"左摇杆":"WASD","划船");
+        hint(pad?"Back":"M","地图");
+    }else if(c.tour)hint("C","结束游览");
+    else if(c.fly){
+        hint(pad?"方向键上":"F","落地");
+        hint(pad?"右摇杆":"鼠标","环视");
+        hint(pad?"左摇杆":"WASD","移动");
+    }else{
+        if(pad){
+            hint("Y","切换视角");hint("X",a.cruiseWalk?"停步":"持续前行");
+            hint("RT","快走");hint("LT","慢走");hint("右摇杆","环视");hint("左摇杆","行走");
+        }else if(a.pointing()){
+            hint("Q","键鼠行走",HudButtons::WalkMode);hint("右键","停止",HudButtons::Stop);hint("右键拖动","环视");
+            hint("左键","点地行走");hint("P","视角",HudButtons::View);
+        }else{
+            hint("Q","鼠标点地",HudButtons::WalkMode);hint("P","视角",HudButtons::View);
+            hint("X",a.cruiseWalk?"停止":"持续前行",HudButtons::Cruise);
+            hint("Shift","快走");hint("Ctrl","慢走");
+            hint(a.travel.dragLook?"WASD":"WASD / 左键","行走");hint("M","地图");
+        }
     }
-    if(a.camera.boat.active()){
-        if(size.x>1220)hint("M","地图");
-        if(size.x>1050)hint("P","切换视角");
-        if(size.x>920)hint("Shift","加速");
-        hint("E","靠岸");
-        hint("AD","转向");
-        hint("WS","划船");
-        return;
-    }
-    if(size.x>830)hint("B","天气");
-    if(size.x>1320&&!a.camera.fly)hint("J","查看猎装");
-    if(size.x>1170)hint("M","地图");
-    if(size.x>1040)hint("Shift","快走");
-    if(size.x>744&&!a.camera.fly)hint("P","切换视角");
-    if(a.camera.tour)hint("C","结束游览");
-    else hint(a.travel.dragLook?"右键拖动":"鼠标","转向");
-    hint("WASD",a.camera.fly?"移动":"行走");
 }
 const char* street(const Camera& c,const World& w){
     if(c.boat.active())return "行舟";
     if(!c.fly&&!c.tour)if(auto place=w.place(c.feet()))return place;
     return c.location();
 }
-void entranceHint(ImDrawList* dl,ImVec2 size,const Camera& c,const World& w){
+void entranceHint(ImDrawList* dl,ImVec2 size,App& a,const World& w,float scale){
+    const auto& c=a.camera;
     if(c.fly||c.tour||c.inspecting)return;
     std::string title;
     bool inWay=false;
@@ -126,8 +144,9 @@ void entranceHint(ImDrawList* dl,ImVec2 size,const Camera& c,const World& w){
     dl->AddRectFilled({x,y},{x+width,y+40},IM_COL32(12,30,33,219),7);
     dl->AddRect({x,y},{x+width,y+40},IM_COL32(235,211,156,167),7);
     if(!inWay){
+        a.actionRect=vec4(x,y,x+width,y+40)*scale;
         dl->AddRectFilled({x+9,y+7},{x+36,y+33},gold,4);
-        label(dl,normal,17,{x+17,y+10},ink,"E",false);
+        label(dl,normal,17,{x+17,y+10},ink,a.padActive?"A":"E",false);
     }
     label(dl,normal,17,{x+(inWay?16:48),y+10},cream,title.c_str(),false);
 }
@@ -170,9 +189,11 @@ void newEntry(ImDrawList* dl,const App& a){
     diamond(dl,{x+16,y+17},2.2f,fade(ink));
     label(dl,normal,16,{x+30,y+9},fade(cream),text,false);
 }
-void hud(App& a,const World& w){
+void hud(App& a,const World& w,float u){
     ImDrawList* dl=GetBackgroundDrawList();
     ImVec2 size=GetIO().DisplaySize;
+    int begin=dl->VtxBuffer.Size;
+    size.x/=u;size.y/=u;
     if(a.hud){
         float y=size.y-71;
         gradient(dl,{0,18},332,73,IM_COL32(10,27,34,187));
@@ -186,7 +207,9 @@ void hud(App& a,const World& w){
         }
         {
             std::string text=a.options.debug?buffers[a.options.debug]:styles[a.options.style];
-            text+=a.camera.tour?"   /   自动游览":a.camera.fly?"   /   自由飞行":
+            if(a.cruiseWalk)text+="   /   持续前行";
+            else if(a.route.active())text+="   /   前往落点";
+            else text+=a.camera.tour?"   /   自动游览":a.camera.fly?"   /   自由飞行":
                 a.camera.inspecting?"   /   查看猎装":a.camera.following()?"   /   第三人称":"   /   第一人称";
             float width=normal->CalcTextSizeA(15,400,0,text.c_str()).x;
             dl->AddRectFilled({28,94},{48+width,119},IM_COL32(14,34,37,157),5);
@@ -195,7 +218,7 @@ void hud(App& a,const World& w){
         if(!a.menu&&!a.recording){
             pointer(dl,a);
             newEntry(dl,a);
-            if(a.travel.centerDot&&a.focused&&!a.camera.tour&&!a.camera.following()&&!a.options.debug){
+            if(a.travel.centerDot&&!a.pointing()&&a.focused&&!a.camera.tour&&!a.camera.following()&&!a.options.debug){
                 ImVec2 center(size.x*.5f,size.y*.5f);
                 float radius=std::clamp(size.y*.0021f,1.55f,3.f);
                 dl->AddCircleFilled(center,radius+1.1f,IM_COL32(17,28,29,155),16);
@@ -214,265 +237,187 @@ void hud(App& a,const World& w){
             dl->AddLine({68,y+45},{end+17,y+45},gold,1);
             diamond(dl,{end+22,y+45},3,gold);
             if(a.camera.fly&&!a.camera.tour)
-                label(dl,normal,15,{end+14,y+15},cream,"飞行  Q / E");
-            hints(dl,size,a,end+(a.camera.fly?114:40));
-            if(a.focused&&!a.options.debug)entranceHint(dl,size,a.camera,w);
+                label(dl,normal,15,{end+14,y+15},cream,a.padActive?"飞行  A / B":"飞行  Q / E");
+            hints(dl,size,a,end+(a.camera.fly?114:40),u);
+            if(a.focused&&!a.options.debug)entranceHint(dl,size,a,w,u);
         }
     }
     if(a.noticeLife>0||!a.focused){
         auto text=a.focused?a.notice.c_str():"单击画面继续";
-        auto width=CalcTextSize(text).x;
+        auto width=normal->CalcTextSizeA(17,3000,0,text).x;
         ImVec2 p{(size.x-width)/2,36};
         dl->AddRectFilled({p.x-14,p.y-8},{p.x+width+14,p.y+26},ink,7);
         label(dl,normal,17,p,cream,text,false);
     }
-}
-void section(const char* title){
-    Spacing();
-    auto p=GetCursorScreenPos();auto dl=GetWindowDrawList();
-    diamond(dl,{p.x+5,p.y+9},3.8f,gold);
-    label(dl,normal,16,{p.x+18,p.y-1},gold,title,false);
-    float x=p.x+30+CalcTextSize(title).x;
-    dl->AddLine({x,p.y+9},{p.x+GetContentRegionAvail().x,p.y+9},IM_COL32(205,179,124,66));
-    Dummy({1,20});
-}
-bool choice(const char* title,bool active,float w,float height=33){
-    PushStyleColor(ImGuiCol_Button,active?IM_COL32(220,184,123,255):IM_COL32(49,73,76,230));
-    PushStyleColor(ImGuiCol_ButtonHovered,active?IM_COL32(252,214,146,255):IM_COL32(72,108,104,255));
-    PushStyleColor(ImGuiCol_ButtonActive,IM_COL32(143,159,125,255));
-    PushStyleColor(ImGuiCol_Text,active?ink:cream);
-    bool click=Button(title,{w,height});
-    PopStyleColor(4);
-    return click;
-}
-float column(float w,int n){return (w-GetStyle().ItemSpacing.x*(n-1))/n;}
-void slider(const char* title,float& v,float lo,float hi,const char* fmt="%.2f"){
-    AlignTextToFramePadding();TextUnformatted(title);
-    SameLine(94);SetNextItemWidth(-1);
-    PushID(title);SliderFloat("##value",&v,lo,hi,fmt,ImGuiSliderFlags_NoInput);PopID();
-}
-void clockPage(App& a){
-    auto& c=a.clock;
-    float width=GetContentRegionAvail().x;
-    section("一日光景");
-    auto p=GetCursorScreenPos();auto dl=GetWindowDrawList();
-    sunClock(dl,{p.x+26,p.y+30},c.hour,23);
-    label(dl,digits,37,{p.x+69,p.y+11},cream,timeText(c.hour).c_str(),false);
-    SetCursorScreenPos({p.x+width-96,p.y+13});
-    if(choice(c.running?"暂停时间":"继续流动",false,96))c.running=!c.running;
-    SetCursorScreenPos({p.x,p.y+67});
-    p=GetCursorScreenPos();
-    InvisibleButton("##hour",{width,26});
-    if(IsItemActive()){c.hour=glm::clamp((GetIO().MousePos.x-p.x)/width*24,0.f,23.999f);}
-    ImU32 colors[]={IM_COL32(43,52,90,255),IM_COL32(81,92,147,255),IM_COL32(255,180,117,255),
-        IM_COL32(128,197,213,255),IM_COL32(108,184,230,255),IM_COL32(151,205,211,255),
-        IM_COL32(249,152,91,255),IM_COL32(109,96,160,255),IM_COL32(43,52,90,255)};
-    for(int i=0;i<8;i++){
-        float x=p.x+width*i/8;
-        dl->AddRectFilledMultiColor({x,p.y+8},{x+width/8+1,p.y+18},colors[i],colors[i+1],colors[i+1],colors[i]);
+    for(int i=begin;i<dl->VtxBuffer.Size;++i){
+        auto& p=dl->VtxBuffer[i].pos;
+        p.x*=u;p.y*=u;
     }
-    float x=p.x+c.hour/24*width;
-    dl->AddCircleFilled({x,p.y+13},8,cream,22);
-    dl->AddCircleFilled({x,p.y+13},4,IM_COL32(143,92,53,255),20);
-    int k=0;
-    for(auto name:{"晨曦","正午","落霞","灯夜"}){
-        if(k)SameLine();
-        if(choice(name,false,column(width,4)))c.hour=std::array<float,4>{6.38f,12.f,17.53f,20.4f}[k];
-        k++;
-    }
-    slider("一天时长",c.daySeconds,30.f,1800.f,"%.0f 秒");
-    section("四时流转");
-    for(int i=0;i<4;i++){
-        if(i)SameLine();
-        if(choice(quarter[i],int(c.seasonTarget)==i,column(width,4),42))c.choose(i);
-    }
-    Checkbox("自动换季",&c.cycle);
-    if(c.cycle){
-        AlignTextToFramePadding();TextUnformatted("每季时长");
-        SameLine(94);SetNextItemWidth(-1);
-        if(SliderInt("##duration",&c.daysPerSeason,1,90,"%d 天",ImGuiSliderFlags_NoInput))c.daysElapsed=0;
-    }
-    Spacing();
-    TextDisabled("空格  暂停时间      [  ]  调时      T  换季");
-}
-void weatherPage(App& a){
-    auto& air=a.options.air;
-    float width=GetContentRegionAvail().x;
-    section("天气");
-    for(int i=0;i<Weather::count;i++){
-        if(i%3)SameLine();
-        if(choice(skies[i],i==air.mode,column(width,3),34))air.choose(i);
-    }
-    TextDisabled("B  切换天气      雨停后地面逐渐变干");
-    section("风与雨");
-    slider("风力",air.wind,0,3.f);
-    slider("风向",air.angle,-180.f,180.f,"%.0f°");
-    Text("雨量  %.0f%%        路面湿度  %.0f%%",air.rain*100,air.wet*100);
-    Checkbox("花瓣、萤火与飞雪",&a.options.particles);
-    section("阳光与雾");
-    slider("太阳偏角",a.options.sunAngle,-180,180,"%.0f°");
-    slider("水雾浓度",air.mistTarget,0,1.4f);
-    slider("远雾",a.options.haze,0,2.4f);
-    slider("灯光泛晕",a.options.bloom,0,2.25f);
-    slider("曝光",a.options.exposure,.55f,1.65f);
-    Checkbox("实时阴影",&a.options.shadow);
-    SameLine(width*.5f);Checkbox("倒影",&a.options.reflection);
 }
 #include "town_map.inl"
-void journeyPage(App& a,const World& w){
-    float width=GetContentRegionAvail().x;
-    section("行走视角     P");
-    if(choice("第一人称",!a.camera.following()&&!a.camera.fly,column(width,2)))
-        a.camera.perspective(w,false);
-    SameLine();
-    if(choice("第三人称",a.camera.following(),column(width,2)))
-        a.camera.perspective(w,true);
-    if(a.camera.inspecting)slider("查看距离",a.camera.inspectDistance,portraitMin,portraitMax,"%.2f 米");
-    else if(a.camera.following())slider("跟随距离",a.camera.followDistance,followMin,followMax,"%.2f 米");
-    else slider("垂直视野",a.camera.fov,minFov,maxFov,"%.0f°");
-    slider("灵敏度",a.travel.sensitivity,.25f,2.5f,"%.2f 倍");
-    slider("步行速度",a.travel.walkSpeed,1.1f,3.4f,"%.2f 米/秒");
-    Checkbox("按住右键转向",&a.travel.dragLook);
-    SameLine(width*.57f);Checkbox("中心点",&a.travel.centerDot);
-    if(!a.camera.following())Checkbox("第一人称显示身体和影子",&a.options.firstBody);
-    if(!a.camera.fly&&!a.camera.boat.active()){
-        if(Button(a.camera.inspecting?"返回行走    J":"查看猎装    J",{column(width,2),32})){
-            a.camera.inspect();a.menu=false;
-        }
-        SameLine();
-    }
-    if(Button("恢复视角与步速",{-1,32})){
-        a.camera.inspecting=false;
-        a.travel={};a.camera.fov=defaultFov;a.camera.followDistance=followDefault;a.options.firstBody=true;
-    }
-    TextDisabled(a.camera.following()?"鼠标环视，滚轮调距离，中键复位":"滚轮调整视野，中键复位。Tab 返回行走");
-    section("枕河镇");
-    townMap(a,w);
-    TextColored(ImColor(gold),"当前位置    %s",street(a.camera,w));
-    SameLine(width*.64f);Checkbox("随身地图  M",&a.minimap);
-    auto key=[&](ImU32 color,const char* name){
-        ImVec2 p=GetCursorScreenPos();
-        diamond(GetWindowDrawList(),{p.x+5,p.y+10},4.f,color);
-        Dummy({13,17});SameLine(0,4);TextUnformatted(name);
-    };
-    key(gold,"门");SameLine(width*.19f);
-    key(IM_COL32(134,221,251,255),"河埠");SameLine(width*.42f);
-    key(cyan,"游览点");SameLine(width*.69f);
-    key(IM_COL32(250,150,108,255),"楼台");
-    guidebook(a);
-    section("移步换景");
-    for(int i=0;i<int(views.size());i++){
-        if(i%3)SameLine();
-        bool here=glm::distance(a.camera.eye,views[i].eye)<.45f;
-        if(choice(views[i].name,here&&!a.camera.tour,column(width,3))){
-            a.landmark=i;a.camera.jump(i);a.options.debug=0;
-        }
-    }
-    if(choice("自动游览",a.camera.tour,column(width,2)))a.camera.toggleTour(w);
-    SameLine();
-    if(choice(a.camera.fly?"落地步行":"自由飞行",false,column(width,2)))a.camera.toggleFlight(w);
-    if(Button("保存纯画面    F12",{-1,34}))a.save=true;
-    section("操作");
-    TextUnformatted("E  开关门 / 唤船 / 上下船 / 敲钟");
-    TextUnformatted("划船    W / S  前进后退    A / D  转向");
-    TextUnformatted("WASD  移动     Shift  快走     方向键  转向");
-    TextUnformatted("F  步行 / 飞行     Q / E  降低 / 升高");
-    TextUnformatted("C  自动游览     V  下一景     R  回到长街");
-    TextUnformatted("H  显隐信息     F11  全屏     Esc  关闭或退出");
-}
-void renderPage(App& a,size_t tris){
-    float width=GetContentRegionAvail().x;
-    auto& o=a.options;
-    section("画质");
-    const char* modes[]={"流畅","均衡","原生"};
-    for(int i=0;i<3;i++){
-        if(i)SameLine();
-        if(choice(modes[i],int(o.quality)==i,column(width,3)))o.quality=Quality(i);
-    }
-    if(a.fps>0)TextDisabled("%.0f FPS      %.1f 万三角形      OpenGL 4.1",a.fps,tris/10000.);
-    else TextDisabled("%.1f 万三角形      OpenGL 4.1",tris/10000.);
-    section("着色风格");
-    for(int i=0;i<4;i++){
-        if(i)SameLine();
-        if(choice(styles[i],i==o.style,column(width,4))){o.style=i;o.debug=0;}
-    }
-    slider("光源偏角",o.sunAngle,-180,180,"%.0f°");
-    slider("曝光",o.exposure,.55f,1.65f);
-    auto& art=o.art[o.style];
-    if(o.style==1||o.style==2){
-        slider(o.style==1?"轮廓线":"笔锋",art.edges,0,2.15f);
-        slider(o.style==1?"色阶强度":"墨色浓度",art.strength,0,1);
-        slider(o.style==1?"明暗过渡":"湿墨晕染",art.softness,0,1);
-        slider("空间层次",art.depth,0,1);
-        if(o.style==2)slider("彩墨设色",o.inkTint,0,1);
-    }else if(o.style==3){
-        slider("笔触强度",art.strength,0,1);
-        slider("笔触大小",art.softness,0,1);
-        slider("颜料厚度",art.depth,0,1);
-    }else{
-        slider("天空补光",o.skyFill,.45f,1.8f);
-        slider("景深强度",o.aperture,0,1);
-        if(o.aperture>.001f)slider("对焦距离",o.focus,.65f,21.f,"%.2f 米");
-        if(o.quality!=Quality::Fast)Checkbox("时域抗锯齿",&o.temporal);
-    }
-    Checkbox("实时阴影",&o.shadow);SameLine(width*.5f);Checkbox("水面倒影",&o.reflection);
-    Checkbox("接触阴影",&o.ao);SameLine(width*.5f);Checkbox("背面外扩",&o.outline);
-    section("管线缓冲区");
-    for(int i=0;i<7;i++){
-        if(i%3)SameLine();
-        if(choice(buffers[i],i==o.debug,column(width,3)))o.debug=i;
-    }
-    Spacing();
-    TextDisabled("1 - 4  切换风格       G  切换缓冲区");
-    if(Button("恢复渲染默认值",{-1,34})){
-        Weather air=o.air;
-        o=Options{};o.air=air;
-    }
+#include "menu_widgets.inl"
+#include "control_diagrams.inl"
+#include "menu_pages.inl"
+
+void vista(const App& a,const World& world,const MenuLayout& sheet){
+    auto size=GetIO().DisplaySize;
+    auto dl=GetBackgroundDrawList();
+    float u=sheet.unit,right=sheet.corner.x,edge=45*u;
+    // Retain the live scene for light, weather and lens adjustments. Shield
+    // the labels from bright skies and the panel from detail behind it.
+    dl->AddRectFilledMultiColor({0,0},size,0,IM_COL32(5,19,22,150),IM_COL32(5,19,22,150),0);
+    if(right<275*u)return;
+    dl->AddRectFilledMultiColor({0,size.y-200*u},{right,size.y},0,0,
+                                IM_COL32(7,19,23,143),IM_COL32(7,21,23,222));
+    float y=size.y-122*u;
+    dl->AddRectFilled({edge,y+6*u},{edge+28*u,y+56*u},IM_COL32(173,60,41,240),2*u);
+    dl->AddRect({edge+2*u,y+8*u},{edge+26*u,y+54*u},IM_COL32(255,214,157,230),2*u);
+    label(dl,script,21*u,{edge+4*u,y+10*u},ivory,"枕",false);
+    label(dl,script,21*u,{edge+4*u,y+29*u},ivory,"河",false);
+    auto name=street(a.camera,world);
+    float fontSize=56.f*u;
+    fontSize*=std::min(1.f,(right-2*edge-46*u)/script->CalcTextSizeA(fontSize,5000.f,0,name).x);
+    label(dl,script,fontSize,{edge+44*u,y+(57*u-fontSize)*.53f},ivory,name);
+    std::string info=std::string(seasons[int(a.clock.seasonTarget)])+"    /    "+skies[a.options.air.mode]+
+                     "    /    "+timeText(a.clock.hour);
+    float infoSize=std::min(19.f*u,19.f*u*(right-edge-25*u)/normal->CalcTextSizeA(19.f*u,4000,0,info.c_str()).x);
+    label(dl,normal,infoSize,{edge+2*u,y+70*u},ivory,info.c_str());
 }
 void panel(App& a,const World& w,size_t triangles){
-    int& page=a.page;
     auto size=GetIO().DisplaySize;
-    float width=std::min(406.f,size.x-32);
-    // Leave the map, legend and entry directions together on taller displays.
-    float height=std::min(size.y-36,page==2?990.f:741.f);
-    ImVec2 corner(size.x-width-18,18);
-    SetNextWindowPos(corner,ImGuiCond_Always);
-    SetNextWindowSize({width,height},ImGuiCond_Always);
-    Begin("##Zhenhe",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
-    auto p=GetCursorScreenPos();auto dl=GetWindowDrawList();
-    float avail=GetContentRegionAvail().x;
-    label(dl,script,32,p,cream,"枕河 · 四时",false);
-    SetCursorScreenPos({p.x+avail-88,p.y+1});
-    if(choice("收起  Tab",false,88,31))a.menu=false;
-    SetCursorScreenPos({p.x,p.y+50});
-    int i=0;
-    for(auto name:{"时令","天气","漫游","渲染"}){
-        if(i)SameLine();
-        if(choice(name,page==i,column(avail,4),36))page=i;
-        ++i;
+    MenuLayout layout(size.x,size.y,a.panel.zoom);
+    float u=layout.unit;
+    Box frame{{layout.corner.x,layout.corner.y},layout.size.x/u,layout.size.y/u,u};
+    float width=frame.w,height=frame.h;
+    vista(a,w,layout);
+    SetNextWindowPos(frame.p,ImGuiCond_Always);
+    SetNextWindowSize({layout.size.x,layout.size.y},ImGuiCond_Always);
+    PushStyleVar(ImGuiStyleVar_WindowPadding,{0,0});
+    PushStyleVar(ImGuiStyleVar_WindowBorderSize,0.f);
+    PushStyleVar(ImGuiStyleVar_WindowRounding,0.f);
+    PushStyleVar(ImGuiStyleVar_ItemSpacing,{10*u,9*u});
+    PushStyleVar(ImGuiStyleVar_ScrollbarSize,std::round(15*u));
+    PushStyleVar(ImGuiStyleVar_GrabMinSize,26*u);
+    constexpr int flags=ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|
+        ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoBackground;
+    Begin("##Zhenhe",nullptr,flags);
+    auto dl=GetWindowDrawList();
+    dl->AddRectFilled(frame.p,frame.end(),IM_COL32(12,33,37,246),9*u);
+    dl->AddRectFilledMultiColor(frame.at(2,2),frame.at(width-2,155),
+        IM_COL32(35,82,80,180),IM_COL32(28,71,68,148),0,0);
+    dl->AddRect(frame.p,frame.end(),IM_COL32(217,193,140,178),9*u,0,1.35f*u);
+    dl->AddRect(frame.at(6,6),frame.at(width-6,height-6),IM_COL32(161,181,149,63),6*u);
+    for(float x:{13.f,width-13})for(float y:{13.f,height-13}){
+        frame.stroke(x,y,x+(x<15?24:-24),y,brass,1.3f);
+        frame.stroke(x,y,x,y+(y<15?24:-24),brass,1.3f);
+        diamond(dl,frame.at(x,y),3.5f*u,brass);
     }
-    PushID(page);
-    BeginChild("##body",{0,0},false,ImGuiWindowFlags_AlwaysVerticalScrollbar);
-    if(page==0)clockPage(a);
-    if(page==1)weatherPage(a);
-    if(page==2)journeyPage(a,w);
-    if(page==3)renderPage(a,triangles);
+    frame.text("枕河 · 四时",36,52,42,ivory,0,script,213);
+    art::riverside(dl,frame.at(265,13),frame.at(width-178,86),IM_COL32(224,205,159,194));
+    Box close{frame.at(width-157,28),122,46,u};
+    SetCursorScreenPos(close.p);
+    if(InvisibleButton("##return",{close.w*u,close.h*u}))a.menu=false;
+    audit(a,"返回",close);
+    bool hover=IsItemHovered();
+    dl->AddRectFilled(close.p,close.end(),hover?IM_COL32(67,102,98,255):IM_COL32(23,51,54,208),6*u);
+    dl->AddRect(close.p,close.end(),hover?gold:lineInk,6*u);
+    close.text("返回",16,23,20,ivory);
+    close.text(a.padActive?"B":"Tab",96,23,18,brass,.5f);
+    constexpr const char* titles[]={"时令","天气","漫游","渲染","地图","操控"};
+    constexpr int count=int(std::size(titles));
+    static_assert(count==menuPages);
+    float tabw=(width-64)/count;
+    for(int k=0;k<count;k++){
+        Box tab{frame.at(32+k*tabw,98),tabw,61,u};
+        SetCursorScreenPos(tab.p);
+        PushID(800+k);
+        if(InvisibleButton("##tab",{tabw*u,tab.h*u})){
+            a.page=k;a.panel.navigating=false;
+        }
+        audit(a,titles[k],tab);
+        PopID();
+    }
+    if(a.panel.last!=a.page){
+        a.panel.last=a.page;
+        a.panel.ensureVisible=true;
+        a.panel.clear();
+    }
+    frame.stroke(31,159,width-31,159,IM_COL32(210,195,149,92));
+    for(int k=0;k<count;k++){
+        Box tab{frame.at(32+k*tabw,98),tabw,61,u};
+        bool on=a.page==k;
+        bool over=IsMouseHoveringRect(tab.p,tab.end())&&!a.panel.navigating;
+        if(on||over){
+            ImU32 t=on?IM_COL32(228,198,139,65):IM_COL32(133,213,190,53);
+            dl->AddRectFilledMultiColor(tab.p,tab.end(),0,0,t,t);
+        }
+        if(on){
+            tab.stroke(0,61,tabw,61,brass,2.55f);
+            diamond(dl,tab.at(tabw*.5f,61),5.2f*u,brass);
+        }
+        ImU32 col=on?brass:over?ivory:soft;
+        art::icon(dl,Motif(k),tab.at(tabw*.5f-26,30),26*u,col);
+        tab.text(titles[k],tabw*.5f+17,30,22,col,.5f);
+    }
+    float top=174,foot=height-65;
+    SetCursorScreenPos(frame.at(35,top));
+    PushID(a.page);
+    BeginChild("##body",{(width-57)*u,(foot-top)*u},false,ImGuiWindowFlags_NoBackground);
+    audit(a,"##body",Box{GetWindowPos(),GetWindowWidth()/u,GetWindowHeight()/u,u});
+    // Keep the full row targets away from the scroll thumb. The body
+    // alone scrolls, keeping section switches and the return key visible.
+    Journal j(a,u);
+    switch(a.page){
+        case 0: clockPage(j);break;
+        case 1: weatherPage(j);break;
+        case 2: journeyPage(j,w);break;
+        case 3: renderPage(j,triangles);break;
+        case 4: mapPage(j,w);break;
+        case 5: inputPage(j);break;
+    }
+    j.finish();
+    j.space(4);
+    bool more=GetCursorScreenPos().y-GetStyle().ItemSpacing.y>GetWindowPos().y+GetWindowHeight()+.75f;
     EndChild();PopID();
-    // A pressed button can temporarily block IsWindowHovered() on its parent.
-    // Only close for a genuine click outside the entire panel.
+    frame.stroke(32,foot+6,width-32,foot+6,IM_COL32(226,210,158,79));
+    auto hint=[&](float x,float w,const char* key,const char* value){
+        Box k{frame.at(x,height-46),w,28,u};
+        dl->AddRectFilled(k.p,k.end(),IM_COL32(36,63,62,255),4*u);
+        dl->AddRect(k.p,k.end(),IM_COL32(157,196,180,136),4*u);
+        k.text(key,w*.5f,14,16,ivory,.5f);
+        k.text(value,w+10,14,17,muted);
+    };
+    hint(35,70,a.padActive?"LB / RB":"Q / E","翻页");
+    hint(width*.264f,73,"方向键","选择");
+    hint(width*.488f,58,a.padActive?"A":"Enter","确认");
+    if(more){
+        frame.text(a.padActive?"向下查看更多":"下滚查看更多",width-61,height-32,17,brass,1);
+        frame.stroke(width-52,height-35,width-45,height-28,brass,1.8f);
+        frame.stroke(width-45,height-28,width-38,height-35,brass,1.8f);
+    }else frame.text(a.padActive?"B    返回":"Tab / Esc    返回",width-35,height-32,17,muted,1);
     if(IsMouseClicked(ImGuiMouseButton_Left)&&IsMousePosValid()&&
-       !IsMouseHoveringRect(corner,{corner.x+width,corner.y+height},false))
-        a.menu=false;
+       !IsMouseHoveringRect(frame.p,frame.end(),false))a.menu=false;
     End();
+    PopStyleVar(6);
 }
 }
 void setupUI(GLFWwindow* window){
     IMGUI_CHECKVERSION();CreateContext();
     auto& io=GetIO();io.IniFilename=nullptr;
     ImFontGlyphRangesBuilder ranges;
-    ranges.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+    // Restrict the atlas to displayed text so all size tiers fit without
+    // regenerating textures during F11, page switches or slider changes.
+    ranges.AddRanges(io.Fonts->GetGlyphRangesDefault());
+    ranges.AddText("时令春夏秋冬日板控制区前往交互倒影模式隐藏图解跳转拉近万物性质着说明把握滑动级别腾至");
     constexpr auto places="栖霞塔醉月阁登塔道一二三四五六层行舟浣花埠乌篷桃听雨东南西北山茶径观澜亭听泉桥穿堂后门香绣连廊松风兰桂花酿晒台桃源记楼花架堂竹里巷锦绣居织户酒坊云舟阁书斋松月棋室风荷扇暖香家宴听琴舍";
     ranges.AddText(places);
+    ranges.AddText("翻页选择确认按住松开拖动靠拢摇杆手柄左右键切换滚动脚步步行精准慢快反转对焦帮助头部信号背景点击");
+    ranges.AddText("左键点地选择近附路面台阶前方无法通行请换个落点停止右拖环视键鼠行走按住或松开即持续前进");
+    ranges.AddText("格行走方式界面大小连转缓冲右轻动切换返回操控轻点复位方向标准特大紧凑缩放上下点击手柄已连接等待允许");
+    ranges.AddText("自动流转暂停中气候时刻条预览光线侧身保持按下步伐到访街上跟随指引查看更多操作一览键盘菜单");
+    ranges.AddText("会话偏好全屏导航位置显示指针取消脚下暂存随身清除记住提示选择正常调整启用使用快捷换个定向");
+    ranges.AddText("场景划船手札时间流动中环境返回关闭地图设置上下在先再试一次来时长对照开启间隔选项释放漫游调距路面");
+    ranges.AddText("、。％，！请注意常用驾驶快走左键单击键鼠按住行走持续前行暂停左右慢走加速点地位置手柄射线角度预览进度确认");
     ranges.AddText("游览点楼台漫游手记单击地图标记位置右键清除");
     ranges.AddText("叩响铜钟正在驶来可先岸上走靠近河沿石阶平行再按登船唤小舟途中划敲前进退坐标方向高低清除路过点亮信息地图单击右键自由埠头渡口宅院手记发现寻访本次游览足迹标记前厅到过取消目的地跟随所选任意位置入口连廊桥下泛舟下方西岭");
     for(auto& site:highlights){ranges.AddText(site.title);ranges.AddText(site.way);}
@@ -487,27 +432,41 @@ void setupUI(GLFWwindow* window){
     ranges.AddText("枕河镇四时听雨桥灯市长街水上看桥望月乌篷埠风荷廊云泛舟竹里巷南渡口栖霞塔园行朝丹枫晨曦灯夜落回到帧移步换景当前位置飞行漫游渲染写实动漫水墨油画三角形遮蔽影管线缓冲贴图描边粗细显示强度滤镜正午泛晕花瓣萤火与飘雪霜季暂停继续流动每天午夜气氛远雾调节快慢变焦视野提高降低自动保存纯画面退出收起接触光源偏角背外扩实时阴最终恢复默认值深法世界平反射边缘检测提取秒升高显隐雪每个调节·°");
     static ImVector<ImWchar> chars;
     ranges.BuildRanges(&chars);
-    ImFontConfig cfg;cfg.OversampleH=2;cfg.OversampleV=1;
-    normal=nullptr;
-    for(auto path:{"C:/Windows/Fonts/msyh.ttc","C:/Windows/Fonts/simhei.ttf","C:/Windows/Fonts/simsun.ttc",
-                   "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc","/System/Library/Fonts/PingFang.ttc"})
-        if(std::filesystem::exists(path)){normal=io.Fonts->AddFontFromFileTTF(path,17,&cfg,chars.Data);break;}
-    if(!normal)normal=io.Fonts->AddFontDefault();
-    script=normal;digits=normal;
     ImFontGlyphRangesBuilder brush;
     brush.AddText(places);
     brush.AddText("醉月楼戏台云水居望河台听涛亭栖霞亭桂花酿酒楼锦绣坊绣楼木梯观景阳台后巷");
     brush.AddText("枕河·四时听雨桥灯市长街水上看望月乌篷埠风荷廊云泛舟竹里巷南渡口栖霞塔园浣花洞门");
     brush.AddRanges(io.Fonts->GetGlyphRangesDefault());
     static ImVector<ImWchar> special;brush.BuildRanges(&special);
-    for(auto path:{"C:/Windows/Fonts/STXINGKA.TTF","C:/Windows/Fonts/simkai.ttf"})
-        if(std::filesystem::exists(path)){script=io.Fonts->AddFontFromFileTTF(path,41,&cfg,special.Data);break;}
-    if(std::filesystem::exists("C:/Windows/Fonts/georgia.ttf"))
-        digits=io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/georgia.ttf",36,&cfg);
+    static const ImWchar numbers[]={'0',':',0};
+    for(size_t i=0;i<std::size(fontPixels);i++){
+        ImFontConfig cfg;cfg.OversampleH=1;cfg.OversampleV=1;
+        cfg.RasterizerMultiply=1.07f;
+        auto& set=fonts[i];
+        set={};
+        for(auto path:{"C:/Windows/Fonts/msyh.ttc","C:/Windows/Fonts/simhei.ttf","C:/Windows/Fonts/simsun.ttc",
+                       "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc","/System/Library/Fonts/PingFang.ttc"})
+            if(std::filesystem::exists(path)){
+                set.normal=io.Fonts->AddFontFromFileTTF(path,fontPixels[i],&cfg,chars.Data);break;
+            }
+        if(!set.normal)set.normal=io.Fonts->AddFontDefault();
+        if(i!=0&&i!=3){
+            set.script=fonts[i-1].script;set.digits=fonts[i-1].digits;
+            continue;
+        }
+        cfg.RasterizerMultiply=1.f;
+        set.script=set.digits=set.normal;
+        for(auto path:{"C:/Windows/Fonts/STXINGKA.TTF","C:/Windows/Fonts/simkai.ttf"})
+            if(std::filesystem::exists(path)){
+                set.script=io.Fonts->AddFontFromFileTTF(path,i?128.f:67.f,&cfg,special.Data);break;
+            }
+        if(std::filesystem::exists("C:/Windows/Fonts/georgia.ttf"))
+            set.digits=io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/georgia.ttf",i?142.f:72.f,&cfg,numbers);
+    }
     StyleColorsDark();
     auto& s=GetStyle();
     s.WindowRounding=12;s.FrameRounding=6;s.GrabRounding=4;s.ScrollbarRounding=4;
-    s.WindowPadding={21,21};s.FramePadding={7,6};s.ItemSpacing={9,10};s.ScrollbarSize=6;s.GrabMinSize=10;
+    s.WindowPadding={12,9};s.FramePadding={7,6};s.ItemSpacing={9,10};s.ScrollbarSize=6;s.GrabMinSize=10;
     auto* col=s.Colors;
     col[ImGuiCol_Text]=ImColor(cream);col[ImGuiCol_TextDisabled]=ImColor(166,187,183);
     col[ImGuiCol_WindowBg]=ImColor(19,38,42,244);col[ImGuiCol_Border]=ImColor(196,179,129,112);
@@ -515,17 +474,41 @@ void setupUI(GLFWwindow* window){
     col[ImGuiCol_FrameBg]=ImColor(46,69,72);col[ImGuiCol_FrameBgHovered]=ImColor(57,86,88);
     col[ImGuiCol_FrameBgActive]=ImColor(56,98,94);col[ImGuiCol_ButtonHovered]=ImColor(63,103,99);
     col[ImGuiCol_SliderGrab]=ImColor(118,181,160);col[ImGuiCol_SliderGrabActive]=ImColor(cyan);
-    col[ImGuiCol_ScrollbarBg]=ImColor(0,0,0,0);col[ImGuiCol_ScrollbarGrab]=ImColor(75,108,103,197);
+    col[ImGuiCol_ScrollbarBg]=ImColor(0,0,0,0);col[ImGuiCol_ScrollbarGrab]=ImColor(112,164,149,225);
     ImGui_ImplGlfw_InitForOpenGL(window,true);ImGui_ImplOpenGL3_Init("#version 410 core");
+    // The GLFW context survives a monitor change. Upload once, then release
+    // the per-size TTF copies and CPU atlas while keeping glyph metrics.
+    if(ImGui_ImplOpenGL3_CreateDeviceObjects()){
+        io.Fonts->ClearInputData();
+        io.Fonts->ClearTexData();
+    }
 }
-void drawUI(App& a,const World& world,size_t triangles){
-    if(a.menu)GetIO().ConfigFlags&=~ImGuiConfigFlags_NoMouse;
-    else GetIO().ConfigFlags|=ImGuiConfigFlags_NoMouse;
-    ImGui_ImplOpenGL3_NewFrame();ImGui_ImplGlfw_NewFrame();NewFrame();
-    hud(a,world);
-    if(a.minimap&&a.hud&&!a.menu)townMap(a,world,true);
+void drawUI(App& a,const World& world,size_t triangles,vec2 canvas,bool paint){
+    auto& io=GetIO();
+    if(a.menu)io.ConfigFlags&=~ImGuiConfigFlags_NoMouse;
+    else io.ConfigFlags|=ImGuiConfigFlags_NoMouse;
+    ImGui_ImplOpenGL3_NewFrame();ImGui_ImplGlfw_NewFrame();
+    if(canvas.x>0&&canvas.y>0){
+        io.DisplaySize={canvas.x,canvas.y};
+        io.DisplayFramebufferScale={1,1};
+    }
+    const auto display=io.DisplaySize;
+    if(display.x<1||display.y<1)return;
+    MenuLayout design(display.x,display.y,a.panel.zoom);
+    float u=a.menu?design.unit:std::clamp(design.unit,1.f,3.f);
+    Fonts use=fonts[u<.92f?0:u<1.19f?1:u<1.65f?2:u<2.35f?3:4];
+    normal=use.normal;digits=use.digits;script=use.script;
+    io.FontDefault=normal;
+    io.FontGlobalScale=std::round(19.f*u)/normal->FontSize;
+    a.actionRect={};a.shortcuts.rects={};
+    NewFrame();
     if(a.menu)panel(a,world,triangles);
-    Render();ImGui_ImplOpenGL3_RenderDrawData(GetDrawData());
+    else {
+        hud(a,world,u);
+        if(a.minimap&&a.hud)townMap(a,world,true,u);
+    }
+    Render();
+    if(paint)ImGui_ImplOpenGL3_RenderDrawData(GetDrawData());
 }
 void shutdownUI(){
     ImGui_ImplOpenGL3_Shutdown();ImGui_ImplGlfw_Shutdown();DestroyContext();
