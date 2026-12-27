@@ -13,10 +13,14 @@ float photoOcclusion(vec2 coords,float z){
     float offset=hash(floor(coords*screen.xy*.5))*.87;
     vec2 stepDir=vec2(cos(offset),sin(offset));
     float sum=0.;
+    // Constant bounds keep all depth taps in flight independently of
+    // the shader's uniform quality choice.
     int samples=modes.w==2?14:8;
-    for(int i=0;i<samples;i++){
+    float invCount=1./float(samples);
+    for(int i=0;i<14;i++){
+        if(i==8&&samples==8)break;
         stepDir=mat2(-.737369,.67549,-.67549,-.737369)*stepDir;
-        float t=(float(i)+.65)/float(samples);
+        float t=(float(i)+.65)*invCount;
         vec2 diff=stepDir*screen.zw*(1.+radius*t*t);
         float other=depth(coords+diff);
         vec3 r=dir*(other-z)+other*(across*diff.x+vertical*diff.y);

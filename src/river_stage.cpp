@@ -1,4 +1,5 @@
 #include "world.hpp"
+#include "pagoda_layout.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -227,6 +228,7 @@ void boards(World& w,float width,float from,float to){
         w.box({0,level-.02f,from+(i+.5f)*depth},{width,.04f,depth-.002f},tone,Wood);
     }
 }
+#include "pagodas.inl"
 } // namespace
 
 void World::riverLanding(bool theatre){
@@ -237,7 +239,7 @@ void World::riverLanding(bool theatre){
     deck({0,level,(front+stairEnd)*.5f},half*2,front-stairEnd,name);
     boards(*this,width,back,stairEnd);
     boards(*this,half*2,stairEnd,front);
-    barrier({0,level+1.4f,back-.028f},{width+.22f,2.86f,.136f});
+    tower::build(*this,theatre);
     box({0,level-.268f,(front+.07f)*.5f},{half*2,.223f,front-.07f},slate,Rock);
     for(float s:{-1.f,1.f}){
         // Wide stone stairs on BOTH banks. The two 14-riser runs meet one

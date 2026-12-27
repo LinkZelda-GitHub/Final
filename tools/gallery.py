@@ -69,6 +69,30 @@ VIEWS = {
     "62-sleeve": "--walk -6.041 -44.35 30 -82 --first --floor 2.1 --hour 15.8",
     "63-puddles": "--walk 5.16 18.7 0 -24 --third --detail 0.19 2.45 --hour 18.01 --season 0 --weather 3 --steps 1.34 --wind .46",
     "64-tracks": "--walk 5.16 18.7 0 -24 --third --detail 0.19 2.45 --hour 12.63 --season 3 --weather 0 --steps 1.34 --wind .46",
+    "65-summit": "--walk -4.26 -56.78 178 -15 --third --floor 23.94 --hour 17.45 --distance 2.38",
+    "66-oar": "--canoe 0 5 210 -1 --face 0 --third --hour 16.6 --stroke 1.2 --distance 1.75",
+    "67-pagoda": "--eye .8 8.3 -31 -12 16 --fov 62 --hour 18.21",
+    "68-lanes": "--third --walk 5.21 -5.72 67 -9 --face 90 --hour 15.07",
+    "69-way": "--walk -5.07 -48.4 0 7 --third --floor 3.36 --hour 18.16 --pin 1 --map",
+    "70-approach": "--walk -5.15 -50.45 0 10 --first --floor 3.36 --hour 17.5",
+    "71-turn": "--walk -5.41 -59.95 0 4 --third --floor 7.57 --steps .24 --hour 15.52",
+    "72-bell": "--walk -2.57 -57.79 34 1 --first --floor 23.94 --hour 17.46 --ring .24",
+    "73-view": "--walk -4.7 -56.70 175 -21 --first --floor 23.94 --hour 17.96 --season 0",
+    "74-lights": "--walk -4.7 -56.70 175 -21 --first --floor 23.94 --hour 19.42 --season 0",
+    "75-paddle": "--canoe .186 7 1 -2 --third --hour 17.76 --time 2.6 --stroke 1.55",
+    "76-waterline": "--canoe .25 .89 0 -4 --first --hour 17.86 --time 3.41 --stroke 1.24",
+    "77-loft": "--walk 5.69 56.46 -6 -16 --third --floor 11.16 --hour 17.81",
+    "78-tea": "--walk -27.0 -12.01 -36 9 --first --floor 6.57 --hour 16.88",
+    "79-falls": "--walk -31.61 -17.97 -90 -14 --first --floor 7.96 --hour 15.8 --time 5.6",
+    "80-colour": "--walk -31.61 -17.97 -90 -14 --first --floor 7.96 --hour 15.8 --time 5.6 --style 2",
+    "81-through": "--walk 5.2 -5.72 90 0 --third --hour 14.17 --open-doors",
+    "82-skywalk": "--eye -8.7 6.13 19.68 0 -9 --hour 17.32 --fov 62 --open-doors",
+    "83-terrace": "--eye -7.893 6.106 6.072 60 -10 --hour 17.23",
+    "84-itinerary": "--walk -5.1 -39 0 -8 --third --hour 17.89 --pin 1 --page 2",
+    "85-ridge": "--walk -27.15 -9.12 46 -17 --third --floor 11.092 --hour 16.9 --season 2",
+    "86-corner": "--eye -9.92 6.16 21.87 85 -10 --hour 17.68 --fov 66",
+    "87-threshold": "--walk 5.27 -5.72 90 -8 --third --steps .78 --hour 15.07",
+    "88-jade": "--walk 5.27 -5.72 90 -8 --third --steps .78 --hour 15.07 --open-doors",
 }
 
 
@@ -82,6 +106,8 @@ def main():
                         help="Record the original moon from a pre-exploration release")
     parser.add_argument("--movement-reference", type=Path,
                         help="Record the same railing and tree shadow with a pre-movement executable")
+    parser.add_argument("--world-reference", type=Path,
+                        help="Record the old tower and player scale from the preceding town build")
     args = parser.parse_args()
     args.out.mkdir(exist_ok=True, parents=True)
 
@@ -91,20 +117,23 @@ def main():
         subprocess.run([str(exe.resolve()), "--shot", str(dest.resolve()),
                         "--size", "1920", "1080", *view.split()], check=True)
 
-    for name, view in VIEWS.items():
-        render(args.exe, name, view)
+    # One hidden GL context for all stills. Keep the standalone --shot path
+    # for older comparison binaries which do not understand --gallery.
+    manifest = "".join(f"{name} {view}\n" for name, view in VIEWS.items())
+    subprocess.run([str(args.exe.resolve()), "--gallery", str(args.out.resolve()),
+                    "--size", "1920", "1080"], input=manifest, text=True, check=True)
     page = Path(__file__).with_name("compare.html").read_text(encoding="utf-8")
-    if args.previous_exe:
-        render(args.previous_exe, "before-ink", VIEWS["28-color"])
-        render(args.previous_exe, "before-oil", VIEWS["32-terrace"])
-        page = page.replace('data-previous="0"', 'data-previous="1"')
-    if args.moon_reference:
-        render(args.moon_reference, "before-moon", VIEWS["39-tower"])
-        page = page.replace('data-moon="0"', 'data-moon="1"')
-    if args.movement_reference:
-        render(args.movement_reference, "before-rail", VIEWS["58-rail"])
-        render(args.movement_reference, "before-shadow", VIEWS["59-shadow"])
-        page = page.replace('data-motion="0"', 'data-motion="1"')
+    for switch, exe, pairs in (
+        ("previous", args.previous_exe, {"ink": "28-color", "oil": "32-terrace"}),
+        ("moon", args.moon_reference, {"moon": "39-tower"}),
+        ("motion", args.movement_reference, {"rail": "58-rail", "shadow": "59-shadow"}),
+        ("world", args.world_reference, {"tower": "67-pagoda", "size": "68-lanes"}),
+    ):
+        if exe:
+            for name, view in pairs.items():
+                render(exe, "before-" + name, VIEWS[view])
+        if all((args.out / f"before-{name}.png").is_file() for name in pairs):
+            page = page.replace(f'data-{switch}="0"', f'data-{switch}="1"')
     if (args.out / "Stability.mp4").is_file():
         page = page.replace('<section id="stability" hidden>', '<section id="stability">')
     (args.out / "index.html").write_text(page, encoding="utf-8")

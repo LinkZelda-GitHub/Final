@@ -48,8 +48,10 @@ void main(){
     vec3 wx=centreWeights(samplePhase.x),wy=centreWeights(samplePhase.y);
     vec3 reconstructed=vec3(0.),m=vec3(0.),square=vec3(0.);
     vec3 lo=vec3(1.),hi=vec3(-1.);
+    ivec2 last=textureSize(colorMap,0)-1;
     for(int j=0;j<3;++j)for(int i=0;i<3;++i){
-        vec3 s=ycocg(textureLod(colorMap,uv+screen.zw*vec2(i-1,j-1),0.).rgb);
+        ivec2 location=clamp(pixel+ivec2(i-1,j-1),ivec2(0),last);
+        vec3 s=ycocg(texelFetch(colorMap,location,0).rgb);
         reconstructed+=wx[i]*wy[j]*s;
         m+=s*(1./9.);square+=s*s*(1./9.);
         lo=min(lo,s);hi=max(hi,s);

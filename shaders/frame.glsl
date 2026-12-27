@@ -8,6 +8,7 @@ layout(std140) uniform FrameData {
     mat4 lampVP[2];
     vec4 lampInfo[2],lampWeights;
     vec4 trackBounds,tracks[24]; // XZ bounds then two vec4 per sole impression
+    vec4 vessel,stroke,chime;
 };
 const float tau=6.28318530718;
 #define eye camera.xyz
@@ -29,9 +30,10 @@ const float tau=6.28318530718;
 uniform sampler2D surface;
 uniform sampler2D brush;
 uniform sampler2D groundMap;
+#include "probe.glsl"
 uniform sampler2D coverMap,puddleMap,pondMap;
 float topAt(vec2 xz){
-    return 42.-50.*textureLod(coverMap,xz/vec2(56,-112)+.5,0.).r;
+    return 42.-50.*textureLod(coverMap,(xz+vec2(4,0))/vec2(64,-133)+.5,0.).r;
 }
 uniform sampler3D irradiance;
 uniform sampler2DShadow shadowMap;

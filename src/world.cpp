@@ -231,7 +231,7 @@ void World::wall(vec3 p,float x,float z,float angle){
 void World::light(vec3 p,float size){ lights.push_back({pos(p),size,hook}); }
 
 static const vec3 beamRed=rgb(0x783d30),dark=rgb(0x432d2b),oak=rgb(0x965837),
-    gold=rgb(0xf0b351),ceramic=rgb(0x435666),chalk=rgb(0xfff1d7);
+    gold=rgb(0xf0b351),ceramic=rgb(0x435666);
 
 void World::lantern(vec3 hook,float s,bool yellow,int print){
     this->hook=pos(hook);
@@ -336,50 +336,34 @@ void World::roof(vec3 base,float w,float d,float h,float hip,float curl){
 }
 
 
-void World::pagoda(vec3 origin,int floors,float scale,bool pavilion){
+void World::pavilion(vec3 origin){
     Frame local(*this,origin,PI*.25f);
-    frame=glm::scale(frame,vec3(scale));
-    for(int i=0;i<floors;i++){
-        float w=2.32f-.18f*i,y=3.02f*i;
-        Frame tier(*this,up(y));
-        box({0,.12f,0},{2*w+.24f,.24f,2*w+.24f},ceramic,Rock);
-        if(pavilion){
-            // The actual sandstone plinth is rotated 45 degrees. Register its
-            // four approaches in exactly the same frame as the columns.
-            const char* name=origin.x<0?"听涛亭":"栖霞亭";
-            deck({0,.24f,0},2*w+.24f,2*w+.24f,name);
-            for(int k=0;k<4;k++){
-                Frame entry(*this,vec3(0),k*PI*.5f);
-                stairs({0,0,w+.83f},{0,.24f,w+.12f},2.86f,2,name,Rock);
-                for(float side:{-1.f,1.f}){
-                    vec3 p{side*1.478f,.118f,w+.457f};
-                    box(p,{.096f,.236f,.684f},rgb(0x868579),Rock);
-                    barrier(p,{.096f,.24f,.684f});
-                    barrier({side*1.95f,.12f,w+.097f},{.98f,.24f,.064f});
-                    box({side*1.89f,.171f,w+.118f},{.69f,.044f,.023f},rgb(0xbdb39a),Trim);
-                }
-            }
+    constexpr float w=2.32f;
+    box({0,.12f,0},{2*w+.24f,.24f,2*w+.24f},ceramic,Rock);
+    // Register the approaches and the columns in the same rotated frame.
+    const char* name=origin.x<0?"听涛亭":"栖霞亭";
+    deck({0,.24f,0},2*w+.24f,2*w+.24f,name);
+    for(int k=0;k<4;k++){
+        Frame entry(*this,vec3(0),k*PI*.5f);
+        stairs({0,0,w+.83f},{0,.24f,w+.12f},2.86f,2,name,Rock);
+        for(float side:{-1.f,1.f}){
+            vec3 p{side*1.478f,.118f,w+.457f};
+            box(p,{.096f,.236f,.684f},rgb(0x868579),Rock);
+            barrier(p,{.096f,.24f,.684f});
+            barrier({side*1.95f,.12f,w+.097f},{.98f,.24f,.064f});
+            box({side*1.89f,.171f,w+.118f},{.69f,.044f,.023f},rgb(0xbdb39a),Trim);
         }
-        if(!pavilion)box({0,1.44f,0},{w*1.52f,2.65f,w*1.52f},chalk,Plaster);
-        for(int j=0;j<4;j++){
-            Frame face(*this,vec3(0),j*PI*.5f);
-            if(!pavilion){
-                for(float k:{-.48f,0.f,.48f}){
-                    box({w*k,1.52f,w*.767f},{w*.41f,1.54f,.14f},beamRed,Wood);
-                    box({w*k,1.52f,w*.767f+.08f},{w*.32f,1.33f,.08f},rgb(0xfec370),Window);
-                }
-                for(int l=0;l<13;l++)box({w*(l/6.5f-1),.57f,w},{.058f,.8f,.061f},beamRed,Lacquer);
-                box({0,.95f,w},{2*w,.09f,.09f},beamRed,Lacquer);
-            }
-            beam({-w,0,w},{-w,2.82f,w},.105f,beamRed,Lacquer);
-            box({0,2.69f,w},{w*2+.3f,.23f,.23f},beamRed,Lacquer);
-            box({0,2.65f,w+.14f},{w*2+.3f,.04f,.052f},gold,Gold);
-            if(pavilion)wall({-w,0,w},.26f,.26f);
-            lantern({-w-.14f,2.8f,w+.19f},.79f);
-        }
-        roof({0,2.76f,0},w+1,w+1,i==floors-1?2.04f:1.16f,w+.89f,.83f);
     }
-    float h=floors*3.02f+1.92f;
+    for(int j=0;j<4;j++){
+        Frame face(*this,vec3(0),j*PI*.5f);
+        beam({-w,0,w},{-w,2.82f,w},.105f,beamRed,Lacquer);
+        box({0,2.69f,w},{w*2+.3f,.23f,.23f},beamRed,Lacquer);
+        box({0,2.65f,w+.14f},{w*2+.3f,.04f,.052f},gold,Gold);
+        wall({-w,0,w},.26f,.26f);
+        lantern({-w-.14f,2.8f,w+.19f},.79f);
+    }
+    roof({0,2.76f,0},w+1,w+1,2.04f,w+.89f,.83f);
+    constexpr float h=3.02f+1.92f;
     beam(up(h),up(h+2.34f),.063f,gold,Gold);
     for(int i=0;i<6;i++)
         oval(up(h+.26f*i),vec3(.39f-.045f*i,.135f,.39f-.045f*i),gold,Gold);
@@ -512,9 +496,10 @@ void World::bridge(float z){
                     }
                 }
             }
-            if(!stone&&i%5==3){
+            // Leave a navigable bay between the two outer trestles.
+            if(!stone&&i%5==3&&std::abs(x.x)>1.f){
                 beam(x-up(.053f),{x.x,-.4f,x.z},.12f,dark,Wood,true);
-                beam(x-up(.14f),x+vec3(.73f,-.97f,0),.057f,dark,Wood,true);
+                beam(x-up(.14f),x+vec3(std::copysign(.73f,x.x),-.97f,0),.057f,dark,Wood,true);
             }
         }
     }
@@ -535,7 +520,9 @@ void World::bridge(float z){
         for(int i=-2;i<=2;i++)for(float s:{-1.f,1.f}){
             vec3 p(i*2.64f,0,s*w);
             barrier(p+up(2.965f),{.214f,3.93f,.214f});
-            beam(p+up(1),p+up(4.93f),.107f,beamRed,Wood);
+            // Seat the roof posts in the varying bridge deck. A common
+            // street-height base used to protrude into the bay underneath.
+            beam(p+up(bridgeHeight(p.x,z)-.106f),p+up(4.93f),.107f,beamRed,Wood);
             beam(p+up(4.87f),p+vec3(.68f,4.91f,0),.088f,oak,Wood,true);
             vec3 crook=p+vec3(.18f,4.758f,.37f*s);
             beam(crook-dz(.423f*s),crook+dz(.107f*s),.043f,oak,Wood,true);
@@ -596,7 +583,7 @@ void World::build(const std::string& model){
             int style=(i*3+(side<0?3:0))%8;
             float w=(i==0||i==9)?7.9f:rnd(6.54f,7.16f);
             if((side<0&&i==3)||(side>0&&i==8)) {
-                pagoda({side*10.f,lane,z},1,1,true);
+                pavilion({side*10.f,lane,z});
             }else{
                 // Set the corner shop back from the stone bridge. The
                 // opposite and rear walls stay fixed, leaving a small
@@ -614,8 +601,8 @@ void World::build(const std::string& model){
                     frontage+=.82f;depth-=.82f;
                     center+=.42f;w-=.84f;
                     float end=center-w*.5f;
-                    vec3 link{10.15f,lane,(end+2.3f)*.5f};
-                    float length=end-2.3f+.058f;
+                    vec3 link{10.15f,lane,(end+2.68f)*.5f};
+                    float length=end-2.68f+.058f;
                     wall(link,.301f,length);
                     box(link+up(1.084f),{.267f,2.168f,length},rgb(0xe6e1d2),Plaster);
                     box(link+up(.338f),{.304f,.684f,length},rgb(0x919699),Bricks);
@@ -637,11 +624,9 @@ void World::build(const std::string& model){
     courtyard();
     for(float side:{-1.f,1.f}){
         waterGate(side*48.4f);
-        moonGate({side*10.15f,1,0},-side*PI*.5f);
-        moonGate({side*10.15f,1,27},-side*PI*.5f);
+        moonGate({side*10.15f,1,side>0?.47f:0.f},-side*PI*.5f);
+        moonGate({side*10.15f,1,side<0?27.77f:27.f},-side*PI*.5f);
     }
-    pagoda({-4.7f,6.14f,-56.f},6,1.18f);
-    pagoda({6.4f,3.7f,55.5f},3,1.14f);
 #ifdef ZH_ASSIMP
     for(float side:{-1.f,1.f})for(float z:{-24.2f,4.76f,29.98f}){
         vec3 site(side*(z==4.76f?6.35f:5.96f),lane,z);
@@ -655,6 +640,7 @@ void World::build(const std::string& model){
         modelAt(model,{14.87f,lane,1.5f},2.55f,-PI*.5f);
         wall({14.87f,0,1.5f},1.67f,1.67f);
     }
+    indexPaths();
 }
 }
 

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>枕河 · 四时　画风与行走对照</title>
+<title>枕河 · 四时　登塔、泛舟与画风对照</title>
 <style>
 :root{--paper:#f0e9d7;--brass:#e7bd7d;--muted:#abc3b9;--line:#344947;--half:50%}
 *{box-sizing:border-box}
@@ -16,7 +16,7 @@ header{height:80px;border-bottom:1px solid var(--line)}
 .logo{display:flex;align-items:center;gap:1rem;font:600 25px/1 "KaiTi","STKaiti",serif;letter-spacing:.11em}
 .seal{color:white;font-size:17px;letter-spacing:0;writing-mode:vertical-rl;padding:5px 3px;background:#a13d2a;outline:1px solid #f0c694;outline-offset:-3px;border-radius:2px}
 a{color:inherit;text-decoration:none}a:hover,a:focus-visible{color:var(--brass)}
-nav{font-size:14px;color:var(--muted)}
+nav{font-size:14px;color:var(--muted);flex-wrap:wrap}nav a{white-space:nowrap}
 section{margin:38px 0 84px;scroll-margin-top:26px}
 .head{margin-bottom:18px;flex-wrap:wrap}
 h1,h2{font:500 clamp(25px,3vw,36px)/1.3 "SimSun","Songti SC",serif;letter-spacing:.06em;margin:0}
@@ -49,7 +49,7 @@ video{display:block;width:100%;aspect-ratio:16/9;background:#132625}
 .chapter button span{font:14px ui-monospace,Consolas,monospace;color:var(--brass)}
 .chapter button.playing{color:var(--brass);background:#203635}
 .film>div{min-width:0}
-.chapter p,footer,.warning{font-size:14px;color:var(--muted)}
+.chapter p,footer,.route-note,.warning{font-size:14px;color:var(--muted)}
 .gallery{display:grid;grid-template-columns:repeat(2,1fr);gap:28px 22px}
 .gallery img{width:100%;height:auto;display:block;aspect-ratio:16/9;object-fit:cover}
 .gallery span{display:block;padding:10px 0 0;font-size:16px;letter-spacing:.08em}
@@ -57,22 +57,27 @@ video{display:block;width:100%;aspect-ratio:16/9;background:#132625}
 .gallery a:hover img{outline:1px solid var(--brass);outline-offset:3px}
 footer{padding:24px 0 40px;border-top:1px solid var(--line)}
 @media(max-width:850px){.film{grid-template-columns:1fr;gap:14px}.gallery{gap:20px}.tabs{margin-left:-5px}.head{gap:12px}button{padding:.55em .9em}}
-@media(max-width:620px){header{height:70px}nav{font-size:13px;gap:.85em}.logo{font-size:19px;gap:.58em}.seal{font-size:14px}section{margin:24px 0 50px}.gallery{grid-template-columns:1fr}.legend{flex-wrap:wrap;gap:8px}.legend p{width:100%}.legend a{margin-right:12px}.badge{font-size:12px;top:8px;left:8px}#tagRight{right:8px}.tabs{font-size:14px}footer{font-size:12px}.divider::after{width:30px;height:30px;font:15px/30px system-ui}}
+@media(max-width:720px){header{flex-direction:column;height:auto;gap:12px;align-items:flex-start;padding:14px 0}nav{row-gap:.25em}nav{font-size:13px;gap:.85em}.logo{font-size:19px;gap:.58em}.seal{font-size:14px}section{margin:24px 0 50px}.gallery{grid-template-columns:1fr}.legend{flex-wrap:wrap;gap:8px}.legend p{width:100%}.legend a{margin-right:12px}.badge{font-size:12px;top:8px;left:8px}#tagRight{right:8px}.tabs{font-size:14px}footer{font-size:12px}.divider::after{width:30px;height:30px;font:15px/30px system-ui}}
 @media(max-width:480px){header{flex-wrap:wrap;justify-content:center;gap:6px;height:auto;padding:14px 0}nav{width:100%;justify-content:center;flex-wrap:wrap;gap:clamp(.48em,2.5vw,1.6em)}.tabs{width:100%;display:grid;grid-template-columns:repeat(3,1fr);margin:0}.tabs button{padding:.55em .15em}}
 </style>
 </head>
-<body id="top" data-previous="0" data-moon="0" data-motion="0">
+<body id="top" data-previous="0" data-moon="0" data-motion="0" data-world="0">
 <header><a class="logo" href="#top"><span class="seal">枕河</span>枕河 · 四时</a>
-<nav aria-label="页内导航"><a href="#compare">对照</a><a href="#motion">动作</a><a href="#explore">探索</a><a href="#painting">画风</a><a href="#traveler">猎人</a><a href="#film">漫游</a><a href="#gallery">取景</a></nav></header>
+<nav aria-label="页内导航"><a href="#compare">对照</a><a href="#journey">登塔</a><a href="#motion">动作</a><a href="#explore">探索</a><a href="#painting">画风</a><a href="#traveler">猎人</a><a href="#film">漫游</a><a href="#gallery">取景</a></nav></header>
 <main>
 <section id="compare">
   <div class="head">
-    <div><p class="eyebrow" id="place">听雨桥　夏日 08:54</p><h1 id="heading">雾起枕河</h1></div>
+    <div><p class="eyebrow" id="place">栖霞塔六层　17:58 与 19:25</p><h1 id="heading">满城灯火次第亮起</h1></div>
     <div class="tabs" aria-label="对照内容" role="group">
+      <button data-mode="tower" hidden aria-pressed="false">步行高塔</button>
+      <button data-mode="scale" hidden aria-pressed="false">角色比例</button>
+      <button data-mode="sunset" aria-pressed="true">塔顶暮色</button>
+      <button data-mode="door" aria-pressed="false">茶馆开门</button>
+      <button data-mode="cascade" aria-pressed="false">听泉桥</button>
       <button data-mode="rail" hidden aria-pressed="false">手臂避栏</button>
       <button data-mode="shadow" hidden aria-pressed="false">树影边缘</button>
       <button data-mode="traces" aria-pressed="false">雨雪足迹</button>
-      <button data-mode="fog" aria-pressed="true">晴天与大雾</button>
+      <button data-mode="fog" aria-pressed="false">晴天与大雾</button>
       <button data-mode="moon" hidden aria-pressed="false">写实月亮</button>
       <button data-mode="balcony" aria-pressed="false">阳台日夜</button>
       <button data-mode="beforeInk" hidden aria-pressed="false">水墨新旧</button>
@@ -86,16 +91,36 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
     </div>
   </div>
   <div class="split" id="split">
-    <img id="right" src="41-fog.png" alt="听雨桥的晨雾" draggable="false">
-    <img id="left" src="40-clear.png" alt="听雨桥的晴天" draggable="false">
-    <span class="badge" id="tagLeft">晴天</span><span class="badge" id="tagRight">大雾</span>
+    <img id="right" src="74-lights.png" alt="栖霞塔俯瞰水乡夜色" draggable="false">
+    <img id="left" src="73-view.png" alt="栖霞塔俯瞰水乡黄昏" draggable="false">
+    <span class="badge" id="tagLeft">黄昏</span><span class="badge" id="tagRight">夜色</span>
     <div class="divider" aria-hidden="true"></div>
     <input id="bar" type="range" min="0" max="100" value="50" aria-label="左侧画面占比" aria-describedby="explanation">
   </div>
   <div class="legend"><p id="explanation" aria-live="polite"></p>
-    <a id="openLeft" href="40-clear.png" target="_blank" rel="noopener">晴天原图</a>
-    <a id="openRight" href="41-fog.png" target="_blank" rel="noopener">大雾原图</a>
+    <a id="openLeft" href="73-view.png" target="_blank" rel="noopener">黄昏原图</a>
+    <a id="openRight" href="74-lights.png" target="_blank" rel="noopener">夜色原图</a>
   </div>
+</section>
+<section id="journey">
+  <div class="head"><div><p class="eyebrow">山径、水路与塔楼　01:36</p><h2>从茶馆走到栖霞塔</h2></div></div>
+  <div class="film"><div>
+    <video id="crossing" controls playsinline preload="metadata" src="Journey.mp4" poster="75-paddle.png" aria-label="茶馆穿堂、绣桥连廊、过山涧、从东岸划船到西岸、步行登塔与敲钟"></video>
+    <p class="warning" hidden>请把 Journey.mp4 和本页放在一起。</p>
+    <p class="route-note">这段无声录像节选了几条相连的路线。登塔从二层切到五层，游戏里每层都能自己走。按 M 看地图，在「Tab → 漫游」选择地点即可查看走法。</p>
+  </div>
+  <div class="chapter" role="group" aria-label="山径、水路与塔楼章节">
+    <button data-start="0"><span>00:00</span>靠近门槛，收步开门</button>
+    <button data-start="6"><span>00:06</span>走过二楼的绣桥连廊</button>
+    <button data-start="13"><span>00:13</span>上西山，过听泉桥</button>
+    <button data-start="19"><span>00:19</span>在观澜亭回望屋脊</button>
+    <button data-start="25"><span>00:25</span>登船，离开听雨东埠</button>
+    <button data-start="34.5"><span>00:35</span>从水面穿过望月桥</button>
+    <button data-start="44.7"><span>00:45</span>西岸系舟，走上望河台</button>
+    <button data-start="58"><span>00:58</span>过登塔门，沿木梯折返</button>
+    <button data-start="76"><span>01:16</span>从五层登上六层</button>
+    <button data-start="85.5"><span>01:26</span>东廊敲钟，看灯火亮起</button>
+  </div></div>
 </section>
 <section id="motion">
   <div class="head"><div><p class="eyebrow">步态与避让　00:40</p><h2>贴栏登阶，转身望河</h2></div></div>
@@ -198,6 +223,7 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
   <div class="gallery" id="pictures"></div>
 </section>
 <div class="controls">
+  <span><kbd>E</kbd>开关门、上下船或敲钟</span><span><kbd>M</kbd>地图</span>
   <span><kbd>J</kbd>查看猎装</span><span><kbd>P</kbd>切换人称</span><span><kbd>WASD</kbd>行走</span><span><kbd>Shift</kbd>快走</span>
   <span><kbd>滚轮</kbd>视野或跟随距离</span><span><kbd>1 – 4</kbd>切换画风</span>
   <span><kbd>Tab</kbd>鼠标与面板</span>
@@ -208,6 +234,11 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
 const el=id=>document.getElementById(id);
 const bridge=['11-photo','写实','听雨桥　夏日 16:42','一座桥，四种画法'];
 const modes={
+  tower:['before-tower','旧版','北岸　18:13','栖霞塔的六层飞檐','67-pagoda','新版','沿西岸走上望河台，在挂着「登塔」匾额的门下穿过。石阶连着首层回廊，逐层登高能看到不同高度的屋脊。'],
+  scale:['before-size','旧版','兰亭茶门前　15:04','转身时的余地','68-lanes','新版','同一处街道和朝向。角色缩小了 12%，视点、活动范围和脚步落点跟着调整。'],
+  sunset:['73-view','黄昏','栖霞塔六层　17:58 与 19:25','满城灯火次第亮起','74-lights','夜色','沿着河道望向南边的醉月阁。按住 ] 推进时间，观察瓦面的余晖、桥下的水光和巷里的灯笼。'],
+  door:['87-threshold','门前','兰亭茶　15:04','从街口走进后巷','88-jade','开门','靠近门槛，按 E 推开两扇木门。从后门穿进小巷，也可以上楼走过茶香连廊。'],
+  cascade:['79-falls','写实','西山　15:48','听泉桥边','80-colour','水墨','从竹里巷上山，在半山两个岔口之间寻找山涧。石头接水的一侧长着蕨草，水流越过岩面、落入潭中。'],
   rail:['before-rail','旧版','望河台　春日 15:48','扶手旁的护腕','58-rail','新版','在同一块踏面站定，观察画面左侧的护腕、手套与朱漆栏杆。靠近时肩膀向内让，手肘沿栏杆方向收起。'],
   shadow:['before-shadow','旧版','灯市长街　夏日 15:38','树影落在青石上','59-shadow','新版','两张图都用均衡档，关闭时域抗锯齿。对照树影的斜边与石板接缝，点击原图可看清边缘。'],
   traces:['63-puddles','春雨','灯市长街　同一步','雨里涟漪，雪上足迹','64-tracks','冬雪','看右脚落在湿石板上的涟漪，再看雪地上留在身后的前掌和鞋跟。水波和鞋印都跟随实际落脚位置。'],
@@ -240,7 +271,7 @@ function show(mode){
   el('heading').textContent=heading;
   el('explanation').textContent='左右拖动分界线。'+description;
   buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)));
-  el('bar').value=mode==='walk'?32:50; updateSlider();
+  el('bar').value=mode==='walk'?32:mode==='scale'?33:50; updateSlider();
 }
 el('bar').addEventListener('input',updateSlider);
 buttons.forEach(b=>b.addEventListener('click',()=>show(b.dataset.mode)));
@@ -250,8 +281,10 @@ const hasMoon=document.body.dataset.moon==='1';
 buttons.find(b=>b.dataset.mode==='moon').hidden=!hasMoon;
 const hasMotion=document.body.dataset.motion==='1';
 for(const b of buttons)if(['rail','shadow'].includes(b.dataset.mode))b.hidden=!hasMotion;
+const hasWorld=document.body.dataset.world==='1';
+for(const b of buttons)if(['tower','scale'].includes(b.dataset.mode))b.hidden=!hasWorld;
 const requested=buttons.find(b=>!b.hidden&&b.dataset.mode===location.hash.slice(1));
-show(requested?requested.dataset.mode:hasMotion?'rail':'fog');
+show(requested?requested.dataset.mode:'sunset');
 const films=[...document.querySelectorAll('.film')];
 for(const film of films){
   const video=film.querySelector('video'), warning=film.querySelector('.warning');
@@ -274,6 +307,18 @@ for(const film of films){
   }));
 }
 const pictures=[
+ ['67-pagoda','栖霞塔','六层飞檐与临河水门'],['69-way','望河台西门','门楣下的登塔入口'],
+ ['70-approach','登塔道','沿石阶上行'],['71-turn','塔内折返','层层木梯，半层停歇'],
+ ['65-summit','栖霞晚照','六层南廊'],['72-bell','东廊悬钟','走近按 E 敲钟'],
+ ['73-view','日落之前','沿河望向醉月阁'],['74-lights','晚灯初上','从同一处看夜色'],
+ ['66-oar','举桨离岸','随桨交替前伸的手臂'],['75-paddle','迎着灯火','向望月桥划去'],
+ ['76-waterline','桥孔下','乘船时按 P 切到第一人称'],['77-loft','醉月阁','在南端三层向北看'],
+ ['68-lanes','临街茶馆','缩小后的角色与街巷尺度'],['81-through','兰亭茶','沿柜台走进后巷'],
+ ['87-threshold','门槛前','靴尖避开门扇'],['88-jade','店门开启','同位置看店内陈设'],
+ ['82-skywalk','绣桥连廊','在两栋楼之间穿行'],['86-corner','听雨阁','花树掩映的门框'],
+ ['83-terrace','云水居','屋顶花台俯看望月桥'],['85-ridge','观澜亭','秋日看层层青瓦'],
+ ['79-falls','听泉桥','溪水跌入潭中'],['80-colour','山涧设色','相同机位的水墨风格'],
+ ['78-tea','西山茶径','茶垄上的新梢与石梯'],['84-itinerary','漫游手记','标记去处，查看登塔路线'],
  ['58-rail','扶手旁','肩、肘、护腕与柱头的间距'],['60-footwork','石阶上','脚跟落地，后脚蹬离踏面'],
  ['59-shadow','树下青石','树影经过石板缝'],['62-sleeve','低头看路','第一人称贴着楼梯转身'],
  ['63-puddles','踏水','涟漪荡开灯影'],['64-tracks','踏雪','前掌、足弓与鞋跟'],

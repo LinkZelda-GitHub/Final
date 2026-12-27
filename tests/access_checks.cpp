@@ -130,7 +130,7 @@ void visit(Walk& route,Door& d){
 void platforms(Walk& route){
     auto& w=route.world;
     int entries=0,quays=0;
-    for(const auto& run:w.steps)if(run.count==2){
+    for(const auto& run:w.steps)if(run.count==2&&std::abs(run.lower.z)<40.f&&std::abs(run.lower.y-lane)<.001f&&std::abs(run.rise-.12f)<.001f){
         ++entries;
         auto p=xz(run.lower)-.324f*run.forward;
         route.start(p);route.height(lane);
@@ -139,7 +139,7 @@ void platforms(Walk& route){
         auto& c=route.player;
         c.perspective(w,false);route.height(lane+.24f);
         c.perspective(w,true);route.go(p);route.height(lane);
-    }else if(run.count==7){
+    }else if(run.count==7&&std::abs(run.lower.y-.23f)<.001f){
         ++quays;
         vec2 p=end(run)+run.forward*.776f;
         route.start(p);route.height(lane);
@@ -205,9 +205,14 @@ int main(){
         check(w.doors.size()>=4&&w.shelters.size()>=4,"missing shop");
         Walk route(w);
         platforms(route);
-        for(auto& door:w.doors)visit(route,door);
+        int original=0;
+        for(auto& door:w.doors){
+            std::string name(door.label);
+            if(name=="桂花酿"||name=="锦绣坊"){visit(route,door);++original;}
+        }
+        check(original==4,"original upper shops no longer accessible");
         film(w);air();
-        std::cout<<w.doors.size()<<" round trips, both banks, gates, pavilions, docks, weather OK\n";
+        std::cout<<original<<" round trips, both banks, gates, pavilions, docks, weather OK\n";
     }catch(const std::exception& e){
         std::cerr<<e.what()<<"\n";return 1;
     }

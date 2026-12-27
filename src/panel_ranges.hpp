@@ -15,10 +15,11 @@ struct PanelRange {
 // independently through 1.08 radians along 16.8% of its length.
 inline float panelMotion(const Vertex& v){
     int material=int(v.tint.w+.5f);
-    float pad=material>=100?.085f:0.f; // Boat heave
+    float pad=material>=200?.35f:material>=100?.085f:0.f; // Bell swing and boat heave
     material%=100;
     if(v.hook.y>0.f)
         pad+=glm::distance(v.p,v.hook)*(material==SilkFringe?.96f:.77f);
+    if(material==Spring&&v.hook.y<0.f)pad+=.397f; // spray arc, longest lifetime .346 s
     if(material==Foliage)pad+=.88f*(.32f+std::abs(v.uv.y));
     if(material==WaterPlant||material==Petal||material==Grass||
        material==Leaves||material==Blossom||material==Willow)pad+=.57f;

@@ -98,10 +98,14 @@ void World::waterGate(float z){
     }
     for(int i=-4;i<=4;i++){
         float x=i*1.72f;
-        box({x,4.76f,-1.91f},{1.72f,3.01f,.26f},whitewash,Plaster);
-        if(z>0&&std::abs(i)<2)continue; // The painted silk screen fills these bays.
-        box({x,4.78f,-1.76f},{1.32f,1.82f,.084f},dark,Wood);
-        box({x,4.78f,-1.71f},{1.16f,1.67f,.06f},rgb(0xffce81),Window);
+        // The bay in line with the tower stair is an actual passage. Keep
+        // the column rhythm along the front of the water gate unchanged.
+        if(i!=-3){
+            box({x,4.76f,-1.91f},{1.72f,3.01f,.26f},whitewash,Plaster);
+            if(z>0&&std::abs(i)<2)continue; // The painted silk screen fills these bays.
+            box({x,4.78f,-1.76f},{1.32f,1.82f,.084f},dark,Wood);
+            box({x,4.78f,-1.71f},{1.16f,1.67f,.06f},rgb(0xffce81),Window);
+        }
         if(std::abs(i)>=2){
             // Keep the upper corridor and the centre of each stair clear.
             float offset=std::abs(i)==3?4.576f:std::abs(i)==4?6.338f:3.44f;
@@ -120,6 +124,9 @@ void World::waterGate(float z){
 }
 void World::moonGate(vec3 p,float yaw){
     Frame gate(*this,p,yaw);
+    // The west stair hall and east tea loft now expose both sides of
+    // the gable. Narrow the whole gate, including its parapet and returns.
+    if((p.x<0&&p.z>20)||(p.x>0&&p.z<20))frame=glm::scale(frame,vec3(.923f,1,1));
     constexpr float center=1.19f,radius=1.54f;
     constexpr int count=36;
     auto at=[](int i,float r,float z){

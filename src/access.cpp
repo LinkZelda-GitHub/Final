@@ -16,6 +16,28 @@ Obstacle footprint(const World& w,vec3 center,float width,float depth){
 // Positive padding includes points exactly on a riser.
 constexpr float footprintTolerance=.0003f;
 }
+void World::indexPaths(){
+    grid.cells.clear();
+    grid.cells.resize(WalkGrid::rows*WalkGrid::columns);
+    auto assign=[&](const Obstacle& box,unsigned index,std::vector<unsigned> WalkGrid::Cell::* field){
+        vec2 h=std::abs(box.c)*box.half+std::abs(box.s)*vec2(box.half.y,box.half.x)+vec2(1.12f);
+        int x0=WalkGrid::col(box.center.x-h.x),x1=WalkGrid::col(box.center.x+h.x);
+        int z0=WalkGrid::row(box.center.y-h.y),z1=WalkGrid::row(box.center.y+h.y);
+        for(int z=z0;z<=z1;z++)for(int x=x0;x<=x1;x++)
+            (grid.cells[z*WalkGrid::columns+x].*field).push_back(index);
+    };
+    for(unsigned i=0;i<walls.size();i++)assign(walls[i],i,&WalkGrid::Cell::walls);
+    for(unsigned i=0;i<barriers.size();i++)assign(barriers[i].area,i,&WalkGrid::Cell::barriers);
+    for(unsigned i=0;i<decks.size();i++)assign(decks[i].area,i,&WalkGrid::Cell::decks);
+    for(unsigned i=0;i<steps.size();i++){
+        const auto& s=steps[i];
+        float half=.5f*s.run*s.count;
+        assign({horizontal(s.lower)+s.forward*half,{.5f*s.width,half},s.forward.y,s.forward.x},
+               i,&WalkGrid::Cell::steps);
+    }
+    grid.nWalls=walls.size();grid.nBarriers=barriers.size();
+    grid.nDecks=decks.size();grid.nSteps=steps.size();
+}
 void World::deck(vec3 center,float width,float depth,const char* label){
     decks.push_back({footprint(*this,center,width,depth),pos(center).y,label});
 }
@@ -75,7 +97,7 @@ void World::stairs(vec3 lower,vec3 upper,float width,int count,const char* label
 const StairRun* World::stepAt(vec2 p,float y) const{
     const StairRun* result=nullptr;
     float best=1.e6f;
-    for(const auto& s:steps){
+    for(const auto& s:nearSteps(p)){
         vec2 q=s.local(p);
         if(std::abs(q.x)>s.width*.5f+.035f)continue;
         float along=std::max(-q.y,q.y-s.run*s.count);
@@ -96,14 +118,14 @@ float support(const World& w,vec2 p,float y,bool smooth){
     float base=ground(p),floor=base;
     // The low street-level decks are solid. A ceiling more than two
     // metres overhead leaves the space below available for a second floor.
-    for(const auto& d:w.decks){
+    for(const auto& d:w.nearDecks(p)){
         if(!d.area.contains(p,footprintTolerance))continue;
-        bool plinth=d.height<=base+2.12f||std::abs(p.y)>46.8f||
+        bool plinth=d.height<=base+2.12f||p.x< -18.5f||std::abs(p.y)>46.8f||
                      (std::abs(p.y)>44.f&&std::abs(p.x)<bank+.17f);
         if((plinth&&floor==base)||std::abs(d.height-y)<std::abs(floor-y))floor=d.height;
     }
     float nearest=1.e6f;
-    for(const auto& s:w.steps){
+    for(const auto& s:w.nearSteps(p)){
         vec2 q=s.local(p);
         if(std::abs(q.x)>s.width*.5f+footprintTolerance||
            q.y<-(smooth?.5f*s.run:0.f)||q.y>s.run*s.count+footprintTolerance)continue;

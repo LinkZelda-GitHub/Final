@@ -8,20 +8,34 @@ struct RailContact {
         float distance,bottom,top;
         vec3 axisX,axisZ;
         vec2 corner;
+
+        // Clearance along a box face is still valid when the nearest
+        // point has just changed to a corner. In particular, the ends
+        // of successive rail segments must not read as a row of walls.
+        bool cornerClear(vec3 offset,float r)const{
+            return corner.x>0&&corner.y>0&&
+                (corner.x+glm::dot(offset,axisX)>r||corner.y+glm::dot(offset,axisZ)>r);
+        }
+        float across(float forward)const{
+            if(corner.x<=0||corner.y<=0)return 1.f;
+            float side2=sq(distance)*std::max(0.f,1.f-sq(forward));
+            return ease(sq(.218f),sq(.124f),side2);
+        }
     };
     std::vector<Plane> contacts;
     vec2 retreat{1};
     vec2 fit{1,0};
     vec3 origin{},lean{},swing[2]{},right{},back{};
-    float decay=0;
+    float decay=0,turnLimit=0;
 
     void gather(const Obstacle& o,float bottom,float top){
-        if(top<origin.y+.33f||bottom>origin.y+1.59f)return;
-        vec2 d=vec2(origin.x,origin.z)-o.center;
+        top/=travelerScale;bottom/=travelerScale;
+        if(top<origin.y+.031f||bottom>origin.y+1.59f)return;
+        vec2 d=groundPoint(origin)-o.center;
         vec2 local(o.c*d.x-o.s*d.y,o.s*d.x+o.c*d.y);
-        vec2 delta=local-glm::clamp(local,-o.half,o.half);
+        vec2 delta=(local-glm::clamp(local,-o.half,o.half))/travelerScale;
         float d2=glm::dot(delta,delta);
-        if(d2<1.e-8f||d2>sq(.84f))return;
+        if(d2<1.e-8f||d2>sq(1.25f))return;
         float len=std::sqrt(d2);
         vec3 n{o.c*delta.x+o.s*delta.y,0,o.c*delta.y-o.s*delta.x};
         vec3 xAxis{o.c,0,-o.s},zAxis{o.s,0,o.c};
@@ -29,32 +43,128 @@ struct RailContact {
                         unit(xAxis)*glm::sign(delta.x),unit(zAxis)*glm::sign(delta.y),glm::abs(delta)});
     }
 
-    vec3 prepare(const World* world,vec3 root,vec3 center,M3 body,float dt){
+    // Share one neighbourhood query between the feet, knees and sleeves.
+    // Project in bind units so a wall has exactly the same location for
+    // the landing planner and the upper-body contact pass.
+    void scan(const World* world,vec3 root){
         contacts.clear();
         origin=root;
-        if(!world){lean={};decay=0;return {};}
-        right=body[0];back=body[2];
-        if(root.y<lane+2.48f)for(const auto& o:world->walls)gather(o,lane,lane+3.92f);
-        for(const auto& b:world->barriers)gather(b.area,b.bottom,b.top);
+        if(!world)return;
+        vec2 p=groundPoint(root);
+        if(root.y*travelerScale<lane+2.48f)
+            for(const auto& o:world->nearWalls(p))gather(o,lane,lane+3.92f);
+        for(const auto& b:world->nearBarriers(p))gather(b.area,b.bottom,b.top);
         for(const auto& d:world->doors)for(int side:{-1,1}){
             Obstacle leaf=d.leaf(side);
             leaf.half.y=.076f; // The two brass pulls stand proud of the panel.
             gather(leaf,d.sill.y,d.sill.y+d.height);
         }
+    }
+    // Bias the next stance slightly away from each obstruction. The
+    // tangent of a wall remains free, even when the toe is almost touching.
+    vec3 stance{};
+    float stop=0,face=0;
+    void approachWall(vec3 front,vec3 travel){
+        stop=face=0;
+        stance=vec3(0);
+        for(const auto& p:contacts){
+            if(p.bottom>origin.y+.70f)continue;
+            float d=p.distance;
+            float approach=-glm::dot(p.normal,travel);
+            float facing=-glm::dot(p.normal,front);
+            stop=std::max(stop,ease(1.15f,.245f,d)*ease(.15f,.85f,approach)*p.across(approach));
+            face=std::max(face,ease(.66f,.245f,d)*ease(.10f,.93f,facing)*p.across(facing));
+            float target=.278f+.038f*std::max(0.f,facing);
+            float shift=-softMin(d-target,0.f,.061f);
+            stance+=p.normal*std::max(0.f,shift-glm::dot(stance,p.normal));
+        }
+    }
+    // Keep the entire toe cap and the heel on the walker's side. Use
+    // the support function of the elongated welt and include the ankle
+    // guard. Plan the landing with a soft margin well before contact.
+    vec3 roomForBoot(vec3 anchor,float angle,bool plan)const{
+        if(contacts.empty())return anchor;
+        vec3 forward{sinf(angle),0,-cosf(angle)};
+        for(int pass=0;pass<2;pass++){
+            bool changed=false;
+            for(const auto& p:contacts){
+                if(p.bottom>origin.y+.70f)continue;
+                vec3 offset=anchor-origin,normal=p.normal;
+                auto push=[&](vec3 n,float d){
+                    float f=std::max(0.f,-glm::dot(forward,n));
+                    float pad=(plan?.144f:.119f)+(plan?.162f:.159f)*f;
+                    float gap=d+glm::dot(offset,n)-pad;
+                    return plan?-softMin(gap,0.f,.093f):std::max(-gap,0.f);
+                };
+                float shift=push(normal,p.distance);
+                if(shift<=0.f)continue;
+                // At a corner the next landing can already be beyond
+                // the end post. Take the shortest separating projection
+                // so the post does not block the entire first tread.
+                if(p.corner.x>0&&p.corner.y>0){
+                    float x=push(p.axisX,p.corner.x),z=push(p.axisZ,p.corner.y);
+                    if(x<shift){normal=p.axisX;shift=x;}
+                    if(z<shift){normal=p.axisZ;shift=z;}
+                }
+                if(shift>0.f){
+                    anchor+=normal*shift;
+                    changed=true;
+                }
+            }
+            if(!changed||plan)break;
+        }
+        return anchor;
+    }
+    vec3 prepare(vec3 center,M3 body,float dt){
+        right=body[0];back=body[2];
         // Ease out of a lean after passing the end post. The support plane
         // remains a hard limit on approach even when a frame takes longer.
         decay=dt>0?std::exp(-25.f*dt):0.f;
+        turnLimit=dt>0?12.f*dt:1.f;
         lean*=decay;
         for(int pass=0;pass<2;pass++)for(const auto& plane:contacts){
             float side=std::abs(glm::dot(body[0],plane.normal));
-            float reach=.304f+.094f*side;
-            float gap=plane.distance+glm::dot(plane.normal,center+lean-root);
-            float active=ease(.46f,.84f,plane.top-root.y);
+            float reach=.362f+.036f*side;
+            float gap=plane.distance+glm::dot(plane.normal,center+lean-origin);
+            float active=ease(.18f,.56f,plane.top-origin.y);
             if(gap<reach)lean+=plane.normal*((reach-gap)*active);
         }
         float length=glm::length(lean);
         if(length>.197f)lean*=.197f/length;
         return lean;
+    }
+
+    // The knee travels on a circle perpendicular to the hip-to-ankle
+    // line. If the armour would touch a post, rotate the pole along that
+    // circle. This changes neither bone length nor the locked ankle.
+    vec3 clearKnee(vec3 center,vec3 axis,vec3 pole,float bend,float side,float& turn)const{
+        float previous=turn;
+        turn*=decay;
+        if(bend<.012f)return pole;
+        vec3 tangent=glm::cross(axis,pole);
+        for(const auto& p:contacts){
+            if(p.bottom>center.y+.22f||p.top<center.y-.22f)continue;
+            float gap=p.distance+glm::dot(center-origin,p.normal);
+            if(gap>bend+.18f||p.cornerClear(center-origin,.18f+bend))continue;
+            float x=bend*glm::dot(pole,p.normal),y=bend*glm::dot(tangent,p.normal);
+            float rest=gap+x;
+            float want=.133f;
+            if(rest>want+.038f)continue;
+            // Take up some clearance in advance instead of snapping from
+            // straight ahead to a splayed knee at the point of impact.
+            float required=x-softMin(rest-want,0.f,.038f);
+            if(x*cosf(turn)+y*sinf(turn)>=required)continue;
+            float radius=std::sqrt(x*x+y*y);
+            if(radius<.001f)continue;
+            float mid=atan2f(y,x),arc=acosf(glm::clamp(required/radius,-1.f,1.f));
+            float left=angleDiff(mid-arc,0),right=angleDiff(mid+arc,0);
+            float bias=turn+.038f*side;
+            turn=std::abs(left-bias)<std::abs(right-bias)?left:right;
+            turn=glm::clamp(turn,-.82f,.82f);
+        }
+        turn=glm::clamp(turn,previous-turnLimit,previous+turnLimit);
+        if(std::abs(turn)<.0001f)return pole;
+        return pole*cosf(turn)+tangent*sinf(turn);
     }
 
     // Measure only the side compressed by the rail, in the moving torso
@@ -78,14 +188,14 @@ struct RailContact {
         vec3 direction=Y(-glm::radians(yaw))[2];
         float room=1.f;
         for(const auto& p:contacts)
-            if(p.top>origin.y+.49f)room=std::min(room,std::max(.12f,p.distance-.012f));
+            if(p.top>origin.y+.49f&&p.distance<=.84f)room=std::min(room,std::max(.12f,p.distance-.012f));
         fit.x=std::min(room,glm::mix(room,fit.x,dt>0?std::exp(-17.f*dt):0.f));
         // The unbobbing view can be above and behind the neck when the
         // walker leans uphill. Keep the open seam below the lower frame
         // edge, including at maximum pitch and vertical field of view.
         vec3 collar=pose[Chest]({0,1.416f,-.012f})-origin;
         float angle=glm::radians(pitchLimit+maxFov*.5f-90.f);
-        fit.y=glm::clamp(tanf(angle)*(eyeHeight-collar.y)+.14f
+        fit.y=glm::clamp(tanf(angle)*(eyeHeight/travelerScale-collar.y)+.14f
                          -glm::dot(collar,direction)-.346f,0.f,.65f);
         for(int i=0;i<2;i++){
             const auto& arm=pose[i?ArmR:ArmL];

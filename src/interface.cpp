@@ -1,9 +1,12 @@
 #include "interface.hpp"
+#include "canoe.hpp"
+#include "bell.hpp"
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
 #include <GLFW/glfw3.h>
 #include <filesystem>
+#include <string_view>
 #include <cstdio>
 #include <cmath>
 #include <algorithm>
@@ -74,6 +77,15 @@ void hints(ImDrawList* dl,ImVec2 size,const App& a,float margin){
         if(size.x>616)hint(a.travel.dragLook?"右键拖动":"鼠标","环视");
         return;
     }
+    if(a.camera.boat.active()){
+        if(size.x>1220)hint("M","地图");
+        if(size.x>1050)hint("P","切换视角");
+        if(size.x>920)hint("Shift","加速");
+        hint("E","靠岸");
+        hint("AD","转向");
+        hint("WS","划船");
+        return;
+    }
     if(size.x>830)hint("B","天气");
     if(size.x>1320&&!a.camera.fly)hint("J","查看猎装");
     if(size.x>1170)hint("M","地图");
@@ -84,16 +96,30 @@ void hints(ImDrawList* dl,ImVec2 size,const App& a,float margin){
     hint("WASD",a.camera.fly?"移动":"行走");
 }
 const char* street(const Camera& c,const World& w){
+    if(c.boat.active())return "行舟";
     if(!c.fly&&!c.tour)if(auto place=w.place(c.feet()))return place;
     return c.location();
 }
 void entranceHint(ImDrawList* dl,ImVec2 size,const Camera& c,const World& w){
     if(c.fly||c.tour||c.inspecting)return;
-    int i=w.nearbyDoor(c.feet());
-    if(i<0)return;
-    const Door& door=w.doors[i];
-    bool inWay=door.opening&&door.occupied(c.feet());
-    std::string title=std::string(door.label)+"    "+(inWay?"离开门槛后可关门":door.opening?"关门":"开门");
+    std::string title;
+    bool inWay=false;
+    int i=c.boat.active()?-1:w.nearbyDoor(c.feet());
+    if(i>=0){
+        const Door& door=w.doors[i];
+        inWay=door.opening&&door.occupied(c.feet());
+        title=std::string(door.label)+"    "+(inWay?"离开门槛后可关门":door.opening?"关门":"开门");
+    }else if(nearBell(c)){
+        title="栖霞塔    叩响铜钟";
+    }else if(int j=nearbyPier(c);j>=0){
+        auto& b=c.boat;
+        auto& pier=piers[j];
+        if(b.state==Canoe::Boarding||b.state==Canoe::Landing)return;
+        inWay=b.state==Canoe::Calling;
+        const char* action=b.active()?"靠岸":inWay?"小舟在途中":
+            glm::distance(b.center,pier.berth())<.01f?"登船":"唤船";
+        title=std::string(pier.name)+"    "+action;
+    }else return;
     float width=normal->CalcTextSizeA(17,1000,0,title.c_str()).x+(inWay?32:68);
     float x=floorf((size.x-width)*.5f),y=size.y-128;
     if(c.following()&&size.y<820)x+=floorf(size.x*.183f);
@@ -104,6 +130,45 @@ void entranceHint(ImDrawList* dl,ImVec2 size,const Camera& c,const World& w){
         label(dl,normal,17,{x+17,y+10},ink,"E",false);
     }
     label(dl,normal,17,{x+(inWay?16:48),y+10},cream,title.c_str(),false);
+}
+void pointer(ImDrawList* dl,const App& a){
+    const auto& pin=a.guide.pin;
+    const auto& c=a.camera;
+    if(!pin.title||c.tour||c.inspecting)return;
+    vec3 d=pin.point-c.feet();
+    float distance=std::sqrt(sq(d.x)+sq(d.z));
+    float bearing=atan2f(d.x,-d.z)-glm::radians(c.yaw);
+    char suffix[64];
+    std::snprintf(suffix,sizeof(suffix),"   %.0f 米",distance);
+    std::string name=std::string(pin.title)+suffix;
+    if(pin.level&&distance<8.f&&std::abs(d.y)>.93f)
+        name+=d.y>0?"   上方":"   下方";
+    float w=normal->CalcTextSizeA(16,1000,0,name.c_str()).x;
+    dl->AddRectFilled({28,127},{73+w,159},IM_COL32(16,34,39,204),6);
+    ImVec2 p{45,143};
+    auto offset=[&](float angle,float r){
+        return ImVec2(p.x+sinf(angle)*r,p.y-cosf(angle)*r);
+    };
+    if(distance<1.8f)diamond(dl,p,6,cyan);
+    else dl->AddTriangleFilled(offset(bearing,10),offset(bearing+2.38f,7),offset(bearing-2.38f,7),cyan);
+    label(dl,normal,16,{61,134},cream,name.c_str(),false);
+}
+void newEntry(ImDrawList* dl,const App& a){
+    const auto& guide=a.guide;
+    float t=a.time-guide.discoveredAt;
+    if(guide.newest<0||t<0.f||t>=3.65f||a.options.debug)return;
+    float enter=glm::smoothstep(0.f,.23f,t);
+    float alpha=enter*(1.f-glm::smoothstep(3.01f,3.65f,t));
+    auto fade=[&](ImU32 color){return (color&0xffffffu)|(ImU32((color>>24)*alpha+.5f)<<24);};
+    float x=28.f-8.f*(1.f-enter),y=guide.pin.title?168.f:127.f;
+    char text[124];
+    std::snprintf(text,sizeof(text),"漫游手记    %s    %d / %d",highlights[guide.newest].title,
+                  guide.count(),int(highlights.size()));
+    float width=normal->CalcTextSizeA(16.f,999,0,text).x;
+    dl->AddRectFilled({x,y},{x+width+46,y+34.f},fade(IM_COL32(18,39,42,226)),6.f);
+    diamond(dl,{x+16,y+17},5.1f,fade(cyan));
+    diamond(dl,{x+16,y+17},2.2f,fade(ink));
+    label(dl,normal,16,{x+30,y+9},fade(cream),text,false);
 }
 void hud(App& a,const World& w){
     ImDrawList* dl=GetBackgroundDrawList();
@@ -128,6 +193,8 @@ void hud(App& a,const World& w){
             label(dl,normal,15,{38,98},cream,text.c_str(),false);
         }
         if(!a.menu&&!a.recording){
+            pointer(dl,a);
+            newEntry(dl,a);
             if(a.travel.centerDot&&a.focused&&!a.camera.tour&&!a.camera.following()&&!a.options.debug){
                 ImVec2 center(size.x*.5f,size.y*.5f);
                 float radius=std::clamp(size.y*.0021f,1.55f,3.f);
@@ -251,57 +318,7 @@ void weatherPage(App& a){
     Checkbox("实时阴影",&a.options.shadow);
     SameLine(width*.5f);Checkbox("倒影",&a.options.reflection);
 }
-void townMap(App& a,const World& w,bool overlay=false){
-    auto dl=overlay?GetBackgroundDrawList():GetWindowDrawList();
-    float width=overlay?std::clamp(GetIO().DisplaySize.x*.238f,237.f,378.f):GetContentRegionAvail().x;
-    float scale=width/108,h=scale*46;
-    ImVec2 p=overlay?ImVec2(GetIO().DisplaySize.x-width-24,24):GetCursorScreenPos();
-    if(!overlay)Dummy({width,h});
-    dl->AddRectFilled(p,{p.x+width,p.y+h},IM_COL32(21,47,48,216),9);
-    dl->AddRect(p,{p.x+width,p.y+h},IM_COL32(225,208,162,168),9);
-    auto at=[&](float x,float z){return ImVec2(p.x+width*.5f-z*scale,p.y+h*.5f+x*scale);};
-    dl->AddRectFilled(at(-bank,51),at(bank,-51),IM_COL32(59,121,131,255));
-    for(auto& b:w.walls){
-        if(b.half.x<1||b.half.y<1||std::abs(b.center.x)>18)continue;
-        auto v=b.center;
-        auto half=std::abs(b.s)>.5f?ImVec2(b.half.y,b.half.x):ImVec2(b.half.x,b.half.y);
-        ImU32 paint=b.half.x<2?IM_COL32(73,144,137,255):IM_COL32(151,145,114,230);
-        dl->AddRectFilled(at(v.x-half.x,v.y+half.y),at(v.x+half.x,v.y-half.y),paint,2);
-    }
-    for(float z:bridges)dl->AddRectFilled(at(-5.66f,z+1.65f),at(5.66f,z-1.65f),IM_COL32(219,194,148,255),1);
-    for(auto& shelter:w.shelters){
-        auto& b=shelter.area;
-        auto v=b.center;
-        vec2 half=std::abs(b.s)>.5f?vec2(b.half.y,b.half.x):b.half;
-        dl->AddRectFilled(at(v.x-half.x,v.y+half.y),at(v.x+half.x,v.y-half.y),IM_COL32(168,116,83,235),2);
-    }
-    auto mark=[&](ImVec2 q,ImU32 color,const char* name){
-        diamond(dl,q,6,ink);diamond(dl,q,4.35f,color);
-        if(!overlay&&IsMouseHoveringRect({q.x-7,q.y-7},{q.x+7,q.y+7}))SetTooltip("%s",name);
-    };
-    for(const auto& d:w.doors)mark(at(d.sill.x,d.sill.z),gold,d.label);
-    for(const auto& platform:w.decks){
-        auto v=platform.area.center;
-        if(std::abs(platform.height-lane-.24f)<.001f)mark(at(v.x,v.y),cyan,platform.label);
-        if(std::abs(v.y)>48.f&&std::abs(v.x)<.1f){
-            float edge=std::copysign(50.f,v.y);
-            auto stair=[&](float x){dl->AddLine(at(x,.846f*edge),at(x,.972f*edge),cream,3);};
-            stair(-5.4f);stair(5.4f);
-            dl->AddLine(at(-5.4f,v.y),at(5.4f,v.y),cream,3);
-            mark(at(v.x,v.y),IM_COL32(250,126,96,255),platform.label);
-        }
-    }
-    for(int i:{0,3,5}){
-        auto q=at(-14,views[i].eye.z);
-        label(dl,normal,13,{q.x-19,q.y-7},soft,views[i].name);
-    }
-    vec3 v=a.camera.eye;
-    float theta=glm::radians(a.camera.yaw);
-    auto pt=at(glm::clamp(v.x,-20.f,20.f),glm::clamp(v.z,-51.f,51.f));
-    auto offset=[&](float a,float r){return ImVec2(pt.x+cosf(a)*r,pt.y+sinf(a)*r);};
-    dl->AddCircleFilled(pt,9,IM_COL32(25,39,48,195),24);
-    dl->AddTriangleFilled(offset(theta,10),offset(theta+2.4f,7),offset(theta-2.4f,7),gold);
-}
+#include "town_map.inl"
 void journeyPage(App& a,const World& w){
     float width=GetContentRegionAvail().x;
     section("行走视角     P");
@@ -318,7 +335,7 @@ void journeyPage(App& a,const World& w){
     Checkbox("按住右键转向",&a.travel.dragLook);
     SameLine(width*.57f);Checkbox("中心点",&a.travel.centerDot);
     if(!a.camera.following())Checkbox("第一人称显示身体和影子",&a.options.firstBody);
-    if(!a.camera.fly){
+    if(!a.camera.fly&&!a.camera.boat.active()){
         if(Button(a.camera.inspecting?"返回行走    J":"查看猎装    J",{column(width,2),32})){
             a.camera.inspect();a.menu=false;
         }
@@ -338,10 +355,11 @@ void journeyPage(App& a,const World& w){
         diamond(GetWindowDrawList(),{p.x+5,p.y+10},4.f,color);
         Dummy({13,17});SameLine(0,4);TextUnformatted(name);
     };
-    key(gold,"可入店");SameLine(width*.31f);
-    key(cyan,"凉亭");SameLine(width*.56f);
-    key(IM_COL32(250,126,96,255),"戏台与望河台");
-    TextDisabled("靠近按 E 开关门，进店左转上楼看河景");
+    key(gold,"门");SameLine(width*.19f);
+    key(IM_COL32(134,221,251,255),"河埠");SameLine(width*.42f);
+    key(cyan,"游览点");SameLine(width*.69f);
+    key(IM_COL32(250,150,108,255),"楼台");
+    guidebook(a);
     section("移步换景");
     for(int i=0;i<int(views.size());i++){
         if(i%3)SameLine();
@@ -355,6 +373,8 @@ void journeyPage(App& a,const World& w){
     if(choice(a.camera.fly?"落地步行":"自由飞行",false,column(width,2)))a.camera.toggleFlight(w);
     if(Button("保存纯画面    F12",{-1,34}))a.save=true;
     section("操作");
+    TextUnformatted("E  开关门 / 唤船 / 上下船 / 敲钟");
+    TextUnformatted("划船    W / S  前进后退    A / D  转向");
     TextUnformatted("WASD  移动     Shift  快走     方向键  转向");
     TextUnformatted("F  步行 / 飞行     Q / E  降低 / 升高");
     TextUnformatted("C  自动游览     V  下一景     R  回到长街");
@@ -451,6 +471,12 @@ void setupUI(GLFWwindow* window){
     auto& io=GetIO();io.IniFilename=nullptr;
     ImFontGlyphRangesBuilder ranges;
     ranges.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+    constexpr auto places="栖霞塔醉月阁登塔道一二三四五六层行舟浣花埠乌篷桃听雨东南西北山茶径观澜亭听泉桥穿堂后门香绣连廊松风兰桂花酿晒台桃源记楼花架堂竹里巷锦绣居织户酒坊云舟阁书斋松月棋室风荷扇暖香家宴听琴舍";
+    ranges.AddText(places);
+    ranges.AddText("游览点楼台漫游手记单击地图标记位置右键清除");
+    ranges.AddText("叩响铜钟正在驶来可先岸上走靠近河沿石阶平行再按登船唤小舟途中划敲前进退坐标方向高低清除路过点亮信息地图单击右键自由埠头渡口宅院手记发现寻访本次游览足迹标记前厅到过取消目的地跟随所选任意位置入口连廊桥下泛舟下方西岭");
+    for(auto& site:highlights){ranges.AddText(site.title);ranges.AddText(site.way);}
+    for(auto& pier:piers)ranges.AddText(pier.name);
     ranges.AddText("醉月楼戏台云水居望河台听涛亭栖霞亭桂花酿酒楼锦绣坊绣楼木梯观景阳台后巷打开店门请先离开门槛，再关门后可入靠近按进左右转上凉亭看");
     ranges.AddText("曝光、，移动加速滚轮变焦允许权限降低天气全屏换季高度显示状态");
     ranges.AddText("第一三人称跟随距离鼠标环视调轮廓线笔锋淡彩设色色阶强度墨浓明暗过渡湿晕染空间层次触");
@@ -469,6 +495,7 @@ void setupUI(GLFWwindow* window){
     if(!normal)normal=io.Fonts->AddFontDefault();
     script=normal;digits=normal;
     ImFontGlyphRangesBuilder brush;
+    brush.AddText(places);
     brush.AddText("醉月楼戏台云水居望河台听涛亭栖霞亭桂花酿酒楼锦绣坊绣楼木梯观景阳台后巷");
     brush.AddText("枕河·四时听雨桥灯市长街水上看望月乌篷埠风荷廊云泛舟竹里巷南渡口栖霞塔园浣花洞门");
     brush.AddRanges(io.Fonts->GetGlyphRangesDefault());

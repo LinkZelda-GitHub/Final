@@ -40,7 +40,7 @@ void main(){
         vec3 drizzle=mix(vec3(.55,.74,.95),vec3(.816,.915,.96),daylight);
         tint=vec4(drizzle,strength*(.175+.173*rain)*(.5+.5*seed.y));
         if(style==0){
-            float lamp=textureLod(irradiance,(p+vec3(29,1,56))/vec3(58,14,112),0.).r;
+            float lamp=textureLod(irradiance,probeUV(p),0.).r;
             tint.rgb=mix(vec3(.105,.154,.198),vec3(.72,.78,.85),daylight)
                      +vec3(.66,.31,.081)*lampPower*lamp;
             tint.a*=.57;
@@ -90,11 +90,11 @@ void main(){
     // Falling petals and summer fireflies can drift below an outdoor canopy.
     // Cull them in covered, enclosed rooms on both storeys. Sample the final
     // firefly position, since its low flight differs from the particle seed.
-    if(weather==1&&type!=4&&tint.a>.001&&abs(p.x)>6.65&&p.y<10.){
+    if(weather==1&&type!=4&&tint.a>.001&&((abs(p.x)>6.65&&p.y<10.)||abs(p.z)>50.)){
         float cover=smoothstep(.04,.35,topAt(p.xz)-p.y);
-        vec3 uvw=(p.xzy+vec3(29.,56.,1.))/vec3(58.,112.,14.);
+        vec3 uvw=probeUV(p).xzy;
         float skyFraction=textureLod(skyTransfer,uvw,0.).w;
-        vec2 room=textureLod(groundMap,p.xz/vec2(51.2,102.4)+.5,0.).ba;
+        vec2 room=textureLod(groundMap,p.xz/vec2(70.4,134.4)+.5,0.).ba;
         float indoors=smoothstep(.05,.41,room.x)*smoothstep(-.04,.14,14.*room.y-p.y);
         float screened=cover*(1.-smoothstep(.12,.318,skyFraction));
         tint.a*=1.-max(indoors,screened);

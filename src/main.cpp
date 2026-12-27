@@ -2,6 +2,8 @@
 #include "controls.hpp"
 #include "exploration.hpp"
 #include "movement.hpp"
+#include "journey.hpp"
+#include "bell.hpp"
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -37,11 +39,12 @@ struct Args {
     float altitude=0;
     bool facing=false,inspect=false;
     float heading=0,walkSeconds=0,floorHint=lane;
-    bool openDoors=false;
+    bool openDoors=false,sailing=false,powerStroke=false;
+    float cycle=0.f,bellAge=-1.f;
     glm::vec4 pose{};
     bool smoke=false,showUI=false,benchmark=false,route=false,hidden=false;
-    bool profile=false,travelerFilm=false,paintingFilm=false,exploreFilm=false,movementFilm=false;
-    std::string path,model;
+    bool profile=false,travelerFilm=false,paintingFilm=false,exploreFilm=false,movementFilm=false,journeyFilm=false;
+    std::string path,model,gallery;
 };
 int number(const char* s,int lo,int hi){
     int value=std::stoi(s);
@@ -64,13 +67,15 @@ Args arguments(int argc,char** argv,App& app){
             if(++i>=argc)throw std::runtime_error("Missing argument after "+arg);
             return argv[i];};
         if(arg=="--shot"){a.path=fs::absolute(next()).string();a.hidden=true;}
+        else if(arg=="--gallery"){a.gallery=fs::absolute(next()).string();a.hidden=true;a.showUI=true;}
         else if(arg=="--stream"){a.hidden=true;a.filmRate=number(next(),1,120);}
         else if(arg=="--traveler")a.travelerFilm=true;
         else if(arg=="--painting")a.paintingFilm=true;
         else if(arg=="--explore")a.exploreFilm=true;
         else if(arg=="--motion")a.movementFilm=true;
+        else if(arg=="--journey")a.journeyFilm=true;
         else if(arg=="--detail"){
-            app.options.detailHeight=glm::clamp(decimal(next()),.1f,1.85f);
+            app.options.detailHeight=glm::clamp(decimal(next()),.1f,1.85f)*travelerScale;
             app.options.detailDistance=glm::clamp(decimal(next()),.42f,5.2f);
         }
         else if(arg=="--smoke"){a.smoke=true;a.hidden=true;a.w=640;a.h=360;}
@@ -90,7 +95,10 @@ Args arguments(int argc,char** argv,App& app){
         else if(arg=="--view")a.view=number(next(),1,int(views.size()))-1;
         else if(arg=="--floor")a.floorHint=decimal(next());
         else if(arg=="--open-doors")a.openDoors=true;
-        else if(arg=="--walk"||arg=="--eye"){
+        else if(arg=="--ring")a.bellAge=glm::clamp(decimal(next()),0.f,9.f);
+        else if(arg=="--stroke"){a.cycle=decimal(next());a.powerStroke=true;}
+        else if(arg=="--walk"||arg=="--eye"||arg=="--canoe"){
+            a.sailing=arg=="--canoe";
             a.airborne=arg=="--eye";
             a.pose.x=decimal(next());
             if(a.airborne)a.altitude=decimal(next());
@@ -116,6 +124,10 @@ Args arguments(int argc,char** argv,App& app){
         else if(arg=="--tour"){app.camera.tour=true;app.camera.tourTime=decimal(next());}
         else if(arg=="--ui")a.showUI=true;
         else if(arg=="--map")a.showUI=app.minimap=true;
+        else if(arg=="--pin"){
+            a.showUI=true;
+            app.guide.set(highlights[number(next(),1,int(highlights.size()))-1]);
+        }
         else if(arg=="--page"){a.showUI=app.menu=true;app.page=number(next(),0,3);}
         else if(arg=="--panel")a.showUI=app.menu=true;
         else if(arg=="--model")a.model=fs::absolute(next()).string();
@@ -126,12 +138,17 @@ Args arguments(int argc,char** argv,App& app){
         else if(arg=="--paused")app.clock.running=false;
         else throw std::runtime_error("Unknown option "+arg);
     }
+    if(!a.gallery.empty()&&(!a.path.empty()||a.filmRate||a.smoke||a.benchmark))
+        throw std::runtime_error("--gallery needs still-camera settings on standard input");
     if(mist>=0)app.options.air.mist=app.options.air.mistTarget=mist;
-    int selected=int(a.travelerFilm)+int(a.paintingFilm)+int(a.exploreFilm)+int(a.movementFilm);
-    bool walk=a.exploreFilm||a.movementFilm;
+    if(a.bellAge>=0)app.options.bellStrike=app.time-a.bellAge;
+    if(a.powerStroke&&!a.sailing)throw std::runtime_error("--stroke requires --canoe");
+    if(a.sailing&&(a.inspect||a.walkSeconds>0))throw std::runtime_error("Cannot walk or inspect equipment in --canoe");
+    int selected=int(a.travelerFilm)+int(a.paintingFilm)+int(a.exploreFilm)+int(a.movementFilm)+int(a.journeyFilm);
+    bool walk=a.exploreFilm||a.movementFilm||a.journeyFilm;
     if(selected&&!a.filmRate&&!(walk&&a.benchmark))
-        throw std::runtime_error("Use --stream FPS, or --benchmark N for --explore and --motion");
-    if(walk&&a.route)throw std::runtime_error("Choose one of --explore, --motion and --route");
+        throw std::runtime_error("Use --stream FPS, or --benchmark N for --explore, --motion and --journey");
+    if(walk&&a.route)throw std::runtime_error("Choose one of --explore, --motion, --journey and --route");
     if(selected>1)throw std::runtime_error("Choose one film per stream");
     if(app.options.detailDistance>0&&(a.path.empty()||!app.camera.thirdPerson))
         throw std::runtime_error("--detail needs --shot PATH --third");
@@ -144,6 +161,29 @@ Args arguments(int argc,char** argv,App& app){
     if(tour){app.camera.tour=true;app.camera.cruise(0);}
     app.options.air.drift=app.options.air.direction()*app.options.air.speed()*app.time;
     return a;
+}
+void placePlayer(const Args& a,App& app,World& world){
+    if(a.openDoors)for(auto& d:world.doors){d.opening=true;d.progress=1.f;}
+    if(a.customPosition){
+        app.camera.eye=a.airborne?vec3(a.pose.x,a.altitude,a.pose.y):
+            world.landing(glm::vec2(a.pose),a.floorHint)+up(eyeHeight);
+        app.camera.bodyYaw=app.camera.yaw=a.pose.z;
+        app.camera.pitch=glm::clamp(a.pose.w,-pitchLimit,pitchLimit);
+        app.camera.fly=a.airborne;app.camera.tour=false;
+    }
+    if(a.facing)app.camera.bodyYaw=a.heading;
+    if(a.sailing){
+        auto& c=app.camera;
+        auto& b=c.boat;
+        b.center=vec2(a.pose);
+        b.yaw=c.bodyYaw;
+        if(!navigable(world,b.center,b.yaw))throw std::runtime_error("Canoe is outside navigable water");
+        b.state=Canoe::Paddling;
+        b.weight=1.f;
+        if(a.powerStroke){b.cycle=a.cycle;b.speed=2.72f;b.drive=1.f;}
+        c.eye={b.center.x,1.068f,b.center.y};
+    }
+    if(a.inspect)app.camera.inspect();
 }
 void locate(const char* path){
     fs::path dir=fs::absolute(path).parent_path();
@@ -340,8 +380,8 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,Worl
         renderer.draw(app.camera,app.clock,app.options,app.time,width,height);
         if(a.showUI)drawUI(app,w,renderer.triangles());
     };
-    auto path=a.movementFilm?movementReel:a.exploreFilm?explorationReel:nullptr;
-    int pathSeconds=a.movementFilm?movementSeconds:explorationSeconds;
+    auto path=a.journeyFilm?journeyReel:a.movementFilm?movementReel:a.exploreFilm?explorationReel:nullptr;
+    int pathSeconds=a.journeyFilm?journeySeconds:a.movementFilm?movementSeconds:explorationSeconds;
     if(a.filmRate){
         app.travel.centerDot=false;
 #ifdef _WIN32
@@ -361,7 +401,7 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,Worl
             float delta=path?path(app,w,t,dt):sequence(app,w,t,dt);
             if(delta>.14f)
                 throw std::runtime_error("Blocked path at "+std::to_string(t));
-            if(!a.movementFilm)app.hud=t<37.f||t>=44.f;
+            if(!a.movementFilm&&!a.journeyFilm)app.hud=t<37.f||t>=44.f;
             frame();
             glReadPixels(0,0,width,height,GL_RGB,GL_UNSIGNED_BYTE,rgb.data());
             checkGL();
@@ -578,6 +618,38 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,Worl
     if(!a.path.empty())Renderer::capture(a.path,width,height);
     std::cout<<width<<"x"<<height<<" main triangles "<<renderer.triangles()<<"\n";
 }
+// A line contains a gallery key followed by the usual still-camera flags.
+// Reuse the context, font atlas and static scene. Explicit cuts reset the
+// camera, pose, footsteps, shadows and temporal history between pictures.
+void gallery(GLFWwindow* window,const Args& a,Renderer& renderer,World& world){
+    fs::create_directories(a.gallery);
+    std::string line;
+    unsigned cut=0;
+    while(std::getline(std::cin,line)){
+        std::istringstream flags(line);
+        std::string name,word;
+        if(!(flags>>name)||name[0]=='#')continue;
+        if(name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+           !=std::string::npos)throw std::runtime_error("Invalid gallery key "+name);
+        auto file=(fs::path(a.gallery)/(name+".png")).string();
+        std::vector<std::string> words{"Zhenhe","--shot",file,"--size",std::to_string(a.w),std::to_string(a.h)};
+        while(flags>>word)words.push_back(word);
+        std::vector<char*> args;
+        for(auto& value:words)args.push_back(value.data());
+        App view;
+        auto shot=arguments(int(args.size()),args.data(),view);
+        if(!shot.gallery.empty()||shot.path!=file||shot.w!=a.w||shot.h!=a.h||
+           !shot.model.empty()||shot.filmRate||shot.benchmark||shot.smoke)
+            throw std::runtime_error("Expected fixed-size still options for "+name);
+        for(auto& door:world.doors){door.opening=false;door.progress=0;}
+        placePlayer(shot,view,world);
+        view.camera.relocation=++cut;
+        std::cout<<name<<"  "<<std::flush;
+        glfwPollEvents();
+        offscreen(window,shot,view,renderer,world);
+    }
+    if(!cut)throw std::runtime_error("No gallery frames specified");
+}
 void run(GLFWwindow* window,App& app,Renderer& renderer,World& world){
     Controls controls;
     controls.attach(window);
@@ -600,8 +672,10 @@ void run(GLFWwindow* window,App& app,Renderer& renderer,World& world){
         }
         renderer.draw(app.camera,app.clock,app.options,app.time,width,height);
         drawUI(app,world,renderer.triangles());
-        glFinish();checkGL();
     }
+    // Synthesize the impact once while the driver finishes those draws.
+    prepareBell();
+    glFinish();checkGL();
     controls.show(window,app);
     glfwSwapBuffers(window);
     glfwSwapInterval(1);
@@ -675,21 +749,13 @@ int main(int argc,char** argv){
         std::cerr<<"OpenGL "<<glGetString(GL_VERSION)<<" / "<<glGetString(GL_RENDERER)<<"\n";
         {
             World world;world.build(a.model);
-            if(a.openDoors)for(auto& d:world.doors){d.opening=true;d.progress=1.f;}
-            if(a.customPosition){
-                app.camera.eye=a.airborne?vec3(a.pose.x,a.altitude,a.pose.y):
-                    world.landing(glm::vec2(a.pose),a.floorHint)+up(eyeHeight);
-                app.camera.bodyYaw=app.camera.yaw=a.pose.z;
-                app.camera.pitch=glm::clamp(a.pose.w,-pitchLimit,pitchLimit);
-                app.camera.fly=a.airborne;app.camera.tour=false;
-            }
-            if(a.facing)app.camera.bodyYaw=a.heading;
-            if(a.inspect)app.camera.inspect();
+            placePlayer(a,app,world);
             Renderer renderer(world);checkGL();
             if(a.hidden){
-                if(a.filmRate)a.showUI=!a.travelerFilm&&!a.paintingFilm&&!a.exploreFilm&&!a.movementFilm;
+                if(a.filmRate)a.showUI=!a.travelerFilm&&!a.paintingFilm&&!a.exploreFilm&&!a.movementFilm&&!a.journeyFilm;
                 if(a.showUI)setupUI(window);
-                offscreen(window,a,app,renderer,world);
+                if(a.gallery.empty())offscreen(window,a,app,renderer,world);
+                else gallery(window,a,renderer,world);
                 if(a.showUI)shutdownUI();
             }else run(window,app,renderer,world);
         }

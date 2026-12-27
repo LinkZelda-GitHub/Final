@@ -39,24 +39,24 @@ void main(){
     worldPos=p;
 #ifdef TRAVELER
     vec3 earlier=lastPosition;
-    if(viewParams.w>.5)earlier.xz+=priorLean.xy*viewLean(earlier.y-priorLean.z,priorSleeves,priorLean.w);
+    if(viewParams.w>.5&&stroke.y<.001)earlier.xz+=priorLean.xy*ACTOR_SCALE*viewLean((earlier.y-priorLean.z)/ACTOR_SCALE,priorSleeves,priorLean.w);
     priorClip=priorCamera*vec4(earlier,1.);
 #endif
-    if(passID==0&&viewParams.w>.5){
+    if(passID==0&&viewParams.w>.5&&stroke.y<.001){
         // The stable walking anchor is over the feet. Set the shoulders
         // back relative to the eyes for the near view only. Both sole
         // contacts and all world-space shadows stay at the true pose.
         vec2 right=normalize(invVP[0].xz);
-        float h=p.y-playerInfo.y;
+        float h=(p.y-playerInfo.y)/ACTOR_SCALE;
         // The greaves sit ahead of the knees. Let the lower leg recede
         // gradually above the ankle so a downward glance can see the toe cap.
-        float lean=viewLean(h,viewParams.xy,eyeFit.y);
+        float lean=ACTOR_SCALE*viewLean(h,viewParams.xy,eyeFit.y);
         p.xz+=vec2(-right.y,right.x)*lean;
         // Keep the near-view garment inside the available space. Contract
         // along the optical ray to retain the outline and perspective of the
         // shoulder armour. No bias or override of the depth test is needed.
         vec3 rayToCloth=p-eye;
-        float radius=max(.001,length(rayToCloth.xz));
+        float radius=max(.001,length(rayToCloth.xz)/ACTOR_SCALE);
         // A strictly increasing distance map preserves layer order. A hard
         // clamp to the cylinder would flatten every sleeve onto one depth.
         float pad=min(.44*eyeFit.x,1.-eyeFit.x);

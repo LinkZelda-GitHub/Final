@@ -8,6 +8,7 @@ parser.add_argument("--exe", type=Path, default=Path("build/Zhenhe.exe"))
 parser.add_argument("--out", type=Path)
 reels = parser.add_mutually_exclusive_group()
 reels.add_argument("--traveler", action="store_true", help="Record the close-up character and gait study")
+reels.add_argument("--journey", action="store_true", help="Cross the town by lane, tea trail, canoe and tower stair")
 reels.add_argument("--motion", action="store_true", help="Watch turns, rail clearance and stair footfalls")
 reels.add_argument("--explore", action="store_true", help="Walk up to the balcony and onto the stage")
 reels.add_argument("--painting", action="store_true", help="Record the ink and oil painting study")
@@ -15,7 +16,7 @@ parser.add_argument("--width", type=int, default=1920)
 parser.add_argument("--height", type=int, default=1080)
 parser.add_argument("--fps", type=int, default=60)
 args = parser.parse_args()
-films = {"motion": "Movement", "explore": "Exploration", "painting": "Painting", "traveler": "Traveler"}
+films = {"journey": "Journey", "motion": "Movement", "explore": "Exploration", "painting": "Painting", "traveler": "Traveler"}
 selected = next((key for key in films if getattr(args, key)), None)
 if args.out is None:
     film = films.get(selected, "Zhenhe")

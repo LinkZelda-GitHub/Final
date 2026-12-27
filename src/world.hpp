@@ -34,7 +34,7 @@ enum Surface { Solid, Plaster, Wood, Tile, Paving, Bricks, Window, Lantern, Leav
     ActorCloth=29, ActorSkin=30, ActorHair=31, ActorLeather=32,
     ActorPlate=33, ActorBoot=34, ActorFur=35, ActorBone=36,
     ArtGlass=40, BlueBrick=41, Metal=42, SilkFringe=43, Porcelain=44, Peel=45, Wicker=46,
-    Canopy=47, Tablet=48 };
+    Canopy=47, Tablet=48, Spring=49, Crag=50, Hillside=51 };
 enum Shape { Box, Rod, Ball, Shade, Crown, Sprigs, Tuft, Fruit, BambooSpray, FlowerHead, ShapeCount };
 
 struct Vertex {
@@ -109,6 +109,33 @@ struct Light {
     vec3 hook{};
 };
 
+// The geometry is fixed after construction. Query a little farther than the
+// reach of a shoe or sleeve, so the same grid supports the camera anchor,
+// navigation, ground contacts and limb constraints. Store indices instead of
+// pointers to allow copying a world or appending objects in test scenes.
+template<class T> struct Neighbors {
+    const std::vector<T>& all;
+    const std::vector<unsigned>* indices;
+    struct Iterator {
+        const Neighbors& list;
+        size_t i;
+        const T& operator*() const {return list.all[list.indices?(*list.indices)[i]:i];}
+        void operator++(){++i;}
+        bool operator!=(const Iterator& b) const {return i!=b.i;}
+    };
+    Iterator begin() const {return {*this,0};}
+    Iterator end() const {return {*this,indices?indices->size():all.size()};}
+};
+struct WalkGrid {
+    static constexpr int columns=20,rows=48;
+    static int col(float x){return glm::clamp(int(floorf(x/3))+columns/2,0,columns-1);}
+    static int row(float z){return glm::clamp(int(floorf(z/3))+rows/2,0,rows-1);}
+    struct Cell {std::vector<unsigned> walls,barriers,decks,steps;};
+    std::vector<Cell> cells;
+    size_t nWalls=0,nBarriers=0,nDecks=0,nSteps=0;
+    const Cell& at(vec2 p) const {return cells[row(p.y)*columns+col(p.x)];}
+};
+
 struct World {
     std::map<std::pair<int,int>,Block> blocks;
     std::array<Mesh,ShapeCount> shapes;
@@ -119,6 +146,20 @@ struct World {
     std::vector<Barrier> barriers;
     std::vector<StairRun> steps;
     std::vector<Door> doors;
+    WalkGrid grid;
+    void indexPaths();
+    Neighbors<Obstacle> nearWalls(vec2 p) const {
+        return {walls,!grid.cells.empty()&&grid.nWalls==walls.size()?&grid.at(p).walls:nullptr};
+    }
+    Neighbors<Barrier> nearBarriers(vec2 p) const {
+        return {barriers,!grid.cells.empty()&&grid.nBarriers==barriers.size()?&grid.at(p).barriers:nullptr};
+    }
+    Neighbors<StairRun> nearSteps(vec2 p) const {
+        return {steps,!grid.cells.empty()&&grid.nSteps==steps.size()?&grid.at(p).steps:nullptr};
+    }
+    Neighbors<Deck> nearDecks(vec2 p) const {
+        return {decks,!grid.cells.empty()&&grid.nDecks==decks.size()?&grid.at(p).decks:nullptr};
+    }
     std::mt19937 gen{928105};
     int motion=0;
     vec3 hook{};
@@ -138,7 +179,7 @@ struct World {
     void sign(vec3 p,vec2 size,int id,vec3 col,float angle=0);
     void roof(vec3 base,float halfWidth,float halfDepth,float height,float hip,float curl);
     void house(vec3 front,float width,float depth,float angle,int style,bool rear=false);
-    void pagoda(vec3 base,int floors,float scale,bool pavilion=false);
+    void pavilion(vec3 origin);
     void bridge(float z);
     void boat(vec3 pos,float angle,bool covered);
     void parasol(vec3 p,float r,int style);
@@ -194,11 +235,37 @@ struct View {
 };
 extern const std::array<View,9> views;
 constexpr int startView=1;
-constexpr float eyeHeight=1.82f;
+// The skeleton, walking eye and contacts share one scale. Street and stair
+// geometry remain measured in metres, including the height of a riser.
+constexpr float travelerScale=.88f;
+constexpr float eyeHeight=1.82f*travelerScale;
+constexpr float walkHeight=1.97f*travelerScale;
+constexpr float shoulderRadius=.248f*travelerScale, shinRadius=.205f*travelerScale;
 constexpr float defaultFov=74.f, minFov=55.f, maxFov=82.f;
 constexpr float followDefault=3.10f,followMin=1.8f,followMax=5.2f;
 constexpr float pitchLimit=82.f;
 constexpr float portraitDefault=1.79f,portraitMin=.99f,portraitMax=4.29f;
+// The canoe belongs to the player even while tied up. Keep the steering
+// heading independent from the mouse, just as we do when walking.
+struct Canoe {
+    enum State { Moored, Boarding, Paddling, Landing, Calling };
+    State state=Moored;
+    vec2 center{1.767f,32.f},origin{},target{1.767f,32.f};
+    float yaw=0,beginYaw=0,endYaw=0,turnRate=0,speed=0;
+    float beginBody=0,drive=0,cycle=0,weight=0,transition=0;
+    float pushOff=1.f,bankSide=0.f;
+    vec3 pier{};
+    int destination=6;
+    bool active() const {return state!=Moored&&state!=Calling;}
+    bool seated() const {return weight>.001f;}
+    void leave(){
+        if(!active())return;
+        state=Moored;center=target;yaw=0;
+        weight=drive=speed=turnRate=bankSide=0;
+        pushOff=1.f;
+    }
+    vec2 forward() const {return {sinf(glm::radians(yaw)),-cosf(glm::radians(yaw))};}
+};
 struct Camera {
     // The walking eye always belongs to the player. The render camera is derived
     // from this anchor, never used for collision, navigation or map coordinates.
@@ -209,6 +276,7 @@ struct Camera {
     bool inspecting=false;
     float inspectYaw=0,inspectPitch=0,inspectDistance=portraitDefault;
     bool fly=false,tour=false;
+    Canoe boat;
     unsigned relocation=0; // Explicit cuts can return to a spot only a single step away.
     vec3 forward() const;
     vec3 feet()const{return eye-up(eyeHeight);}
@@ -255,6 +323,7 @@ struct Options {
     // Offscreen detail framing. Zero leaves the interactive lens untouched.
     float detailHeight=0.f,detailDistance=0.f;
     float skyFill=1.f,aperture=0.f,focus=3.1f;
+    float bellStrike=-50.f;
     bool temporal=true;
     bool firstBody=true;
     bool shadow=true, reflection=true, particles=true, outline=false, ao=true;

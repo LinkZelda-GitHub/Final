@@ -31,7 +31,7 @@ struct Landmarks {
     Landmarks(const Mesh& m,vec3 origin){
         for(size_t i=0;i<m.v.size();i++){
             const auto& v=m.v[i];
-            vec3 p=v.p-origin;
+            vec3 p=(v.p-origin)/travelerScale;
             int side=p.x>0?1:0;
             if(p.y<.040f)shoe[side].push_back(i);
             if(int(v.tint.w)==ActorSkin&&p.y<.87f)hand[side].push_back(i);
@@ -44,7 +44,7 @@ struct Landmarks {
         for(int i=0;i<2;i++)require(!shoe[i].empty()&&!hand[i].empty(),"incomplete limbs");
         for(const auto& sleeve:elbow)require(!sleeve.empty(),"missing elbow marker");
         float tall=m.v[crown].p.y-origin.y;
-        require(tall>1.60f&&tall<1.95f,"unexpected adult height");
+        require(tall>1.53f&&tall<1.70f,"unexpected adult height");
     }
     float low(const Mesh& m,int i)const{
         float minimum=100;
@@ -182,7 +182,7 @@ void checkWeightShift(Traveler& actor,const Landmarks& marks){
         size_t marker=m.v.size();
         for(size_t i=0;i<m.v.size();i++){
             if(int(m.v[i].tint.w)!=ActorCloth)continue;
-            float d=glm::distance(m.v[i].p,start+target);
+            float d=glm::distance(m.v[i].p,start+target*travelerScale);
             if(d<best){best=d;marker=i;}
         }
         require(marker<m.v.size(),"missing gait reference point");
@@ -212,7 +212,7 @@ void checkWeightShift(Traveler& actor,const Landmarks& marks){
             require(hips>.01f&&shoulders>.01f&&counter>.59f*std::sqrt(hips*shoulders),
                     "shoulders and hips do not counter-rotate");
         if(speed<.5f&&speed>0)require(high-low<.025f,"exaggerated weight shift at low speed");
-        if(speed>3.f)require(palm>1.01f,"running hand never comes up past the belt");
+        if(speed>3.f)require(palm>1.01f*travelerScale,"running hand never comes up past the belt");
         return step;
     };
     float slow=measure(.38f),brisk=measure(2.15f),back=measure(-2.15f);
@@ -384,6 +384,60 @@ void checkSteps(Traveler& actor,const Landmarks& marks){
     }
     actor.setWorld(nullptr);
 }
+// Use actual post-collision deltas, including the last partial step on
+// approach and the turn onto the tangent of a wall. Inspect the animated
+// leather, toes, knee guards and hanging thigh plates, not just the ankles.
+void checkCloseQuarters(Traveler& actor){
+    const auto skin=actor.skinVertices();
+    std::vector<size_t> legs;
+    auto lower=[](int joint){return (joint>=3&&joint<=8)||joint==20||joint==21;};
+    for(size_t j=0;j<skin.size();j++){
+        auto v=skin[j].weights;
+        if(lower(int(v.x))||lower(int(v.y)))legs.push_back(j);
+    }
+    require(legs.size()>1000,"missing leg skin");
+    const auto& mesh=actor.mesh();
+    struct Approach {float speed,slide,yaw;int fps;bool first;};
+    const Approach paths[]={{2.15f,0,0,60,false},{3.7f,-.52f,.67f,24,false},
+                            {5.84f,-.81f,-.44f,120,true},{1.24f,0,-.6f,45,true}};
+    for(float h:{.14f,.76f,2.f})for(auto path:paths){
+        World room;
+        Frame local(room,start,path.yaw);
+        room.barrier({0,.5f*h,-.09f},{4,h,.18f});
+        room.barrier({-1.05f,.5f*h,1},{.18f,h,2.36f});
+        auto inverse=glm::transpose(glm::mat3(room.frame));
+        Camera camera;
+        camera.eye=room.pos({.52f,eyeHeight,1.55f});
+        camera.bodyYaw=camera.yaw=glm::degrees(-path.yaw);
+        actor.setWorld(&room);
+        actor.reset(camera.feet(),camera.yaw);
+        float dt=1.f/path.fps;
+        float duration=(path.slide?3.68f:1.62f)/path.speed;
+        for(int i=0;i*dt<duration+.95f;i++){
+            auto before=actor.boots();
+            camera.move(room,{path.slide,0,1},dt*path.speed);
+            actor.update(camera.feet(),path.first?camera.yaw:camera.bodyYaw,dt,path.first);
+            for(auto j:legs){
+                vec3 q=inverse*(mesh.v[j].p-start);
+                require(q.y>=h||std::min(q.z,q.x+.96f)>=0.f,"leg passed through a solid");
+            }
+            auto boots=actor.boots();
+            for(int foot=0;foot<2;foot++){
+                require(glm::distance(boots[foot].center,before[foot].center)<dt*(3.3f*path.speed+1.4f),
+                        "foot snapped near obstacle");
+                if(i*dt<duration+.58f)continue;
+                require(boots[foot].planted&&boots[foot].clearance<.008f,
+                        "boot kept kicking after reaching wall");
+                require(glm::distance(before[foot].center,boots[foot].center)<.0002f,
+                        "boot drift while pushing against wall");
+            }
+        }
+        vec3 end=inverse*(camera.feet()-start);
+        require(end.z<.232f&&(!path.slide||end.x<-.724f),"close approach did not reach wall");
+    }
+    actor.setWorld(nullptr);
+}
+
 void checkShortCuts(Traveler& actor,const Landmarks& marks){
     // Returning to the starting view can move less than a metre, yet it
     // must not pull the old stride and torso momentum into the new view.
@@ -496,7 +550,7 @@ void checkWalkingEye(Traveler& actor,const Landmarks& marks){
     for(int i=0;i<count;i++){
         visible[mesh.idx[i]]=true;
         const auto& v=mesh.v[mesh.idx[i]];
-        require(int(v.tint.w)!=ActorHair&&v.p.y<start.y+1.63f,"head in first-person mesh");
+        require(int(v.tint.w)!=ActorHair&&v.p.y<start.y+1.63f*travelerScale,"head in first-person mesh");
     }
     for(const auto& boot:marks.shoe)
         for(auto i:boot)require(visible[i],"boot omitted from first-person mesh");
@@ -583,6 +637,7 @@ int main(){
         checkGrade(actor,marks,27,6,-6,2.15f);
         checkGrade(actor,marks,-16,4.3f,2.57f,1.5f);
         checkSteps(actor,marks);
+        checkCloseQuarters(actor);
         checkArmSwing(actor,marks);
         checkWeightShift(actor,marks);
         checkStandingTurn(actor,marks);

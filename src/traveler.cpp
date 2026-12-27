@@ -1,8 +1,10 @@
 #include "traveler.hpp"
+#include <glm/gtc/quaternion.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <functional>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -41,7 +43,11 @@ M3 X(float a){return M3(glm::rotate(mat4(1),a,dx(1)));}
 M3 Y(float a){return M3(turn(a));}
 M3 Z(float a){return M3(glm::rotate(mat4(1),a,dz(1)));}
 vec3 horizontal(vec3 x){x.y=0;return x;}
-float surfaceAt(vec3 p){return ground({p.x,p.z});}
+// Author the rig in its original bind units. Express *all* nearby terrain
+// in that space as well, before solving contact. Scaling a finished pose
+// about the pelvis would lift the supporting foot off a stair.
+vec2 groundPoint(vec3 p){return travelerScale*vec2(p.x,p.z);}
+float surfaceAt(vec3 p){return ground(groundPoint(p))/travelerScale;}
 
 // Author in one bind space: a straight human facing -Z. Vertices stay in the
 // same VBO slots throughout every animation. Adjacent joints share the seam.
@@ -295,14 +301,15 @@ struct Model {
                 v.p=glm::mix(a(b.p),c(b.p),b.w.mix);
                 v.n=unit(glm::mix(a.r*b.n,c.r*b.n,b.w.mix),a.r*b.n);
             }
+            v.p*=travelerScale;
         }
         float amount=blinkAt(time);
         if(amount>0)for(const auto& m:blink)
-            mesh.v[m.vertex].p+=joints[Head].r*(m.delta*amount);
+            mesh.v[m.vertex].p+=joints[Head].r*(m.delta*(amount*travelerScale));
         if(curl>0)for(const auto& finger:grip){
             auto& v=mesh.v[finger.vertex];
             const auto& pose=joints[finger.hand];
-            v.p=glm::mix(v.p,pose(finger.curled),curl);
+            v.p=glm::mix(v.p,pose(finger.curled)*travelerScale,curl);
             v.n=unit(glm::mix(v.n,pose.r*finger.normal,curl),v.n);
         }
     }
@@ -314,7 +321,7 @@ struct Model {
 // all triangle/vertex pairs. Larger moving shadows come from the scene.
 void Model::bakeOcclusion(){
     struct Disk {vec3 p,n;float area;};
-    constexpr float radius=.046f;
+    constexpr float radius=.046f*travelerScale;
     vec3 lo=mesh.v.front().p,hi=lo;
     for(const auto& v:mesh.v){lo=glm::min(lo,v.p);hi=glm::max(hi,v.p);}
     glm::ivec3 size=glm::ivec3((hi-lo)/radius)+3;
@@ -328,7 +335,7 @@ void Model::bakeOcclusion(){
         vec3 a=mesh.v[mesh.idx[i]].p,b=mesh.v[mesh.idx[i+1]].p,c=mesh.v[mesh.idx[i+2]].p;
         vec3 cross=glm::cross(b-a,c-a);
         float scale=glm::length(cross);
-        if(scale<.000002f)continue;
+        if(scale<.000002f*sq(travelerScale))continue;
         vec3 center=(a+b+c)/3.f;
         grid[cell(center)].push_back({center,cross/scale,scale/tau});
     }
@@ -339,10 +346,10 @@ void Model::bakeOcclusion(){
         for(int z=-1;z<=1;z++)for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
             for(const Disk& sample:grid[base+x+size.x*y+stride*z]){
                 vec3 d=sample.p-p;
-                float r2=glm::dot(d,d),h=glm::dot(d,n)-.00065f;
+                float r2=glm::dot(d,d),h=glm::dot(d,n)-.00065f*travelerScale;
                 if(r2>=radius*radius||h<=0)continue;
                 float cover=sample.area/(r2+sample.area);
-                float cosine=h*std::abs(glm::dot(sample.n,d))/(r2+.000003f);
+                float cosine=h*std::abs(glm::dot(sample.n,d))/(r2+.000003f*sq(travelerScale));
                 occlusion+=cover*cosine*sq(1-r2/(radius*radius));
             }
         }
@@ -774,20 +781,27 @@ constexpr float noTread=-1.e6f;
 // The camera follows a ramp. Plan boot contacts on the horizontal treads
 // instead, including while approaching a flight from either landing.
 struct Treads {
-    const StairRun* run=nullptr;
+    std::optional<StairRun> run;
     vec3 axis{};
     void find(const World* world,vec3 p,vec3 travel){
-        if(!world||world->steps.empty()){run=nullptr;return;}
-        auto near=[&](vec3 q){return world->stepAt({q.x,q.z},p.y);};
-        run=near(p);
-        if(!run){
-            run=near(p+travel*.53f);
-            if(!run)run=near(p-travel*.43f);
+        run.reset();
+        if(!world||world->steps.empty())return;
+        auto near=[&](vec3 q){return world->stepAt(groundPoint(q),p.y*travelerScale);};
+        auto found=near(p);
+        if(!found){
+            found=near(p+travel*.53f);
+            if(!found)found=near(p-travel*.43f);
             // Never anticipate steps through a side wall from the
             // adjacent room. Only approach through the end of a run.
-            if(run&&std::abs(run->local({p.x,p.z}).x)>.5f*run->width+.02f)run=nullptr;
+            if(found&&std::abs(found->local(groundPoint(p)).x)>.5f*found->width+.02f)return;
         }
-        if(run)axis={run->forward.x,0,run->forward.y};
+        if(!found)return;
+        run=*found;
+        run->lower/=travelerScale;
+        run->rise/=travelerScale;
+        run->run/=travelerScale;
+        run->width/=travelerScale;
+        axis={run->forward.x,0,run->forward.y};
     }
     float along(vec3 p)const{return glm::dot(p-run->lower,axis);}
     // Project the boot's oval welt onto the direction of ascent. On a
@@ -799,7 +813,11 @@ struct Treads {
         if(!run)return p;
         float f=glm::dot(-Y(-yaw)[2],axis);
         float center=along(p)+.065f*f,depth=run->run;
-        float inside=std::min(depth*.81f,span(f)+.024f);
+        // Leave the shin guard room to lean over the toe before push-off.
+        // On a steep, narrow tread it is the calf rather than the welt
+        // that approaches the next vertical riser first.
+        float shin=ease(.25f,.96f,f)*ease(.105f,.205f,run->rise);
+        float inside=std::min(depth*.81f,span(f)+.024f+.055f*shin);
         // Turning the torso must not move a loaded boot to a different
         // board. The toes may swivel and the heel can overhang the edge.
         if(plantedLevel>=run->lower.y-.001f){
@@ -821,7 +839,7 @@ struct Treads {
     }
     // Ascending, take the weight off the toe and flex the knee first.
     // Descending, carry the heel past the edge before lowering the leg.
-    // A faster stride may span two risers, reached at different times.
+    // A foot passes its partner before climbing the second riser.
     float swing(vec3 from,float a,vec3 to,float b,float u,float& floor)const{
         if(!run)return u;
         float start=level(from,a),end=level(to,b);
@@ -834,6 +852,7 @@ struct Treads {
         return climbing?advance:1-advance;
     }
 };
+#include "traveler_rails.inl"
 struct Foot {
     // Planar sole reference in world space, held fixed from heel strike
     // until toe-off. During a swing it moves toward the predicted landing.
@@ -852,7 +871,7 @@ struct Foot {
         return ease(0,1,t)+1.34f*sq(t*(1-t))*(1-2*t)+4.34f*(edge(1-t)-edge(t));
     }
     vec3 ankle{},support{},lastOrigin{};
-    float soleY=0,clearance=0;
+    float soleY=0,clearance=0,kneeTurn=0;
     M3 basis{1};
     // Reserve room for the width of the boot and the inward sweep of
     // its toe. A raised heel increases the distance the ankle can reach.
@@ -872,14 +891,15 @@ struct Foot {
             anchor=origin+facing*(dx(side*hipX)+relative);
         }
     }
-    void lockGround(vec3 root,const World* world,const Treads& stairs,float speed,float dt,bool waitForLanding=false){
+    void lockGround(vec3 root,const World* world,const Treads& stairs,const RailContact& rails,
+                    float speed,float dt,bool waitForLanding=false){
         M3 facing=Y(-angle);
         vec3 right=facing[0],forward=-facing[2];
         float floor=surfaceAt(root);
-        bool stepped=stairs.run!=nullptr;
+        bool stepped=stairs.run.has_value();
         auto sample=[&](vec3 p){
             if(world&&(stepped||std::abs(root.y-floor)>.001f)){
-                float y=world->footing({p.x,p.z},root.y);
+                float y=world->footing(groundPoint(p),root.y*travelerScale)/travelerScale;
                 // Do not reach through a balcony to the street below.
                 return std::abs(y-root.y)<.76f?y:root.y;
             }
@@ -895,7 +915,7 @@ struct Foot {
         float rollScale=pitch<0?.61f:.226f;
         M3 orientation=plane*X(stepped?rollScale*pitch:pitch);
         vec3 pivot=dz(pitch>0?.042f:-.128f);
-        vec3 origin=horizontal(anchor+(plane-orientation)*pivot);
+        vec3 origin=rails.roomForBoot(horizontal(anchor+(plane-orientation)*pivot),angle,false);
         float planned=noTread;
         if(stepped){
             // In a turn a boot may need to switch to the neighbouring
@@ -910,6 +930,7 @@ struct Foot {
                 float limit=dt*(2.21f+3.16f*speed);
                 if(glm::dot(shift,shift)>sq(limit))origin=lastOrigin+unit(shift)*limit;
             }
+            origin=rails.roomForBoot(origin,angle,false);
             // The welt protrudes beyond the contact ring. If a change of
             // direction interrupts the swing, hold back the toe until the
             // calf has lifted the whole boot over the next nosing.
@@ -976,7 +997,7 @@ struct Foot {
         // finish the transfer before releasing this contact. Do not keep an
         // old anchor after the pelvis has already moved beyond its reach.
         if(waitForLanding&&clearance<.012f&&y-height>.012f&&
-           glm::length(horizontal(ankle-root))<.48f&&std::abs(ankle.y-root.y)<.31f)return;
+           glm::length(horizontal(ankle-root))<.48f&&ankle.y>root.y-.31f&&ankle.y<root.y+.44f)return;
         lastOrigin=origin;
         soleY=y;
         clearance=y-height;
@@ -987,7 +1008,6 @@ struct Foot {
         ankle=origin+shift+orientation*up(ankleY);
     }
 };
-#include "traveler_rails.inl"
 struct Gait {
     const World* world=nullptr;
     RailContact rails;
@@ -1040,9 +1060,10 @@ struct Gait {
         auto& f=foot[i];
         float u=turnStep.progress=std::min(1.f,turnStep.progress+dt/turnStep.duration);
         vec3 origin=horizontal(root);
-        auto rest=[&](float yaw){return origin+Y(-yaw)*idle(i);};
+        auto rest=[&](float yaw){return origin+rails.stance+Y(-yaw)*idle(i);};
         float toe=side(i)*.075f;
-        vec3 goal=stairs.plant(rest(turnStep.to),turnStep.to+toe);
+        vec3 goal=rails.roomForBoot(rest(turnStep.to),turnStep.to+toe,true);
+        goal=stairs.plant(goal,turnStep.to+toe);
         f.treadFloor=noTread;
         float v=stairs.swing(turnStep.start,turnStep.from+toe,goal,turnStep.to+toe,u,f.treadFloor);
         float t=ease(.055f,.945f,v);
@@ -1059,6 +1080,7 @@ struct Gait {
     float incline()const{return ease(.08f,.59f,std::abs(grade));}
     float pace()const{return running;}
     float grip()const{
+        if(rowing)return .98f;
         // Even at rest the palm is cupped. The fingers close a little as
         // force goes into each swing, then release on the return.
         return glm::clamp(.135f+.015f*sinf(2.37f*time)+load.value*
@@ -1071,11 +1093,15 @@ struct Gait {
         world=terrain;
         wind=air=drag=currentWind;
         root=p;heading=std::remainder(glm::radians(yaw),tau);
-        stairs.find(world,p,-Y(-heading)[2]);
-        grade=observeGrade(-Y(-heading)[2]);
+        vec3 front=-Y(-heading)[2];
+        rails.scan(world,p);
+        rails.approachWall(front,{});
+        stairs.find(world,p,front);
+        grade=observeGrade(front);
         for(int i=0;i<2;i++){
             foot[i].angle=heading+side(i)*.075f;
-            foot[i].anchor=stairs.plant(horizontal(p)+Y(-heading)*idle(i),foot[i].angle);
+            vec3 rest=horizontal(p)+rails.stance+Y(-heading)*idle(i);
+            foot[i].anchor=stairs.plant(rails.roomForBoot(rest,foot[i].angle,true),foot[i].angle);
         }
         solve();
     }
@@ -1154,13 +1180,15 @@ struct Gait {
         speed=approach(speed,measured,19.f,dt);
         // Do not straighten the elbows in a single frame when the run
         // modifier is released or a sprint is interrupted by a wall.
-        float gaitTarget=ease(2.14f,3.56f,speed);
+        float gaitTarget=ease(2.14f,3.56f,speed*travelerScale);
         running=approach(running,gaitTarget,gaitTarget>running?22.f:9.f,dt);
         weight=approach(weight,moving?ease(0,.38f,measured):0.f,moving?16.f:13.f,dt);
         M3 facing=Y(-heading);
         vec3 origin=horizontal(root)+bodyOffset,front=-facing[2];
         bool freeLook=glm::dot(travel,travel)>.5f;
         if(!freeLook)travel=moving?motion/ds:front;
+        rails.approachWall(front,moving?travel:vec3(0));
+        origin+=rails.stance;
         float lateral=freeLook?std::abs(glm::dot(travel,facing[0])):0.f;
         forwardWeight=approach(forwardWeight,freeLook?glm::dot(travel,front):1.f,19.f,dt);
         stairs.find(world,root,travel);
@@ -1190,7 +1218,8 @@ struct Gait {
                 float delay=stairs.run?.211f:.150f;
                 float u=glm::clamp((stopped-(i==braking?0.f:delay))/.184f,0.f,1.f);
                 float yaw=heading+side(i)*.075f;
-                vec3 point=stairs.plant(origin+facing*idle(i),yaw);
+                vec3 point=rails.roomForBoot(origin+facing*idle(i),yaw,true);
+                point=stairs.plant(point,yaw);
                 f.treadFloor=noTread;
                 f.preload=0;
                 float move=stairs.swing(f.brake,f.brakeAngle,point,yaw,u,f.treadFloor);
@@ -1202,10 +1231,13 @@ struct Gait {
                 angle=heading+glm::clamp(angleDiff(angle,heading),-.84f,.84f);
                 f.angle+=glm::clamp(angleDiff(angle,f.angle),-17.f*dt,17.f*dt);
                 float falling=i==braking?u:stopped/.082f;
+                float recovery=.044f*(1-.54f*rails.face);
+                if(i==braking)recovery*=1.f-ease(.023f,.077f,f.brakeLift);
                 f.lift=f.brakeLift*(1-ease(0,1,falling))+
-                    .044f*sq(4*u*(1-u))*ease(.051f,.26f,glm::distance(f.brake,point));
+                    recovery*sq(4*u*(1-u))*ease(.051f,.26f,glm::distance(f.brake,point));
                 f.pitch=f.brakePitch*(1-ease(0,1,u));
                 f.fit(origin,facing,heading,side(i),.375f);
+                f.anchor=rails.roomForBoot(f.anchor,f.angle,false);
                 if(u>=1){f.planted=true;f.velocity=vec3(0);}
                 else if(u>0)f.planted=false;
             }
@@ -1238,14 +1270,17 @@ struct Gait {
         if(stairs.run){
             float along=std::abs(glm::dot(travel,stairs.axis));
             float depth=stairs.run->run;
-            float steps=1+.47f*ease(5.2f,9.f,speed/depth);
-            float cycle=2*steps*depth/std::max(.5f,along);
+            // Keep alternate landings exactly one tread apart. Advancing a
+            // fraction more at a sprint makes one foot skip a board every
+            // few strides, then forces the rear knee into a deep crouch.
+            float cycle=2*depth/std::max(.5f,along);
             stride=glm::mix(stride,glm::clamp(cycle,.44f,1.39f),ease(.45f,.91f,along));
         }
         float duty=(.526f-.218f*run)*std::min(1.f,2.39f/stride)*(1-.382f*agility);
         // Keep one boot carrying weight through a turn on the stairs.
         if(stairs.run)duty=std::max(.523f,duty);
         float reach=stride*duty*(.454f-.022f*run+.136f*copysignf(hill,grade*forwardWeight));
+        reach*=1.f-.56f*rails.stop;
         // A brief key tap can resume part way through the recovery step.
         // Relaunch from the current anchor, never the one before braking.
         bool restart=stopped>0;
@@ -1266,7 +1301,8 @@ struct Gait {
             float s=side(i),t=frac(phase+(i?0.f:.5f));
             if(restart){f.resumeLift=lift0;f.resumePitch=pitch0;}
             float flight=0;
-            vec3 track=origin+facing[0]*(s*(.092f-.013f*run+(stairs.run?.039f:.157f)*lateral));
+            float sideStep=(stairs.run?.039f:.157f)*(1.f-.68f*rails.face);
+            vec3 track=origin+facing[0]*(s*(.092f-.013f*run+sideStep*lateral));
             float yaw=heading+s*.051f+glm::clamp(.058f*yawSpring.velocity,-.38f,.38f);
             float power=.324f+.676f*ease(.12f,2.15f,speed);
             float toeOff=(.46f+.14f*run-.15f*reverse)*power;
@@ -1309,6 +1345,7 @@ struct Gait {
                 float lead=stairs.run?0.f:glm::clamp(.118f*(measured-speed),0.f,.18f);
                 vec3 landing=glm::mix(track,turnTrack,steering*ease(1,.80f,t))+facing[0]*bend
                             +travel*(reach+(1-t)*stride+lead)*(1-.32f*pivot);
+                landing=rails.roomForBoot(landing,yaw,true);
                 if(stairs.run){
                     // Aim the centre of the sole at the next board. Using
                     // the ankle here can land both feet one step too high.
@@ -1348,7 +1385,7 @@ struct Gait {
                 float scale=range/std::sqrt(sq(range)+glm::dot(delta,delta));
                 f.landing.follow(f.landing.value+scale*delta,31+28*agility,dt*ease(.995f,.69f+.20f*agility,u));
                 if(stairs.run){
-                    f.preload=ease(.24f,.90f,u)*ease(.20f,.96f,-glm::dot(stairs.axis,travel));
+                    f.preload=ease(.04f,.93f,u)*ease(.20f,.96f,-glm::dot(stairs.axis,travel));
                     f.landingY=stairs.level(f.landing.value,yaw);
                 }
                 float sweep=stairs.swing(f.launch,f.takeoffAngle,f.landing.value,yaw,u,f.treadFloor);
@@ -1371,12 +1408,16 @@ struct Gait {
             float angleLimit=.84f-.35f*agility;
             f.angle=heading+glm::clamp(angleDiff(f.angle,heading),-angleLimit,angleLimit);
             f.angle=angle+glm::clamp(angleDiff(f.angle,angle),-17.f*dt,17.f*dt);
+            float limitSwing=std::max(rails.stop,rails.face);
+            f.lift*=1.f-.62f*limitSwing;
+            f.pitch*=1.f-.51f*limitSwing;
             f.lift=glm::clamp(glm::mix(f.resumeLift,f.lift,blend),lift0-2.6f*dt,lift0+2.8f*dt);
             f.pitch=glm::clamp(glm::mix(f.resumePitch,f.pitch*forwardWeight,blend),pitch0-13.f*dt,pitch0+13.f*dt);
             f.fit(origin,facing,heading,s,.233f+.221f*lateral+.142f*pivot);
             float limit=dt*(8.f+.81f*speed)*(1-.67f*pivot*ease(.68f,1.f,flight));
             vec3 advance=f.anchor-previous;
             if(glm::dot(advance,advance)>sq(limit))f.anchor=previous+unit(advance)*limit;
+            f.anchor=rails.roomForBoot(f.anchor,f.angle,false);
             f.velocity=glm::mix(f.velocity,(f.anchor-previous)/dt,1.f-expf(-65.f*dt));
         }
     }
@@ -1402,15 +1443,21 @@ struct Gait {
         float brake=stopSpeed*ease(0,.082f,stopped)*ease(.328f,.087f,stopped);
         float height=glm::mix(.954f,base-.047f*incline(),w)-.025f*brake
                        -(.006f+.0165f*stride+.014f*run)*bob.value;
+        // Finish the push-off before the knees can meet the rail. A
+        // slightly more upright stance also absorbs the braking impulse.
+        height=glm::mix(height,.953f,.68f*rails.face);
         float shift=(.006f*sinf(time*.97f)-.006f)*rest+.018f*balance.value;
         vec3 center=root+bodyOffset+body*vec3((.028f-.014f*run)*sway+shift,height,.011f-.016f*w);
-        center+=rails.prepare(world,root,center,body,dt);
+        // Keep the hips over the loaded foot while the second knee
+        // folds over the higher tread. The chest still leads uphill.
+        if(stairs.run)center-=stairs.axis*(.155f*ease(.095f,.47f,grade)*w);
+        center+=rails.prepare(center,body,dt);
         constexpr float upper=hipY-kneeY,lower=kneeY-ankleY;
         constexpr float extent=upper+lower-.0015f;
         int support=foot[1].clearance<foot[0].clearance?1:0;
-        foot[1-support].lockGround(root,world,stairs,speed,dt);
+        foot[1-support].lockGround(root,world,stairs,rails,speed,dt);
         bool wait=stairs.run&&dt>0&&foot[1-support].clearance>.012f;
-        foot[support].lockGround(root,world,stairs,speed,dt,wait);
+        foot[support].lockGround(root,world,stairs,rails,speed,dt,wait);
         for(int i=0;i<2;i++){
             vec3 offset=pelvis*dx(side(i)*hipX);
             vec3 d=horizontal(center+offset-foot[i].ankle);
@@ -1418,7 +1465,7 @@ struct Gait {
             // on the lower board. Waiting for the reach limit alone causes
             // the torso to drop abruptly at the end of a downward swing.
             if(foot[i].preload>0.f){
-                float target=foot[i].landingY+.936f-offset.y;
+                float target=foot[i].landingY+.907f-offset.y;
                 center.y=glm::mix(center.y,std::min(center.y,target),foot[i].preload*w);
             }
             float reach=sqrtf(std::max(.14f,sq(extent)-glm::dot(d,d)));
@@ -1441,7 +1488,9 @@ struct Gait {
             float length=std::max(.02f,glm::distance(end,start));
             float along=(sq(upper)-sq(lower)+sq(length))/(2*length);
             float bend=sqrtf(std::max(0.f,sq(upper)-sq(along)));
-            vec3 knee=start+line*along+unit(pole-line*glm::dot(line,pole))*bend;
+            vec3 mid=start+line*along;
+            vec3 normal=unit(pole-line*glm::dot(line,pole));
+            vec3 knee=mid+bend*rails.clearKnee(mid,line,normal,bend,s,foot[i].kneeTurn);
             M3 thigh=limbAxes(start,knee,swivel[0]);
             pose[i?ThighR:ThighL].bind(hip+dx(s*hipX),start,thigh);
             pose[i?ShinR:ShinL].bind({s*hipX,kneeY,0},knee,limbAxes(knee,end,swivel[0]));
@@ -1533,6 +1582,7 @@ struct Gait {
         pose[Drop].bind(pin,pose[Head](pin),body*X(.056f*bounce-.046f*w-.022f*breeze.z)
                         *Z(.12f*sway-.042f*turning+.025f*breeze.x));
     }
+#include "traveler_boat.inl"
     void update(vec3 feet,float yaw,float dt,bool firstPerson){
         // A short camera cut can be smaller than one stride. Reject
         // implausible planar speed before it enters the momentum solver.
@@ -1544,6 +1594,7 @@ struct Gait {
             reset(feet,yaw);return;
         }
         if(dt<=0)return;
+        rails.scan(world,feet);
         vec3 start=root;
         int count=std::max(1,int(ceilf(dt*120.f)));
         const float look=glm::radians(yaw);
@@ -1592,13 +1643,19 @@ Traveler::~Traveler()=default;
 void Traveler::setWorld(const World* world){impl->gait.world=world;}
 void Traveler::setWind(vec2 velocity){impl->gait.wind=velocity;}
 void Traveler::reset(vec3 feet,float yaw){
-    impl->gait.reset(feet,yaw);
+    impl->gait.reset(feet/travelerScale,yaw);
     impl->gait.rails.view(impl->gait.pose,yaw,0.f);
     impl->changed();
 }
 void Traveler::update(vec3 feet,float yaw,float dt,bool firstPerson){
-    impl->gait.update(feet,yaw,dt,firstPerson);
+    impl->gait.update(feet/travelerScale,yaw,dt,firstPerson);
     if(firstPerson)impl->gait.rails.view(impl->gait.pose,yaw,dt);
+    impl->changed();
+}
+void Traveler::row(vec3 seat,float yaw,vec3 gripL,vec3 gripR,float reach,float lean,float t,
+                   vec3 pier,float weight,float shoreYaw){
+    impl->gait.row(seat/travelerScale,yaw,gripL/travelerScale,gripR/travelerScale,reach,lean,t,
+                    pier/travelerScale,weight,shoreYaw);
     impl->changed();
 }
 vec2 Traveler::firstPersonLean()const{return impl->gait.rails.retreat;}
@@ -1632,8 +1689,8 @@ Traveler::Palette Traveler::palette()const{
     result.expression={blinkAt(gait.time),gait.grip()};
     for(size_t i=0;i<result.joints.size();i++){
         auto& transform=gait.pose[i];
-        result.joints[i]=mat4(transform.r);
-        result.joints[i][3]=vec4(transform.d,1);
+        result.joints[i]=mat4(transform.r*travelerScale);
+        result.joints[i][3]=vec4(transform.d*travelerScale,1);
     }
     return result;
 }
@@ -1646,12 +1703,12 @@ std::array<Traveler::Boot,2> Traveler::boots()const{
         const auto& foot=impl->gait.foot[i];
         vec2 axis{std::sin(foot.angle),-std::cos(foot.angle)};
         vec3 middle=foot.lastOrigin+vec3(.066f*axis.x,foot.support.y,.066f*axis.y);
-        result[i]={middle,axis,foot.clearance,foot.planted};
+        result[i]={middle*travelerScale,axis,foot.clearance*travelerScale,foot.planted};
     }
     return result;
 }
 std::array<vec3,2> Traveler::soles()const{
     const auto& feet=impl->gait.foot;
-    return {feet[0].support,feet[1].support};
+    return {feet[0].support*travelerScale,feet[1].support*travelerScale};
 }
 }

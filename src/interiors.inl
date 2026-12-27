@@ -3,9 +3,20 @@
     static constexpr float sill=.158f,wallDepth=.18f,flight=1.22f,tread=.27f;
     static constexpr int lowerCount=6,upperCount=13;
 
-    const char* shopName() const {return design==1?"桂花酿":"锦绣坊";}
-    const char* loftName() const {return design==1?"桂花酿 · 酒楼":"锦绣坊 · 绣楼";}
-    const char* balconyName() const {return design==1?"桂花酿 · 观景阳台":"锦绣坊 · 观景阳台";}
+    const char* shopName() const {
+        // Keep in the same order as the three-character lintels in the atlas.
+        static const char* names[]={"听雨阁","桂花酿","云水居","桃源记","兰亭茶","锦绣坊","醉月楼","松风堂"};
+        return resident==None?names[design]:residents[resident].title;
+    }
+    const char* loftName() const {
+        if(terrace)return "云水居 · 花台";
+        if(throughHouse())return design==4?"兰亭茶 · 茶楼":"听雨阁 · 琴室";
+        return design==1?"桂花酿 · 酒楼":"锦绣坊 · 绣楼";
+    }
+    const char* balconyName() const {
+        if(throughHouse())return design==4?"兰亭茶 · 观景阳台":"听雨阁 · 观景阳台";
+        return design==1?"桂花酿 · 观景阳台":"锦绣坊 · 观景阳台";
+    }
 
     void shopEntry(){
         constexpr float gap=.91f,top=2.478f,toe=.406f;
@@ -15,14 +26,17 @@
             // The original recessed display cabinets still face the street.
             // Close their backs and add a jamb that leaves the door track free.
             float span=w-gap,x=k*(gap+.5f*span);
-            bar(x+.008f*k,1.666f,-.688f,span-.016f,3.332f,.146f,molding,Plaster);
-            bar((gap+.048f)*k,1.302f,-.36f,.096f,2.604f,.818f,wood);
-            g.barrier({x,1.284f,-.34f},{span,2.568f,.844f});
+            const float depth=stairBay(k)?.307f:.761f;
+            const float cap=level-.225f;
+            bar(x+.008f*k,.5f*cap,.073f-depth,span-.016f,cap,.146f,molding,Plaster);
+            bar((gap+.048f)*k,1.302f,.5f*(.049f-depth),.096f,2.604f,depth+.049f,wood);
+            g.barrier({x,1.284f,.5f*(.082f-depth)},{span,2.568f,depth+.082f});
             // The open leaf rests in front of the display. Keep its track
             // clear of the shoulder even while the door is sliding outward.
             g.barrier({k*(gap+.48f),1.284f,.143f},{.96f,2.568f,.166f});
         }
         g.door({0,sill,.15f},2*gap,top-sill,wood,shopName());
+        if(resident!=None)homeScreen(g.doors.back());
     }
 
     void galleryEntrance(float z){
@@ -80,12 +94,12 @@
         for(float k:{-1.f,1.f}){
             float side=(w-.09f)*k;
             bar(side,level*.5f,.5f*rearEdge,.18f,level,-rearEdge,finish,masonry);
-            bar(side,(height+level)*.5f,.5f*(z+rearEdge),.18f,height-level,z-rearEdge,finish,masonry);
             g.barrier({side,level*.5f,.5f*rearEdge},{.18f,level,-rearEdge});
-            g.barrier({side,.5f*(height+level),.5f*(z+rearEdge)},{.18f,height-level,z-rearEdge});
+            upperWall(k,z,rearEdge);
             Frame inside(g,{k*(w-wallDepth-.004f),0,rearEdge},-k*PI*.5f);
             face(-k*.5f*rearEdge,level*.5f,0,-rearEdge,level,molding,Plaster);
-            face(k*.5f*(z-rearEdge),(height+level)*.5f,0,z-rearEdge,height-level,molding,Plaster);
+            if(k!=passageSide)
+                face(k*.5f*(z-rearEdge),(height+level)*.5f,0,z-rearEdge,height-level,molding,Plaster);
         }
         floorBoards(west,-west,rearEdge,0,sill,shopName());
         floorBoards(end,-west,rearEdge,edge,level,loftName());
@@ -108,10 +122,13 @@
             g.beam(p+up(post?0.f:.144f),p+up(post?1.f:.807f),post?.047f:.021f,wood*1.27f,Wood,true);
             if(post)g.box(p+up(1.002f),{.118f,.042f,.118f},brass,Metal);
         }
-        g.barrier(.5f*(a+b)+up(.5f),glm::abs(b-a)+vec3(.107f,1,.107f));
+        // The exposed end caps on a narrow footbridge are a little wider
+        // than the top rail. Include a hand's clearance on the outer face.
+        float extent=throughHouse()?.13f:.107f,top=throughHouse()?1.026f:1.f;
+        g.barrier(.5f*(a+b)+up(.5f*top),glm::abs(b-a)+vec3(extent,top,extent));
     }
-    void stairRail(vec3 from,vec3 to,int count,vec3 side){
-        vec3 a=from+side*(flight*.5f-.028f),b=to+side*(flight*.5f-.028f);
+    void stairRail(vec3 from,vec3 to,int count,vec3 side,float span=flight){
+        vec3 a=from+side*(span*.5f-.028f),b=to+side*(span*.5f-.028f);
         vec3 start{a.x,sill,a.z},end{b.x,sill,b.z};
         // Paneled spandrel below the stringer. The tread top sets the pitch
         // of the hand rail and the bottom of each individual spindle.
@@ -204,11 +221,14 @@
         for(float k:{-1.f,1.f}){
             Frame lining(g,{k*(east-.012f),0,0},-k*PI*.5f);
             float span=z-back;
-            bar((z+back)*k*.5f,level+.349f,.003f,span,.692f,.045f,wood);
-            bar((z+back)*k*.5f,level+.663f,.026f,span,.065f,.087f,pine);
+            if(k!=passageSide){
+                bar((z+back)*k*.5f,level+.349f,.003f,span,.692f,.045f,wood);
+                bar((z+back)*k*.5f,level+.663f,.026f,span,.065f,.087f,pine);
+            }
             bar((z+back)*k*.5f,height-.312f,.039f,span,.176f,.113f,wood);
             for(float side:{-1.f,1.f}){
                 float at=k*d*(side*.215f-.5f);
+                if(k==passageSide&&std::abs(k*at-passageZ)<1.56f)continue;
                 lattice(at,level+1.483f,1.164f,1.19f,side<0?rgb(0x93b6ac):rgb(0xf7dba6));
             }
             if(k>0)lattice(-.708f*d,1.824f,1.132f,1.126f,rgb(0xf2d592));

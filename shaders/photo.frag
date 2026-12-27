@@ -37,7 +37,7 @@ void main(){
     outColor=vec4(photoFog(lit,p),1.);
     // Keep both tags inside the moving-figure range consumed by temporal.frag.
     // The low leather tag also lets offscreen tests see the displayed boots.
-    float tag=mat==ActorBoot&&p.y-playerInfo.y<.169?199./255.:.72;
+    float tag=mat==ActorBoot&&p.y-playerInfo.y<.169*ACTOR_SCALE?199./255.:.72;
     outNormal=vec4(face*.5+.5,tag);
     // The previous projected position of this same point on the skin.
     // Store a small delta to preserve subpixel accuracy in half floats.
@@ -48,6 +48,9 @@ void main(){
 #include "footprints.glsl"
 #include "glass.glsl"
 #include "koi.glsl"
+#include "spring.glsl"
+#include "photo_valley.glsl"
+#include "woodland.glsl"
 #include "craft.glsl"
 
 void leaf(inout Finish f,vec3 p,vec3 grain,float dist){
@@ -268,13 +271,22 @@ void main(){
         }
     }else if(mat==Hill||mat==Pine){
         if(face.y<0.)face=-face;
-        vec3 canopy=texture(surface,p.xz*.069+vec2(.056,-.005)*p.y).rgb;
-        float cover=clamp(.31+canopy.g*.83+.68*(grain.r-.5),.24,1.);
+        vec2 field=p.xz*.055+vec2(.031,-.039)*p.y;
+        vec2 fold=texture(surface,field*.449).gb-.5;
+        vec3 canopy=texture(surface,field+.26*fold).rgb;
+        vec3 mossGrain=texture(surface,p.xz*mat2(.147,.123,-.123,.147)+vec2(.143,.216)*p.y).rgb-.5;
+        float cover=clamp(.261+canopy.g*.83+.43*mossGrain.r+.43*fold.x,.19,1.);
         vec3 dark=vec3(.185,.279,.162)*(.67+.82*luma(color));
         vec3 moss=mix(dark,vec3(.35,.44,.219),cover);
-        f.normal=normalize(face+(grain-.5)*.93);
+        f.normal=normalize(face+mossGrain*.704);
         f.albedo=mix(moss,vec3(.477,.329,.113),season.z*cover);
-        f.albedo*=1.+.64*(canopy.r-.5);
+        f.albedo*=1.+.59*(canopy.r-.5)+.43*fold.y;
+        if(mat==Pine){
+            float tips=crownTips(p,tex);
+            vec3 needles=mix(color,color*vec3(1.32,.967,.721),season.z*.88);
+            f.albedo=mix(f.albedo*.758,linearRGB(needles),.241)*(.73+.729*tips);
+            f.normal=normalize(face+mossGrain*.713);
+        }
     }else if(mat==Bamboo){
         cane(f,p,color,grain);
     }else if(mat==Petal||mat==WaterPlant){
@@ -286,6 +298,15 @@ void main(){
             emission=linearRGB(color)*(.04+.089*daylight)*tex.y;
         }
         f.rough=.42;
+    }else if(mat==Crag||mat==Hillside){
+        valley(f,p,face,color,mat==Crag);
+    }else if(mat==Spring){
+        vec3 stream=springFlow(tex,1.-abs(face.y),color.r);
+        if(rain>.001)stream.xy+=rainRings(p.xz*2.36).xy*.08*abs(face.y);
+        f.normal=normalize(face+vec3(stream.x*face.y,-stream.x*face.x,stream.y));
+        f.albedo=mix(vec3(.052,.222,.184),vec3(.765,.882,.861),stream.z);
+        f.rough=.167+.27*stream.z;
+        emission=f.albedo*(.039+.082*daylight+.063*stream.z*daylight);
     }else if(mat==Pool){
         vec2 pond=p.xz-vec2(15.33,-6.45);
         vec2 wave=texture(surface,pond*.219+seconds*.006).rg-.5;
@@ -313,7 +334,7 @@ void main(){
         if(mat==Wood||mat==Trim)f.albedo*=1.+.084*amount*length(tilt);
     }
     if(p.y>.59&&p.y<1.8){
-        float proximity=texture(groundMap,p.xz/vec2(51.2,102.4)+.5).r;
+        float proximity=texture(groundMap,p.xz/vec2(70.4,134.4)+.5).r;
         float groundContact=(mat==Paving||mat==Rock)?.63:.25;
         ao*=1.-groundContact*proximity*(1.-smoothstep(.0,.54,abs(p.y-1.)))*extra.x;
     }
@@ -323,7 +344,7 @@ void main(){
         exposed=1.-smoothstep(.15,.68,topAt(p.xz)-p.y);
         outside=1.-smoothstep(.04,.395,roomLight(p,face));
     }
-    if(season.w>.001&&!luminous&&mat!=Sign&&mat!=Pool){
+    if(season.w>.001&&!luminous&&mat!=Sign&&mat!=Pool&&mat!=Spring){
         float coverage=smoothstep(.21,.64,face.y+.38*(grain.r-.5)+.1*grain.g);
         if(mat==Gold||mat==Lacquer||mat==Satin)coverage*=.08;
         if(mat==Wood)coverage*=.49;
@@ -335,7 +356,7 @@ void main(){
         f.metallic*=1.-snow;
     }
     float wet=0.,pool=0.;
-    if(wetness>.001&&!luminous&&(stone||mat==Wood||mat==Canopy||mat==Bamboo||mat==Lacquer||plant)){
+    if(wetness>.001&&!luminous&&(stone||mat==Crag||mat==Hillside||mat==Wood||mat==Canopy||mat==Bamboo||mat==Lacquer||plant)){
         wet=wetness*mix(.108,1.,exposed)*outside*(.39+.61*sat(face.y));
         pool=wet*smoothstep(.32,.592,grain.r+.31*(grain.g-.5))*smoothstep(.68,.98,face.y);
         f.albedo*=1.-.238*wet;
@@ -343,12 +364,12 @@ void main(){
         f.normal=normalize(mix(f.normal,face,pool*.83));
     }
     vec3 result=lightFinish(f,p,face,v,ao,plant,luminous)+emission;
-    if(mat==Pool){
+    if(mat==Pool||mat==Spring){
         vec3 reflected=distantAir(reflect(-v,f.normal));
         // Cracks in the coping expose the vertical sides of the pool box.
         // Only the top is on the mirror plane. Keep bilinear footprints
         // inside the 0.046 UV margin reserved by ReflectionRegion.
-        if(passID==0&&reflectParams.w>.5&&face.y>.5){
+        if(mat==Pool&&passID==0&&reflectParams.w>.5&&face.y>.5){
             vec2 warp=clamp(.14*f.normal.xz,vec2(-.043),vec2(.043));
             reflected=texture(pondMap,gl_FragCoord.xy*screen.zw+warp).rgb;
         }

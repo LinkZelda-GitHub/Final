@@ -2,7 +2,7 @@
 // just in front of the surface to distinguish the two sides of thin walls.
 float roomLight(vec3 p,vec3 n){
     if(abs(p.x)<6.54||abs(p.x)>13.91||p.y>8.3||p.y<.96)return 0.;
-    vec2 q=(p.xz+.069*n.xz)/vec2(51.2,102.4)+.5;
+    vec2 q=(p.xz+.069*n.xz)/vec2(70.4,134.4)+.5;
     vec2 room=textureLod(groundMap,q,0.).ba;
     return room.x*smoothstep(-.12,.08,14.*room.y-p.y);
 }
@@ -80,13 +80,13 @@ float lampVisibility(vec3 p,vec3 n,float energy){
 float footContact(vec3 p,vec3 n){
     vec3 delta=p-playerInfo.xyz;
     if(playerInfo.w<.001||dot(delta,delta)>1.65)return 1.;
-    vec3 a=p-leftSole.xyz,b=p-rightSole.xyz;
+    vec3 a=(p-leftSole.xyz)/ACTOR_SCALE,b=(p-rightSole.xyz)/ACTOR_SCALE;
     float touch=exp(-min(dot(a.xz,a.xz)*72.+abs(a.y)*13.,dot(b.xz,b.xz)*72.+abs(b.y)*13.));
     float body=exp(-dot(delta.xz,delta.xz)*5.2-abs(delta.y)*4.);
     return 1.-playerInfo.w*sat(n.y)*(.31*body+.54*touch);
 }
 float localLight(vec3 p){
-    return texture(irradiance,(p+vec3(29,1,56))/vec3(58,14,112)).r;
+    return texture(irradiance,probeUV(p)).r;
 }
 // Independent expanding wave fronts. Each cell has a different impact and phase.
 vec3 rainRings(vec2 p){

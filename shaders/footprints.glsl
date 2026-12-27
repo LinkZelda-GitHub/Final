@@ -11,7 +11,7 @@ float compressedSnow(vec3 p,float dist){
         vec3 d=p-tracks[i*2].xyz;
         if(abs(d.y)>.066||dot(d.xz,d.xz)>.029)continue;
         vec4 boot=tracks[i*2+1];
-        vec2 local=vec2(dot(d.xz,vec2(-boot.y,boot.x)),dot(d.xz,boot.xy));
+        vec2 local=vec2(dot(d.xz,vec2(-boot.y,boot.x)),dot(d.xz,boot.xy))/ACTOR_SCALE;
         // Mirror the narrow inside arch, the round toe and the squared
         // heel for the two feet. The tread fades before it gets subpixel.
         float arch=1.-smoothstep(.0,.046,abs(local.y+.033));
@@ -39,7 +39,7 @@ vec3 bootRings(vec3 p,float dist){
         vec4 mark=tracks[i*2];
         vec2 d=p.xz-mark.xz;
         if(abs(p.y-mark.y)>.051||dot(d,d)>.28)continue;
-        vec2 v=d-boot.xy*clamp(dot(d,boot.xy),-.062,.065);
+        vec2 v=d-boot.xy*clamp(dot(d,boot.xy),-.062*ACTOR_SCALE,.065*ACTOR_SCALE);
         float r=length(v);
         float phase=r-mark.w;
         float width=.012+.0016*dist;

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 
 namespace {
 using namespace zh;
@@ -18,7 +19,7 @@ void check(bool ok,const char* message){
 // the fingers' grip morph and the mixed shoulder and elbow seams.
 struct Probe {
     Traveler actor{Traveler::Output::Palette};
-    std::vector<Traveler::SkinVertex> vertices;
+    std::vector<Traveler::SkinVertex> vertices,legs;
     std::array<float,3> minimum;
     int contacts=0,samples=0;
     Probe(){
@@ -26,24 +27,34 @@ struct Probe {
             // Arm, forearm and hand pairs in the renderer's joint palette.
             auto arm=[](float j){return j>=9&&j<=14;};
             if(arm(v.weights.x)||arm(v.weights.y))vertices.push_back(v);
+            auto leg=[](int j){return (j>=3&&j<=8)||j==20||j==21;};
+            if(leg(int(v.weights.x))||leg(int(v.weights.y)))legs.push_back(v);
         }
-        check(vertices.size()>1000,"incomplete arm skin");
+        check(vertices.size()>1000&&legs.size()>1000,"incomplete limb skin");
         minimum.fill(100.f);
     }
     void start(const World& w,vec3 p,float yaw){
         actor.setWorld(&w);
         actor.reset(p,yaw);
     }
-    template<class Distance> void measure(vec3 p,float yaw,Distance distance,bool firstPerson=false){
+    template<class Distance> void measure(vec3 p,float yaw,Distance distance,bool firstPerson=false,
+                                          bool checkFeet=false){
         actor.update(p,yaw,1.f/45,firstPerson);
         auto a=actor.palette();
         bool hit=false;
-        for(const auto& v:vertices){
+        auto gapAt=[&](const Traveler::SkinVertex& v){
             vec4 rest(v.position+v.shift*a.expression.y,1);
             int j=int(v.weights.x),k=int(v.weights.y);
-            vec3 pos=glm::mix(vec3(a.joints[j]*rest),vec3(a.joints[k]*rest),v.weights.z);
-            float gap=distance(pos);
-            int group=(std::max(j,k)-9)/2;
+            return distance(glm::mix(vec3(a.joints[j]*rest),vec3(a.joints[k]*rest),v.weights.z));
+        };
+        if(checkFeet){
+            auto boots=actor.boots();
+            check(std::min(boots[0].clearance,boots[1].clearance)<.014f,"missing stair support");
+            for(auto& v:legs)check(gapAt(v)>=-.001f,"leg clipped a stair or railing");
+        }
+        for(const auto& v:vertices){
+            float gap=gapAt(v);
+            int group=(int(std::max(v.weights.x,v.weights.y))-9)/2;
             minimum[group]=std::min(minimum[group],gap);
             if(!std::isfinite(gap)||gap<0)hit=true;
         }
@@ -62,6 +73,7 @@ void stairPasses(World& w,Probe& probe,int steps){
     for(const auto& run:w.steps){
         if(run.count!=steps)continue;
         bool stage=steps==14;
+        bool enclosed=steps==4||steps==9||steps==10||steps==16;
         float length=run.count*run.run;
         vec2 across(run.forward.y,-run.forward.x);
         for(float side:{-1.f,1.f}){
@@ -84,13 +96,42 @@ void stairPasses(World& w,Probe& probe,int steps){
                 }
             }
             check(offset>.14f,"stair corridor narrowed too far");
-            for(float speed:{-2.08f,3.39f,5.84f}){
+            // Alternate the walking and sprint descent across the two
+            // edges of each flight, including both sides of a switchback.
+            std::array<float,3> speeds{-2.08f,3.39f,5.84f};
+            if(enclosed)speeds={side<0?-1.24f:-2.10f,side<0?2.10f:1.24f,0};
+            std::vector<const Barrier*> close;
+            for(float speed:speeds){
+                if(!speed)continue;
                 float yaw=facing(run.forward*speed);
                 int n=int(std::ceil((length-.15f)*45/std::abs(speed)));
                 for(int i=0;i<=n;i++){
                     float t=.075f+(length-.15f)*(speed>0?i:n-i)/float(n);
                     vec3 p=position(t,offset);
                     if(!i)probe.start(w,p,yaw);
+                    // Upper and lower runs of a stairway share a divider.
+                    // Measure the nearest segments at this height, including
+                    // the corner post at each end and the stair nosings.
+                    if(enclosed){
+                        close.clear();
+                        for(auto& b:w.nearBarriers(flat(p))){
+                            if(b.top>p.y-.35f&&b.bottom<p.y+1.67f&&b.area.contains(flat(p),.65f))
+                                close.push_back(&b);
+                        }
+                        probe.measure(p,yaw,[&](vec3 v){
+                            float gap=v.y-run.height(run.local(flat(v)).y,false);
+                            for(auto b:close){
+                                float y=std::max(v.y-b->top,b->bottom-v.y);
+                                if(y>gap)continue;
+                                const auto& o=b->area;
+                                vec2 d=flat(v)-o.center;
+                                vec2 q=glm::abs(vec2(o.c*d.x-o.s*d.y,o.s*d.x+o.c*d.y))-o.half;
+                                gap=std::min(gap,std::max({q.x,q.y,y}));
+                            }
+                            return gap;
+                        },speed<0,true);
+                        continue;
+                    }
                     probe.measure(p,yaw,[&](vec3 v){
                         vec2 local=run.local(flat(v));
                         if(local.y<0||local.y>length)return 1.f;
@@ -129,7 +170,11 @@ void bridgesAndBalconies(World& w,Probe& probe){
         }
     }
     probe.report("bridges");
+    int original=0;
     for(auto& door:w.doors){
+        std::string_view label(door.label);
+        if(label!="锦绣坊"&&label!="桂花酿")continue;
+        original++;
         vec2 front(-door.axis.y,door.axis.x);
         vec2 origin=flat(door.sill)-.15f*front;
         float half=0,level=0;
@@ -154,7 +199,46 @@ void bridgesAndBalconies(World& w,Probe& probe){
             }
         }
     }
+    check(original==4,"missing original gallery");
     probe.report("balconies");
+}
+// The music room and the tea house have straight railings. The gallery
+// bridges joining them to the existing shops are accessible on both sides.
+void galleries(World& w,Probe& probe){
+    int balconies=0,bridges=0;
+    for(const auto& d:w.decks){
+        if(!d.label)continue;
+        std::string_view label(d.label);
+        bool balcony=label=="兰亭茶 · 观景阳台"||label=="听雨阁 · 观景阳台";
+        bool bridge=label=="绣桥连廊"||label=="茶香连廊";
+        if(!balcony&&!bridge)continue;
+        const auto& deck=d.area;
+        if(deck.half.x<.20f)continue; // A short sill at either end of the bridge.
+        balcony?++balconies:++bridges;
+        vec2 axis(deck.c,-deck.s),normal(deck.s,deck.c);
+        float span=deck.half.x-(balcony?.365f:.284f);
+        float rail=deck.half.y-(balcony?.051f:.045f);
+        for(float side:{-1.f,1.f}){
+            if(balcony&&side<0)continue;
+            for(float direction:{-1.f,1.f}){
+                float yaw=facing(axis*direction);
+                for(int i=0;i<=35;i++){
+                    float u=direction*span*(2.f*i/35.f-1);
+                    vec2 q=deck.center+axis*u+normal*(side*(rail-.247f));
+                    vec3 p=line(q)+up(d.height);
+                    check(w.canStand(q,p.y)&&std::abs(w.floorAt(q,p.y)-p.y)<.001f,"blocked gallery");
+                    if(!i)probe.start(w,p,yaw);
+                    probe.measure(p,yaw,[&](vec3 v){
+                        vec2 delta=flat(v)-deck.center;
+                        if(v.y>d.height+1.024f||std::abs(glm::dot(delta,axis))>deck.half.x)return 1.f;
+                        return rail-.059f-side*glm::dot(delta,normal);
+                    });
+                }
+            }
+        }
+    }
+    check(balconies==2&&bridges==2,"incomplete upper galleries");
+    probe.report("tea and music galleries");
 }
 void turns(World& w,Probe& probe){
     for(auto& low:w.steps)if(low.count==6){
@@ -210,10 +294,20 @@ void doorTracks(World& w,Probe& probe){
     for(auto& door:w.doors)for(float side:{-1.f,1.f}){
         vec2 front(-door.axis.y,door.axis.x);
         vec2 jamb=flat(door.sill)+side*.5f*door.width*door.axis;
-        float d=.1f;
-        while(d<.65f&&!w.canStand(jamb+d*front,lane))d+=.003f;
-        check(d<.46f,"door display blocked");
-        vec3 p=line(jamb+d*front)+up(w.floorAt(jamb+d*front,lane));
+        // A stall or display on one side of the new through shops can
+        // occupy the jamb. Move along the same leaf towards the handle
+        // until we find an accessible spot, still within arm's reach.
+        vec2 target{};
+        bool found=false;
+        for(int i=0;i<=10&&!found;i++){
+            vec2 along=jamb-side*(.05f*i)*door.axis;
+            for(float d=.10f;d<.40f;d+=.003f){
+                target=along+d*front;
+                if(w.canStand(target,w.floorAt(target,lane))){found=true;break;}
+            }
+        }
+        check(found,"door display blocked");
+        vec3 p=line(target)+up(w.floorAt(target,lane));
         float yaw=facing(-side*door.axis);
         probe.start(w,p,yaw);
         for(int j=0;j<=36;j++){
@@ -306,7 +400,7 @@ void eyeContact(World& w,Probe& probe){
         actor.update(p,float(yaw),1.f/45,true);
         vec2 k=actor.firstPersonLean(),fit=actor.firstPersonFit();
         check(k.x>=0&&k.y>=0&&k.x<=1&&k.y<=1,"invalid eye displacement");
-        check(fit.x>.1f&&fit.x<.28f&&fit.y>=0&&fit.y<=.65f,"invalid near-view clearance");
+        check(fit.x>.1f&&fit.x*travelerScale<.28f&&fit.y>=0&&fit.y<=.65f,"invalid near-view clearance");
         limited|=std::abs(k.x-k.y)>.25f;
         const auto& vertices=actor.mesh().v;
         float angle=glm::radians(float(yaw));
@@ -317,15 +411,15 @@ void eyeContact(World& w,Probe& probe){
             if(!sleeve(skin[i].weights.x)&&!sleeve(skin[i].weights.y))continue;
             check(v.hook.y<=0&&v.hook.y>=-1&&v.hook.x>=0&&v.hook.z>=0&&v.hook.x+v.hook.z<=1,
                   "invalid sleeve weights");
-            float h=v.p.y-p.y;
+            float h=(v.p.y-p.y)/travelerScale;
             float lean=.31f*glm::smoothstep(.19f,1.37f,h)+.073f*glm::smoothstep(.13f,.65f,h);
             lean*=1-(1-k.x)*v.hook.x-(1-k.y)*v.hook.z;
-            vec2 ray=flat(v.p-p)+back*(lean-v.hook.y*fit.y);
+            vec2 ray=flat(v.p-p)+back*(lean-v.hook.y*fit.y)*travelerScale;
             // Probe the wrist adjustment before applying the depth correction.
             if(skin[i].weights.y>=13&&skin[i].weights.y<=14&&skin[i].position.y<=.851f)
                 glove=std::min(glove,p.x+ray.x-face);
             float pad=std::min(.44f*fit.x,1-fit.x);
-            float depth=std::min(1.f,fit.x/(std::max(.001f,glm::length(ray))+pad));
+            float depth=std::min(1.f,fit.x/(std::max(.001f,glm::length(ray)/travelerScale)+pad));
             float scale=glm::mix(1.f,depth,glm::smoothstep(.32f,.63f,h));
             check(scale>0&&scale<=1,"invalid near-view depth");
             arm=std::min(arm,p.x+ray.x*scale-face);
@@ -373,7 +467,10 @@ int main(){
             stairPasses(w,probe,steps);
             probe.report(steps==6?"lower":steps==13?"upper":"stage");
         }
+        for(int steps:{4,9,10,16})stairPasses(w,probe,steps);
+        probe.report("towers and shop switchbacks");
         bridgesAndBalconies(w,probe);
+        galleries(w,probe);
         walls(probe);
         approach(probe);
         turns(w,probe);

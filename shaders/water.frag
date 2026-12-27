@@ -1,6 +1,7 @@
 #version 410 core
 #include "frame.glsl"
 #include "shading.glsl"
+#include "skiff.glsl"
 #include "materials.glsl"
 #include "art.glsl"
 in vec3 p;
@@ -24,6 +25,7 @@ void main(){
         rings*=1.-smoothstep(13.,31.,len);
         slope+=rings.xy*.107;
     }
+    vec2 wake=skiffWater(p.xz,a.y+b.x*.36,slope);
     vec3 n=normalize(vec3(slope.x,1.,slope.y));
     float fresnel=pow(1.-sat(dot(-d,n)),2.34);
     vec2 delta=vec2(slope.x*.096,slope.y*.22)*clamp(14./len,.32,1.07);
@@ -45,10 +47,11 @@ void main(){
     float shore=abs(p.x)+wave*.185;
     color+=vec3(.46,.64,.57)*smoothstep(3.43,3.63,shore)*(.22+.37*a.y);
     color+=rings.z*vec3(.57,.74,.86);
-    float hull=texture(groundMap,p.xz/vec2(51.2,102.4)+.5).g;
+    float hull=max(wake.x,texture(groundMap,p.xz/vec2(70.4,134.4)+.5).g);
     color*=1.-extra.x*.53*hull;
     float flecks=.5+.5*sin(23.*st.y+3.*sin(st.x*3.+seconds)+seconds*1.4);
     color+=vec3(.44,.73,.74)*smoothstep(.88,.995,flecks)*smoothstep(.45,.75,hull)*(.17+.37*daylight);
+    color+=wake.y*vec3(.59,.78,.73)*(.25+.61*daylight);
     vec2 current=p.xz+vec2(.046*sin(p.z*1.5+seconds),seconds*.116);
     vec3 petal=fallen(water,current,.058+.21*smoothstep(2.,3.6,abs(p.x)));
     float fleckMask=sat(length(petal-water)*6.);

@@ -26,7 +26,8 @@ public:
     Palette palette() const;
     // Remaining first-person view displacement on each arm, left then right.
     vec2 firstPersonLean() const;
-    // Free space around the upper body and setback of the raised collar.
+    // Free space and collar setback, in the same bind units as the
+    // near-view offsets in traveler.vert. World-space contacts use metres.
     vec2 firstPersonFit() const;
     ~Traveler();
     // A non-owning contact surface for raised decks and stair flights.
@@ -38,6 +39,9 @@ public:
     // In first person yaw is the viewing direction. Travel can then be
     // backwards or sideways relative to the torso, with the same foot locks.
     void update(vec3 feet,float yaw,float dt,bool firstPerson=false);
+    // Seated pose and oar contacts in world metres.
+    void row(vec3 seat,float yaw,vec3 gripL,vec3 gripR,float reach,float lean,float t,
+             vec3 pier={},float weight=1.f,float shoreYaw=0.f);
     // In Palette mode, call mesh() again for a fresh CPU snapshot.
     const Mesh& mesh() const;
     int firstPersonIndices() const;

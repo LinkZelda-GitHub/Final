@@ -96,6 +96,19 @@ void exercise(GLFWwindow* win,bool visible){
         require(app.menu&&app.travel.sensitivity<.95f,"mouse cannot drag the sensitivity slider");
         app.travel.sensitivity=1.f;
         vec3 start=cam.eye;
+        // Bring the plan into the small test viewport. Real ImGui mouse
+        // events should mark it without moving the hero or grabbing look.
+        _glfwInputCursorPos(win,707,284);step();
+        _glfwInputScroll(win,0,-3);step();step();
+        _glfwInputCursorPos(win,707,325);step();
+        auto clickPlan=[&](int button){
+            _glfwInputMouseClick(win,button,GLFW_PRESS,0);step();
+            _glfwInputMouseClick(win,button,GLFW_RELEASE,0);step();
+        };
+        clickPlan(GLFW_MOUSE_BUTTON_LEFT);
+        require(app.guide.pin.title&&cam.eye==start&&app.menu&&!grab(),"map did not accept a pin");
+        clickPlan(GLFW_MOUSE_BUTTON_RIGHT);
+        require(!app.guide.pin.title&&cam.eye==start&&app.menu&&!grab(),"right click did not clear pin");
         _glfwInputCursorPos(win,721,130);_glfwInputScroll(win,0,-8);
         key(GLFW_KEY_W,GLFW_PRESS);step();key(GLFW_KEY_W,GLFW_RELEASE);
         require(glm::distance(start,cam.eye)<1.e-6f&&near(yaw,cam.yaw)&&near(cam.fov,defaultFov),
@@ -254,10 +267,47 @@ void exercise(GLFWwindow* win,bool visible){
         tap(GLFW_KEY_R);
         require(!cam.fly&&near(cam.fov,defaultFov)&&glm::distance(views[startView].eye,cam.eye)<.001f,
                 "reset failed");
+        // Board from the actual steps through the GLFW event loop. The
+        // mouse and perspective switch should not steer the boat.
+        cam.eye=vec3(4.12f,lane+eyeHeight,32);
+        cam.yaw=cam.bodyYaw=-90;
+        ++cam.relocation;
+        tap(GLFW_KEY_TAB);tap(GLFW_KEY_E);tap(GLFW_KEY_TAB);
+        require(!cam.boat.active(),"boarding through a menu");
+        tap(GLFW_KEY_E);
+        require(cam.boat.state==Canoe::Boarding,"E at market dock");
+        for(int i=0;i<140;i++)step();
+        require(cam.boat.state==Canoe::Paddling&&nearbyPier(cam)==6,"missed seat");
+        draw();float course=cam.boat.yaw;
+        tap(GLFW_KEY_J);mouse(80,0);step();
+        require(!cam.inspecting&&near(cam.boat.yaw,course)&&!near(cam.yaw,course),"mouse steered the boat");
+        bool third=cam.following();
+        tap(GLFW_KEY_P);draw();
+        require(near(cam.boat.yaw,course)&&cam.following()!=third,"perspective changed course");
+        tap(GLFW_KEY_P);
+        tap(GLFW_KEY_E);
+        require(cam.boat.state==Canoe::Landing,"E at berth");
+        for(int i=0;i<164;i++)step();
+        require(!cam.boat.active()&&near(cam.eye.x,piers[6].shore().x)&&
+                world.canStand({cam.eye.x,cam.eye.z},cam.feet().y),"lost walking support when disembarking");
+        tap(GLFW_KEY_E);
+        for(int i=0;i<80;i++)step();
+        key(GLFW_KEY_W,GLFW_PRESS);
+        for(int i=0;i<72;i++)step();
+        require(cam.eye.x<.64f&&cam.boat.pushOff==1.f,"first stroke did not clear the quay");
+        for(int i=0;i<48;i++)step();
+        key(GLFW_KEY_W,GLFW_RELEASE);
+        require(cam.eye.z<30&&cam.boat.speed>2.f,"W did not advance the boat");
+        key(GLFW_KEY_A,GLFW_PRESS);
+        for(int i=0;i<20;i++)step();
+        key(GLFW_KEY_A,GLFW_RELEASE);
+        require(cam.boat.yaw<course-4.f,"A did not turn the boat");
+        tap(GLFW_KEY_R);
+        require(!cam.boat.active()&&cam.eye==views[startView].eye,"R stranded the player");
         for(auto q:{Quality::Fast,Quality::Native,Quality::Balanced}){
             app.options.quality=q;draw();
         }
-        std::cout<<"Focus changes, Tab, RMB, zoom, walk, release, flight, rain, mist, doors and presets OK\n";
+        std::cout<<"Focus changes, Tab, RMB, zoom, walk, release, flight, rain, mist, doors, boat controls and presets OK\n";
     }
     shutdownUI();controls.detach(win);
 }

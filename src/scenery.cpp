@@ -1,4 +1,5 @@
 #include "world.hpp"
+#include "ridge_layout.hpp"
 #include <cmath>
 #include <algorithm>
 
@@ -96,17 +97,51 @@ void mooring(World& w,float side,float z){
 void gardenFence(World& w,float side){
     const vec3 plaster=rgb(0xe2ddcc),cap=rgb(0x4b5f61),ceramic=rgb(0x40665d);
     Frame edge(w,{side*19.766f,lane,0},-side*PI*.5f);
+    // The west gates meet a second, longer wall behind the tiled bays.
+    // Split both skins, including the seam through the southern opening.
+    auto span=[&](float left,float right){
+        if(right<=left)return;
+        float x=.5f*(left+right),width=right-left;
+        w.box({x,1.22f,-.14f},{width,2.45f,.268f},plaster,Plaster);
+        w.box({x,.346f,-.116f},{width,.692f,.321f},stone*.81f,BlueBrick);
+        w.box({x,2.414f,-.113f},{width,.149f,.428f},cap,Trim);
+    };
+    constexpr float jamb=1.02f;
     for(int i=-3;i<=3;i++){
-        w.box({i*14.f,1.22f,-.14f},{14.f,2.45f,.268f},plaster,Plaster);
-        w.box({i*14.f,.346f,-.116f},{14.f,.692f,.321f},stone*.81f,BlueBrick);
-        w.box({i*14.f,2.414f,-.113f},{14.f,.149f,.428f},cap,Trim);
+        float left=i*14.f-7.f,right=left+14.f;
+        if(side<0)for(auto entry:{ridge::south,ridge::north}){
+            float x=-entry.gate;
+            if(x+jamb<=left||x-jamb>=right)continue;
+            span(left,x-jamb);
+            left=x+jamb;
+        }
+        span(left,right);
     }
     for(int k=-4;k<=4;k++){
         if((k+int(side))%4!=0)continue;
         float x=side*k*10.42f;
         Frame section(w,dx(x));
-        w.box({0,1.426f,.127f},{10.68f,2.85f,.673f},plaster,Plaster);
-        w.box({0,.361f,.151f},{10.87f,.722f,.736f},stone*.93f,BlueBrick);
+        float gap=-(k<0?ridge::north.gate:ridge::south.gate)-x;
+        if(side<0){
+            for(float s:{-1.f,1.f}){
+                float u=gap+s*jamb;
+                float a=s*5.34f,b=s*5.435f;
+                w.box({(u+a)*.5f,1.426f,.127f},{std::abs(a-u),2.85f,.673f},plaster,Plaster);
+                w.box({(u+b)*.5f,.361f,.151f},{std::abs(b-u),.722f,.736f},stone*.93f,BlueBrick);
+                vec3 post{u,1.33f,.084f},size{.153f,2.66f,1.011f};
+                w.barrier(post,size);
+                w.box(post,size,dark,Wood);
+                w.box({u,.157f,.084f},{.213f,.314f,1.049f},stone,Rock);
+                w.box({u,2.302f,.085f},{.227f,.126f,1.041f},oak,Wood);
+            }
+            w.box({gap,2.59f,.08f},{2.185f,.362f,1.08f},dark,Wood);
+            w.box({gap,2.627f,.653f},{.661f,.514f,.097f},rgb(0x926331),Gold);
+            w.box({gap,2.627f,.708f},{.61f,.466f,.025f},ceramic*.7f,Trim);
+            w.sign({gap,2.627f,.722f},{.39f,.402f},1,rgb(0xffda83));
+        }else{
+            w.box({0,1.426f,.127f},{10.68f,2.85f,.673f},plaster,Plaster);
+            w.box({0,.361f,.151f},{10.87f,.722f,.736f},stone*.93f,BlueBrick);
+        }
         w.box({0,2.785f,.13f},{10.96f,.231f,.876f},cap,Trim);
         w.box({0,3.207f,.11f},{10.881f,.18f,.181f},cap,Trim);
         for(float sign:{-1.f,1.f}){
@@ -120,6 +155,7 @@ void gardenFence(World& w,float side){
         }
         for(int i=-2;i<=1;i++){
             float u=(i+.5f)*2.507f;
+            if(side<0&&std::abs(u-gap)<.1f)continue;
             w.box({u,1.67f,.472f},{1.52f,1.286f,.054f},rgb(0x35473c),Wood);
             for(int sign:{-1,1}){
                 w.box({u,1.667f+sign*.673f,.521f},{1.83f,.142f,.248f},stone,Rock);
@@ -473,10 +509,10 @@ void World::boat(vec3 p,float angle,bool covered){
             }
         }
     }
-    // Work the oar over open water, on the side opposite the quay.
+    // Moored craft keep the oar shipped along the gunwale.
     float s=cosf(angle)*p.x>0?-1.f:1.f;
-    vec3 grip{-.14f*s,.931f,-2.732f},blade{1.207f*s,.319f,-1.904f};
-    vec3 tip{1.785f*s,-.112f,-1.484f};
+    vec3 grip{.24f*s,.847f,-2.732f},blade{.742f*s,.54f,-.849f};
+    vec3 tip{.776f*s,.515f,-.165f};
     vec3 edge=glm::normalize(glm::cross(tip-blade,up(1)))*.143f;
     beam(grip,blade,.031f,pale,Wood);
     beam(grip,glm::mix(grip,blade,.13f),.036f,dark,Wood);
@@ -710,7 +746,9 @@ void World::landscape(){
     }
     for(float z:{-54.f,54.f}){
         box({0,-1,z},{30,4,7},stone,Bricks);
-        oval({z<0?-4.7f:6.4f,1,z*1.065f},{12,z<0?5.6f:3.4f,6},rgb(0x618964),Hill,0,Crown);
+        // The ridges now skirt the exposed granite plinths. Leave the
+        // approaches and the lower galleries clear of the uneven crown.
+        oval({z<0?-4.7f:6.4f,1,z*1.10f},{12,z<0?3.47f:2.04f,6.2f},rgb(0x618964),Hill,0,Crown);
     }
 }
 void World::details(){
@@ -737,7 +775,10 @@ void World::details(){
             vec3 b{6.513f*s,anchor,a.z};
             beam(a,b+up(a.y-b.y),.031f,dark,Metal);
             beam(b,b+up(a.y-b.y+.076f),.029f,dark,Metal);
-            float mount=window?(s<0?6.587f:6.811f):(z==7.3f&&s>0?8.047f:7.684f);
+            float mount=window?(s<0?6.587f:6.811f):7.684f;
+            if(z==-7.9f)mount=6.603f;
+            if(z==7.3f&&s>0)mount=7.765f;
+            if(high&&s<0)mount=6.866f;
             beam(b,{mount*s,b.y,b.z},.031f,dark,Metal);
             beam(b+up(.298f),b+dx(s*std::min(.647f,mount-6.52f)),.019f,dark,Metal);
         }
@@ -759,11 +800,19 @@ void World::details(){
         for(float z:{-41.f,-20.14f,-7.12f,7.63f,15.79f,23.31f,39.41f}){
             if(s<0&&z==-20.14f)z+=.423f; // Leave the full doorway of the wine shop clear.
             float x=s>0&&z==7.63f?6.96f:6.29f;
+            // Preserve the approach to the open shopfronts. The smaller
+            // jar shares the flower pot's offset and stays out of the sill.
+            if(z==-41.f)z+=1.15f;
+            if(z==7.63f)z+=s>0?.90f:.5f;
+            if(z==23.31f&&s<0)z+=.42f;
             vase({s*x,lane,z},rnd(.74f,1.1f),true);
             vase({s*(x-.02f),lane,z-.65f},.71f,false);
         }
         for(int i=0;i<3;i++){
-            vec3 t(s*15.3f,1,i*20.f-14.f);
+            vec3 t(s*(i==1?15.82f:15.3f),1,i*20.f-14.f);
+            // Leave a clear path from the tea house's back door to the
+            // southern trailhead, including the turn around the last stool.
+            if(s<0&&i==1)t={-15.37f,lane,4.20f};
             parasol(t,1.52f,(i+side+1)%3);
             branch(t+up(.724f),t+up(.831f),.796f,.834f,oak,Wood,20);
             for(int j=0;j<20;j++){
@@ -784,13 +833,13 @@ void World::details(){
             }
         }
     }
-    for(vec3 p:{vec3(5.97f,1,10.1f),vec3(-5.836f,1,17.41f),vec3(-5.863f,1,-9.989f),vec3(6.08f,1,-35.31f)})
+    for(vec3 p:{vec3(5.97f,1,10.1f),vec3(-5.836f,1,17.41f),vec3(-5.863f,1,-9.989f),vec3(6.08f,1,-35.98f)})
         stall(p,p.x>0?-PI*.5f:PI*.5f);
     umbrellaStand(*this,{-5.916f,1,12.142f},PI*.5f,0);
     umbrellaStand(*this,{6.107f,1,-15.671f},-PI*.5f,1);
     boat({2.25f,.01f,15.05f},-.093f,true);
-    boat({-2.1f,.01f,6.3f},.08f,false);
-    boat({1.47f,.01f,-9.2f},3.19f,true);
+    boat({-2.29f,.01f,5.26f},.08f,false);
+    boat({2.19f,.01f,-9.2f},3.19f,true);
     boat({-2.42f,.01f,-21.4f},.11f,true);
     boat({-2.18f,.01f,39.92f},3.14f,true);
     boat({2.28f,.01f,-44.5f},.08f,false);
@@ -943,6 +992,8 @@ void World::tree(vec3 p,float h,int variant){
     }
     leafSpray(e,phase,1.07f);
 }
+#include "west_path.inl"
+
 void World::garden(){
     // Open gaps in the canopy on the canal axis keep the tower and moon visible.
     tree({-4.13f,1,20.2f},6.17f,0);
@@ -1020,6 +1071,10 @@ void World::garden(){
         vec3 p=radial(i*2.399f);
         p=vec3(32*p.x,0,62*p.z);
         if(std::abs(p.x)<14.f)p.x+=p.x<0?-14.f:14.f;
+        if(p.x< -26.f&&p.z> -32.f&&p.z<11.f){
+            p.x=-38.75f+1.4f*sinf(p.z);
+            p.y=west::slope(-p.x,p.z)-.61f;
+        }
         tree(p,rnd(7.f,13.3f),3);
     }
     for(float side:{-1.f,1.f}){
@@ -1046,8 +1101,15 @@ void World::garden(){
         }
     }
     endGardens(*this);
+    auto saved=gen;
+    gen.seed(516319);
+    west::build(*this);
+    gen=saved;
 }
+#include "foothills.inl"
+
 void World::hills(){
+    Woodland wood;
     // Rounded rectangular contours keep the slopes outside even the furthest
     // houses. Staggered foothills and overlapping crests close the horizon
     // from the roofline as well as from a walking camera.
@@ -1089,15 +1151,17 @@ void World::hills(){
                 Block& tile=block((previous[j].p+next[j+1].p)*.5f);
                 tile.mesh.quad(previous[j],next[j],next[j+1],previous[j+1]);
             }
+            float eddy=.813f*sinf(.212f*i)+.572f*cosf(.131f*i+layer);
             if(layer==0){
-                // Split the distant tree line into small overlapping sprays
-                // instead of putting solid spheres against the sky.
-                vec3 p=previous[10].p;
-                if(i%3!=0&&std::abs(p.x)>13){
-                    float h=rnd(.81f,1.568f);
-                    vec3 tone=rgb(0x426954)*rnd(.74f,1.09f);
-                    oval(p+up(.127f*h),{1.414f*h,h,1.16f*h},tone,Pine,i,Sprigs);
-                }
+                // Keep the existing procedural sequence for the town and
+                // gates built after the hillside. The grove has its own seed.
+                if(i%3&&std::abs(previous[10].p.x)>13)gen.discard(2);
+                if(i%2==0)wood.stand(*this,0,1.79f+eddy,previous,next);
+                if(i%3==0)wood.stand(*this,0,5.76f+1.76f*eddy,previous,next);
+                if(i%3==2)wood.stand(*this,0,9.83f+eddy,previous,next);
+            }else{
+                if(layer==1&&i%5==2)wood.stand(*this,1,4.15f+eddy,previous,next);
+                if(i%(3+layer)==1)wood.stand(*this,layer,6.93f+.77f*eddy,previous,next);
             }
             previous.swap(next);
         }

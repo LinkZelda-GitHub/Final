@@ -34,7 +34,7 @@ void main(){
     vec3 n=normalize(mat3(model)*normal);
     leafNormal=n;
     vec3 v=normalize(eye-p);
-    vec3 q=(p.xzy+vec3(29.,56.,1.)+.13*n.xzy)/vec3(58.,112.,14.);
+    vec3 q=probeUV(p+.13*n).xzy;
     vec4 openSky=textureLod(skyTransfer,q,0.);
     float opening=sat(.5*openSky.a+.84*dot(n,openSky.xyz));
     float overhead=.46+.54*opening;
@@ -57,7 +57,7 @@ void main(){
     float contact=clamp(.57+.5*length(local)+.2*n.y,.26,1.);
     vec3 fill=skyLight()*overhead+directLight()*.033;
     if(lampPower>.005)
-        fill+=vec3(.78,.29,.064)*lampPower*textureLod(irradiance,(p+vec3(29,1,56))/vec3(58,14,112),0.).r;
+        fill+=vec3(.78,.29,.064)*lampPower*textureLod(irradiance,probeUV(p),0.).r;
     lightCoord=lightVP*vec4(p+n*.029,1.);
     float haze=1.-exp(-.00345*sky.w*(1.+.34*season.w)*max(.0,range-2.4));
     airTint=distantAir(-v)*haze;

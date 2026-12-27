@@ -1,4 +1,6 @@
 #include "world.hpp"
+#include "canoe.hpp"
+#include "ridge_layout.hpp"
 #include "panel_ranges.hpp"
 #include "showcase.hpp"
 #include <algorithm>
@@ -194,7 +196,7 @@ void checkPanels(const World& w){
 }
 void checkPaths(const World& w){
     // Flood-fill a 20 cm grid. Bridge rails and shop corners are solid even at sprint speed.
-    constexpr int nx=191,nz=515; // Pad the new walkable decks that extend to +/-50.03 m.
+    constexpr int nx=345,nz=665; // Include both tower galleries and the two gate stairs.
     std::vector<int> grid(nx*nz);
     auto xy=[](int index){return vec2((index%nx-nx/2)*.2f,(index/nx-nz/2)*.2f);};
     auto index=[](vec2 p){return (nz/2+int(roundf(p.y*5)))*nx+nx/2+int(roundf(p.x*5));};
@@ -237,6 +239,11 @@ void checkPaths(const World& w){
             target({s*(z==-7.f&&s>0?17.4f:14.03f),z});
         }
     }
+    // The individual ridge, tower and boat tests start at these approaches.
+    // Verify the link from the ordinary spawn with all shop doors closed.
+    for(const auto& pier:piers)target(pier.shore());
+    for(float gate:{ridge::north.gate,ridge::south.gate})target({ridge::alleyX,gate});
+    for(float side:{-1.f,1.f})target({side*5.457f,side*41.50f});
     for(auto& entry:w.doors)
         target(vec2(entry.sill.x,entry.sill.z)+vec2(-entry.axis.y,entry.axis.x)*1.2f);
     for(float side:{-1.f,1.f}){

@@ -2,6 +2,7 @@
 #include "frame.glsl"
 #include "materials.glsl"
 #include "photo_environment.glsl"
+#include "woodland.glsl"
 in vec3 worldPos,N,color;
 in vec2 tex;
 flat in int mat;
@@ -10,6 +11,7 @@ void main(){
     // Cache the colour, emissive mask and depth of both banks. The live
     // glass shader relights these probes as the clock and weather change.
     if(kind==Sprigs&&texture(surface,tex,-.55).a<.52)discard;
+    if(mat==Pine)crownTips(worldPos,tex);
     if(mat==Sign&&texture(brush,tex/8.).r<.37)discard;
     if(mat==Foliage&&abs(tex.x-.5)>.18)discard;
     vec3 base=color;

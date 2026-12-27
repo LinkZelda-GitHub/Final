@@ -1,6 +1,7 @@
 #version 410 core
 #include "frame.glsl"
 #include "shading.glsl"
+#include "skiff.glsl"
 #include "photo_environment.glsl"
 in vec3 p;
 layout(location=0)out vec4 outColor;
@@ -27,6 +28,7 @@ void main(){
         rings*=1.-smoothstep(14.,32.,dist);
         slope+=rings.xy*.094;
     }
+    vec2 wake=skiffWater(p.xz,crossWave.y+windWave.x*.35,slope);
     vec3 n=normalize(vec3(slope.x,1.,slope.y));
     vec3 bounce=reflect(-v,n);
     // Trace above the plane from this pixel, then mirror the resulting ray
@@ -42,7 +44,7 @@ void main(){
     float shade=visibility(p,vec3(0.,1.,0.));
     float bed=texture(surface,p.xz*.056).r;
     float bank=1.-smoothstep(2.8,3.613,abs(p.x)+swell.r*.19);
-    float hull=texture(groundMap,p.xz/vec2(51.2,102.4)+.5).g;
+    float hull=max(wake.x,texture(groundMap,p.xz/vec2(70.4,134.4)+.5).g);
     vec3 scatter=mix(vec3(.061,.086,.052),vec3(.094,.121,.083),bed);
     scatter=mix(scatter,vec3(.074,.106,.112),season.w);
     vec3 light=skyLight()*.95+directLight()*shade*.56;
@@ -71,6 +73,7 @@ void main(){
     color+=erosion*vec3(.058,.066,.038)*light*(.58+windWave.y);
     color*=1.-.59*hull*extra.x;
     color+=vec3(.52,.166,.061)*localLight(p)*lampPower*(.17+.24*swell.x);
+    color+=wake.y*vec3(.59,.78,.73)*light;
     vec2 current=p.xz+vec2(.052*sin(p.z*1.53+seconds),seconds*.112);
     vec3 petals=fallen(vec3(.1),current,.026+.13*(1.-bank));
     float mask=sat(length(petals-.1)*4.);

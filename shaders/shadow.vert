@@ -8,7 +8,7 @@ void main(){
     vec3 tintColor;
     vec3 p=animate(material,tintColor);
     // Material IDs are constant per triangle. Cull non-casters before rasterization.
-    bool hidden=material==Sign||material==Foliage||
+    bool hidden=material==Sign||material==Foliage||material==Pine||
                 (season.w>.65&&(material==WaterPlant||material==Petal));
     if(passID!=1){
         hidden=hidden||material==Leaves||material==Willow||material==Blossom||material==Grass;

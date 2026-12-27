@@ -1,5 +1,6 @@
 #pragma once
 #include "render.hpp"
+#include "guide.hpp"
 struct GLFWwindow;
 namespace zh {
 struct Travel {
@@ -9,6 +10,7 @@ struct Travel {
 struct App {
     Camera camera;
     Travel travel;
+    FieldGuide guide;
     Clock clock;
     Options options;
     bool menu=false,hud=true,save=false,minimap=false,focused=true,recording=false;

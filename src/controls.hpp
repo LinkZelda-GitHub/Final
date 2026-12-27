@@ -1,5 +1,7 @@
 #pragma once
 #include "interface.hpp"
+#include "canoe.hpp"
+#include "bell.hpp"
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <cmath>
@@ -46,22 +48,44 @@ class Controls {
                   float(down(win,GLFW_KEY_E))-down(win,GLFW_KEY_Q),
                   float(down(win,GLFW_KEY_W))-down(win,GLFW_KEY_S));
         if(!cam.fly)keys.y=0;
+        bool sprint=down(win,GLFW_KEY_LEFT_SHIFT)||down(win,GLFW_KEY_RIGHT_SHIFT);
+        if(cam.boat.state!=Canoe::Moored){
+            bool aboard=cam.boat.active();
+            paddle(cam,world,{keys.x,keys.z},dt,sprint);
+            if(aboard){speed=0;return;}
+        }
         if(glm::dot(keys,keys)==0){speed=0;return;}
         if(cam.tour){cam.toggleTour(world);speed=0;}
-        bool sprint=down(win,GLFW_KEY_LEFT_SHIFT)||down(win,GLFW_KEY_RIGHT_SHIFT);
         float base=cam.fly?4.6f:a.travel.walkSpeed;
         float goal=base*(sprint?1.72f:1.f);
         if(!cam.fly){
             vec3 foot=cam.feet();
-            if(auto run=world.stepAt({foot.x,foot.z},foot.y)){
-                // Shorter controlled strides on a steep flight. Side steps
-                // and movement along a landing retain full steering speed.
-                float angle=glm::radians(cam.yaw);
-                vec2 v{keys.x*cosf(angle)+keys.z*sinf(angle),keys.x*sinf(angle)-keys.z*cosf(angle)};
-                float across=std::abs(glm::dot(glm::normalize(v),run->forward));
+            vec2 p(foot.x,foot.z);
+            float angle=glm::radians(cam.yaw);
+            vec2 v=glm::normalize(vec2(keys.x*cosf(angle)+keys.z*sinf(angle),
+                                      keys.x*sinf(angle)-keys.z*cosf(angle)));
+            auto run=world.stepAt(p,foot.y);
+            // Leave a braking distance in front of the bottom and top
+            // treads. A fast approach can cover .29 m in one long frame.
+            if(!run&&sprint){
+                // Keep this probe fixed through the deceleration: shrinking
+                // it with speed can drop the stair for one frame and reapply
+                // sprint at the very first riser.
+                if(auto next=world.stepAt(p+v*.40f,foot.y)){
+                    auto local=next->local(p);
+                    float along=glm::dot(v,next->forward);
+                    if(next->count>1&&std::abs(along)>.68f&&
+                       ((local.y<0&&along>0)||(local.y>next->run*next->count&&along<0)))run=next;
+                }
+            }
+            if(run){
+                float across=std::abs(glm::dot(v,run->forward));
                 float grade=run->rise/run->run;
                 goal*=glm::mix(1.f,glm::clamp(1.f-.64f*grade,.53f,.90f),across);
-                if(run->count>1)goal=std::min(goal,sprint?2.28f:1.47f);
+                if(run->count>1){
+                    float limit=grade>.50f?(sprint?2.10f:1.24f):(sprint?2.28f:1.47f);
+                    goal=std::min(goal,limit);
+                }
             }
         }
         // Integrate a brief speed ramp, with no drift after the keys are released.
@@ -188,7 +212,7 @@ public:
         if(pressed(GLFW_KEY_C))cam.toggleTour(w);
         if(pressed(GLFW_KEY_B))a.options.air.choose(a.options.air.mode+1);
         if(pressed(GLFW_KEY_F))cam.toggleFlight(w);
-        if(pressed(GLFW_KEY_J)&&!cam.fly&&!cam.tour){
+        if(pressed(GLFW_KEY_J)&&!cam.fly&&!cam.tour&&!cam.boat.active()){
             cam.inspect();a.menu=false;zoomLeft=scroll=0;
         }
         if(pressed(GLFW_KEY_P)){
@@ -209,13 +233,25 @@ public:
         syncCursor(win,a);
         if(a.focused&&!a.menu){
             look(win,a,dt);
-            if(pressed(GLFW_KEY_E)&&!cam.fly&&!cam.tour&&!cam.inspecting&&w.nearbyDoor(cam.feet())>=0){
-                if(!w.toggleDoor(cam.feet()))a.notify("请先离开门槛，再关门");
+            if(pressed(GLFW_KEY_E)&&!cam.fly&&!cam.tour&&!cam.inspecting){
+                if(!cam.boat.active()&&w.nearbyDoor(cam.feet())>=0){
+                    if(!w.toggleDoor(cam.feet()))a.notify("请先离开门槛，再关门");
+                }else if(nearBell(cam)){
+                    if(a.time-a.options.bellStrike>1.82f){
+                        a.options.bellStrike=a.time;
+                        strikeBell();
+                    }
+                }else if(nearbyPier(cam)>=0){
+                    if(usePier(cam,w)){
+                        if(cam.boat.state==Canoe::Calling)a.notify("小舟正在驶来，可先在岸上走走");
+                    }else if(cam.boat.state==Canoe::Paddling)a.notify("沿石阶平行靠岸，再按 E");
+                }else if(cam.boat.state==Canoe::Paddling)a.notify("靠近河埠石阶，再按 E 上岸");
             }
             walk(win,a,w,dt);
             if(cam.tour)cam.cruise(dt);
         }else speed=zoomLeft=0;
         w.tickDoors(dt,cam.feet());
+        a.guide.visit(cam,a.time);
         scroll=0;resetZoom=false;taps.fill(false);
     }
 };

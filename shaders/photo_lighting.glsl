@@ -2,7 +2,7 @@
 // The sky radiance (and hence the light in every recess) remains time-dependent.
 uniform sampler3D skyTransfer;
 vec4 ambientProbe(vec3 p,vec3 n){
-    vec3 q=(p.xzy+vec3(29.,56.,1.)+.193*n.xzy)/vec3(58.,112.,14.);
+    vec3 q=probeUV(p+.193*n).xzy;
     vec4 skyTerm=texture(skyTransfer,q);
     vec3 beyond=abs(q-.5);
     float border=smoothstep(.46,.5,max(max(beyond.x,beyond.y),beyond.z));
@@ -120,7 +120,7 @@ vec3 lightFinish(Finish f,vec3 p,vec3 face,vec3 v,float ao,bool plant,bool trans
     // towards local lamps. It cannot wash every face of a column equally.
     float source=max(lampPower,.18*smoothstep(.03,.48,interior));
     if(!translucent&&source>.006){
-        vec4 lamp=texture(irradiance,(p+vec3(29,1,56))/vec3(58,14,112));
+        vec4 lamp=texture(irradiance,probeUV(p));
         vec3 dl=lamp.gba/max(lamp.r,.001);
         float concentration=sat(length(dl));
         vec3 l=dl/max(.001,concentration);

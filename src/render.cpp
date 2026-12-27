@@ -1,4 +1,6 @@
 #include "render.hpp"
+#include "canoe.hpp"
+#include "bell.hpp"
 #include "camera_rig.hpp"
 #include "traveler.hpp"
 #include "footprints.hpp"
@@ -6,7 +8,9 @@
 #include "paint_texture.hpp"
 #include "reflection_bounds.hpp"
 #include "panel_ranges.hpp"
+#include "occlusion.hpp"
 #include <glad/gl.h>
+#include <GLFW/glfw3.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <fstream>
 #include <iostream>
@@ -84,6 +88,7 @@ struct Program {
             std::string src=source(path);
             // GLSL requires #version first. Specialize both stages so the
             // linker can drop unused varyings as well as fragment work.
+            src.insert(src.find('\n')+1,"#define ACTOR_SCALE "+std::to_string(travelerScale)+"\n");
             if(variant)src.insert(src.find('\n')+1,std::string("#define ")+variant+"\n");
             const char* code=src.c_str();
             glShaderSource(sh,1,&code,nullptr);
@@ -155,17 +160,30 @@ GLuint png(const char* filename,int channels,GLenum wrap){
     stbi_image_free(pixels);
     return id;
 }
+// Retain the original street-level texels when extending beyond both gates.
+// Above the chimneys we only need to resolve the galleries of the two towers.
+// Both light fields use the same nonuniform Y samples (see probe.glsl).
+struct ProbeGrid {
+    static constexpr int width=216,height=72,depth=432;
+    static constexpr float xStep=58.f/192.f,yStep=14.f/48.f,zStep=112.f/352.f;
+    static constexpr float topStep=.68f,lastLow=-1.f+47.5f*yStep;
+    static float level(int i){return i<48?-1.f+(i+.5f)*yStep:lastLow+(i-47)*topStep;}
+};
 GLuint bakeLights(const std::vector<Light>& lights){
-    // A stationary irradiance volume. Daylight controls the intensity at runtime.
-    constexpr int W=192,H=48,D=352;
-    vec3 step=vec3(58,14,112)/vec3(W,H,D),start=vec3(-29,-1,-56)+.5f*step;
+    constexpr int W=ProbeGrid::width,H=ProbeGrid::height,D=ProbeGrid::depth;
+    constexpr float sx=ProbeGrid::xStep,sz=ProbeGrid::zStep;
+    vec3 step(sx,ProbeGrid::yStep,sz),start=vec3(29.f+sx*(.5f-W),ProbeGrid::level(0),sz*(.5f-D*.5f));
+    float heights[H];
+    for(int i=0;i<H;i++)heights[i]=ProbeGrid::level(i);
     std::vector<vec4> field(W*H*D,vec4(0));
     for(auto& lamp:lights){
         float reach=lamp.size*5.9f;
         glm::ivec3 lo=glm::max(glm::ivec3(0),glm::ivec3((lamp.p-reach-start)/step));
         glm::ivec3 hi=glm::min(glm::ivec3(W-1,H-1,D-1),glm::ivec3((lamp.p+reach-start)/step)+1);
+        lo.y=int(std::lower_bound(heights,heights+H,lamp.p.y-reach)-heights);
+        hi.y=int(std::upper_bound(heights,heights+H,lamp.p.y+reach)-heights)-1;
         for(int z=lo.z;z<=hi.z;z++)for(int y=lo.y;y<=hi.y;y++)for(int x=lo.x;x<=hi.x;x++){
-            vec3 d=start+vec3(x,y,z)*step-lamp.p;
+            vec3 d=vec3(start.x+x*sx,heights[y],start.z+z*sz)-lamp.p;
             float r2=glm::dot(d,d)/sq(lamp.size);
             if(r2>=34.f)continue;
             float power=1.69f*sq(1-r2/34.f)/(1+1.05f*r2);
@@ -183,7 +201,7 @@ GLuint bakeLights(const std::vector<Light>& lights){
 }
 // Ground proximity for the contact darkening under shop fronts, trees and moored boats.
 GLuint bakeGround(const World& world){
-    constexpr int W=512,H=1024;
+    constexpr int W=704,H=1344;
     std::vector<vec4> field(W*H,vec4(0));
     auto draw=[&](const Obstacle& o,int channel){
         float r=glm::length(o.half)+2.1f;
@@ -291,6 +309,7 @@ struct Geometry {
     ~Geometry(){glDeleteBuffers(1,&vbo);glDeleteBuffers(1,&ebo);}
 };
 struct Frustum {
+    const Occlusion* visibility=nullptr;
     std::array<vec4,6> planes;
     explicit Frustum(const mat4& vp,ReflectionRegion crop={}){
         auto m=glm::transpose(vp);
@@ -300,18 +319,17 @@ struct Frustum {
     bool sees(vec3 center,vec3 extents)const{
         for(vec4 p:planes)
             if(glm::dot(vec3(p),center)+p.w+glm::dot(glm::abs(vec3(p)),extents)<0)return false;
-        return true;
+        return !visibility||!visibility->hidden(center,extents);
     }
 };
 struct Batch {
     GLuint vao,instances,alternateVao=0,detailEbo=0;
     int count,n,kind,alternateCount=0;
-    bool lateShadow=false;
+    bool grouped=false;
     vec3 center,extents;
     Batch(const Geometry& g,const Mesh& m,const Instance* ptr,int size,int mode,const Geometry* alternate=nullptr,
           const std::vector<uint32_t>* proxy=nullptr){
         kind=mode;count=g.count;n=size;
-        lateShadow=mode>Box;
         instances=upload(GL_ARRAY_BUFFER,ptr,n*sizeof(Instance));
         auto layout=[&](const Geometry& geometry,GLuint elements=0){
             GLuint id;
@@ -360,6 +378,93 @@ struct Batch {
         glBindVertexArray(other?alternateVao:vao);
         glDrawElementsInstanced(GL_TRIANGLES,vertices,GL_UNSIGNED_INT,nullptr,n);
         return size_t(vertices)*n/3;
+    }
+};
+
+// Subdivide large town blocks into short runs. Adjacent visible runs
+// are rejoined without changing the order of the original surfaces.
+struct ShapeGroup {
+    struct Row {vec3 center,extent; unsigned begin,end; bool late;};
+    std::vector<Instance> source,visible;
+    std::vector<Row> rows;
+    bool available() const{return !rows.empty();}
+    void add(int kind,const std::vector<Instance>& items,bool late){
+        unsigned offset=unsigned(source.size());
+        source.insert(source.end(),items.begin(),items.end());
+        vec3 lo(1.e7f),hi(-1.e7f);
+        unsigned begin=offset;
+        for(unsigned i=offset;i<source.size();++i){
+            const auto& instance=source[i];
+            auto& m=instance.model;
+            vec3 center(m[3]);
+            vec3 e=glm::abs(vec3(m[0]))+glm::abs(vec3(m[1]))+glm::abs(vec3(m[2]));
+            if(kind==Box)e*=.5f;
+            if(kind==Rod)e-=glm::abs(vec3(m[1]))*.5f;
+            if(kind==Fruit||kind==Crown)e*=1.12f;
+            if(kind==BambooSpray||kind==FlowerHead)e*=1.20f;
+            int material=int(instance.tint.w+.5f);
+            float pad=material>=200?.34f:material>=100?.085f:.01f;
+            if(instance.hinge.y>0.f)
+                pad+=.77f*(glm::distance(center,vec3(instance.hinge))+glm::length(e));
+            if(material%100==Grass||material%100==Leaves||material%100==Blossom||
+               material%100==Willow||material%100==Foliage||material%100==WaterPlant)pad+=.97f;
+            e+=vec3(pad);
+            lo=glm::min(lo,center-e);hi=glm::max(hi,center+e);
+            unsigned n=i+1-begin;
+            vec3 d=hi-lo;
+            if(i+1<source.size()&&n<40&&(n<8||glm::dot(d,d)<32.f))continue;
+            rows.push_back({.5f*(lo+hi),.5f*d,begin,i+1,late});
+            begin=i+1;lo=vec3(1.e7f);hi=vec3(-1.e7f);
+        }
+    }
+    // Keep the static transforms resident when the driver supports it.
+    // GL 4.1 drivers without ARB_base_instance pack the same visible
+    // spans into one streamed instance buffer per primitive type instead.
+    struct Command {GLuint count,instance;};
+    using DrawCalls=void (GLAPIENTRY *)(GLenum,GLsizei,GLenum,const void*,GLsizei,GLuint);
+    DrawCalls drawCalls=nullptr;
+    std::vector<Command> commands;
+    size_t triangles=0;
+    void init(){
+        if(glfwExtensionSupported("GL_ARB_base_instance"))
+            drawCalls=reinterpret_cast<DrawCalls>(glfwGetProcAddress("glDrawElementsInstancedBaseInstance"));
+        if(drawCalls){
+            std::vector<Instance>().swap(source);
+        }else visible.reserve(source.size());
+        commands.reserve(rows.size());
+    }
+    size_t draw(Batch& b,const Frustum& view,bool secondary,int part,float floor,bool reuse){
+        bool coarse=secondary&&b.alternateVao;
+        GLuint indices=GLuint(coarse?b.alternateCount:b.count);
+        if(!reuse){
+            commands.clear();
+            triangles=0;
+            for(const auto& row:rows){
+                if((part==1&&row.late)||(part==2&&!row.late))continue;
+                if(row.center.y+row.extent.y<floor||!view.sees(row.center,row.extent))continue;
+                if(!commands.empty()&&commands.back().instance+commands.back().count==row.begin)
+                    commands.back().count+=row.end-row.begin;
+                else commands.push_back({row.end-row.begin,row.begin});
+                triangles+=row.end-row.begin;
+            }
+            triangles*=indices/3;
+        }
+        if(!triangles)return 0;
+        if(drawCalls){
+            glBindVertexArray(coarse?b.alternateVao:b.vao);
+            for(auto& c:commands)drawCalls(GL_TRIANGLES,indices,GL_UNSIGNED_INT,nullptr,c.count,c.instance);
+        }else{
+            if(!reuse){
+                visible.clear();
+                for(const auto& cmd:commands)
+                    visible.insert(visible.end(),source.data()+cmd.instance,source.data()+cmd.instance+cmd.count);
+                glBindBuffer(GL_ARRAY_BUFFER,b.instances);
+                glBufferData(GL_ARRAY_BUFFER,visible.size()*sizeof(Instance),visible.data(),GL_STREAM_DRAW);
+                b.n=int(visible.size());
+            }
+            b.draw(secondary);
+        }
+        return triangles;
     }
 };
 
@@ -438,8 +543,26 @@ struct SprigDraw {
                 indices=std::min(shoots*12*6,batch.alternateCount);
             }
             auto& group=tiers[tier];
-            group.insert(group.end(),cell.items.begin(),cell.items.end());
-            limit[tier]=std::max(limit[tier],indices);
+            if(detailed){
+                // Keep the cell's draw order. Omit wholly hidden sprays,
+                // then bound the number of shoots by photo_leaf.vert's
+                // per-instance distance. No leaf with positive area is lost.
+                for(const auto& item:cell.items){
+                    const mat4& m=item.model;
+                    vec3 center(m[3]);
+                    // Enclose the expanded tips, petioles and wind motion.
+                    vec3 half=1.684f*(glm::abs(vec3(m[0]))+glm::abs(vec3(m[1]))+glm::abs(vec3(m[2])))+vec3(.451f);
+                    if(!frustum.sees(center,half))continue;
+                    group.push_back(item);
+                    float range=glm::distance(center,eye);
+                    float amount=(fast?15.f:22.f)-.64f*std::max(0.f,range-4.f);
+                    int shoots=std::clamp(int(std::ceil(amount)),5,21);
+                    limit[tier]=std::max(limit[tier],std::min(shoots*12*6,batch.alternateCount));
+                }
+            }else{
+                group.insert(group.end(),cell.items.begin(),cell.items.end());
+                limit[tier]=std::max(limit[tier],indices);
+            }
         }
         glBindVertexArray(detailed?batch.alternateVao:batch.vao);
         glBindBuffer(GL_ARRAY_BUFFER,batch.instances);
@@ -547,6 +670,7 @@ struct alignas(16) FrameData {
     mat4 lampVP[2];
     vec4 lampInfo[2],lampWeights;
     Footprints::Data trail;
+    vec4 vessel,stroke,chime;
 };
 struct Palette {
     float hour;
@@ -621,6 +745,8 @@ struct Renderer::Impl {
     Timing timing;
     PanelDraw panels;
     SprigDraw sprigs;
+    std::array<ShapeGroup,ShapeCount> shapes;
+    Occlusion occlusion,mirrorCover;
     Program scene{"scene.vert","scene.frag","FIXED_ART 1"},
         inkScene{"scene.vert","scene.frag","FIXED_ART 2"},
         inkSprigs{"scene.vert","scene.frag","FIXED_ART 2\n#define INK_SPRIG"},
@@ -688,13 +814,13 @@ struct Renderer::Impl {
     Traveler traveler{Traveler::Output::Palette};
     std::unique_ptr<SkinStream> skin;
     std::unique_ptr<Geometry> bodyGeo;
-    std::unique_ptr<Batch> body;
+    std::unique_ptr<Batch> body,canoe,oar;
     Target bodyDepth;
     std::vector<Light> lampSources;
     float lastPose=-1;
     bool bodyVisible=false;
     Footprints prints;
-    Impl(const World& w):rig(w),lampSources(w.lights){
+    Impl(const World& w):occlusion(w),mirrorCover(w),rig(w),lampSources(w.lights){
         traveler.setWorld(&w);
         glGenVertexArrays(1,&quad);glBindVertexArray(quad);
         noise=png("assets/surface.png",4,GL_REPEAT);
@@ -714,7 +840,7 @@ struct Renderer::Impl {
         GLint alignment;
         glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT,&alignment);
         stride=(int(sizeof(FrameData))+alignment-1)/alignment*alignment;
-        cover.resize(1024,2048,Target::Shadow);
+        cover.resize(1184,2432,Target::Shadow);
         glGenSamplers(1,&comparison);
         glSamplerParameteri(comparison,GL_TEXTURE_COMPARE_MODE,GL_COMPARE_REF_TO_TEXTURE);
         glSamplerParameteri(comparison,GL_TEXTURE_COMPARE_FUNC,GL_LEQUAL);
@@ -734,6 +860,16 @@ struct Renderer::Impl {
         geo.push_back(std::make_unique<Geometry>(leafSpray()));
         alternate[Sprigs]=geo.back().get();
         Instance identity{mat4(1),vec4(1,1,1,0)};
+        auto floating=[&](const Mesh& m){
+            geo.push_back(std::make_unique<Geometry>(m));
+            auto batch=std::make_unique<Batch>(*geo.back(),m,&identity,1,-1);
+            // ELEMENT_ARRAY_BUFFER is VAO state. Leave the neutral VAO
+            // bound before creating the next geometry's element buffer.
+            glBindVertexArray(quad);
+            return batch;
+        };
+        canoe=floating(canoeMesh());
+        oar=floating(paddleMesh());
         bodyDepth.resize(1152,768,Target::Shadow);
         bodyGeo=std::make_unique<Geometry>(traveler.mesh());
         body=std::make_unique<Batch>(*bodyGeo,traveler.mesh(),&identity,1,-2,nullptr,&traveler.proxyIndices());
@@ -751,14 +887,15 @@ struct Renderer::Impl {
                 if(items.empty())continue;
                 if(k==Sprigs)sprigs.add(items);
                 else{
-                    auto batch=std::make_unique<Batch>(*geo[k],w.shapes[k],items.data(),
-                                                       int(items.size()),k,alternate[k]);
-                    // The first pass also clears the atlas and draws all panels.
-                    // Distribute one in four 18 m cells over the second pass to
-                    // smooth frame times on both sides of the river.
-                    if(k==Box)batch->lateShadow=(unsigned(entry.first.first+entry.first.second)%4)==3;
-                    batches.push_back(std::move(batch));
+                    bool late=k>Box||(unsigned(entry.first.first+entry.first.second)%4)==3;
+                    shapes[k].add(k,items,late);
                 }
+            }
+            if(shapes[k].available()){
+                auto& models=shapes[k].source;
+                batches.push_back(std::make_unique<Batch>(*geo[k],w.shapes[k],models.data(),int(models.size()),k,alternate[k]));
+                batches.back()->grouped=true;
+                shapes[k].init();
             }
             if(k==Box)for(const auto& d:w.doors){
                 auto batch=std::make_unique<Batch>(*geo[k],w.shapes[k],d.leaves.data(),int(d.leaves.size()),k);
@@ -817,6 +954,12 @@ struct Renderer::Impl {
         auto& p=pass==1||pass==4?shadow:pass==5?facade:surface;
         p.use();
         Frustum frustum(f.vp,crop);
+        float floor=reflected?f.extra.y-.025f:-1.e6f;
+        if(pass==0||pass==4||reflected){
+            Occlusion& coverage=reflected?mirrorCover:occlusion;
+            coverage.project(f.vp,floor);
+            frustum.visibility=&coverage;
+        }
         if(reflected)glFrontFace(GL_CW);
         int last=-10;
         bool secondary=(pass==1||reflected)&&reduced;
@@ -837,10 +980,9 @@ struct Renderer::Impl {
             if(pass==3&&k!=Ball&&k!=Shade&&k!=Crown)continue;
             if(pass==1&&((k==Sprigs&&!dappled)||k==Tuft))continue;
             if(part==Casters::Structures&&k>Box)continue;
-            if(part==Casters::First&&batch->lateShadow)continue;
-            if(part==Casters::Second&&!batch->lateShadow)continue;
-            if(k!=Sprigs&&!frustum.sees(batch->center,batch->extents))continue;
-            if(k==BambooSpray&&reflected&&glm::length(batch->center-vec3(f.camera))>42)continue;
+            if(part==Casters::First&&k>Box)continue;
+            if(part==Casters::Second&&(k<0||(k==Box&&!batch->grouped)))continue;
+            if(k!=Sprigs&&!batch->grouped&&!frustum.sees(batch->center,batch->extents))continue;
             if(k!=last){
                 // Panels, leaves and grass are visible on both sides.
                 if(pass!=3){
@@ -859,13 +1001,24 @@ struct Renderer::Impl {
                 last=k;
             }
             size_t tris;
-            if(k==-1)tris=panels.draw(*batch,frustum,smallerPanels,reflected?f.extra.y-.025f:-1e6f);
+            if(k==-1)tris=panels.draw(*batch,frustum,smallerPanels,floor);
             else if(k==Sprigs)tris=sprigs.draw(*batch,frustum,vec3(f.camera),reflected,scanLeaves,f.modes.w==0);
-            else tris=batch->draw(secondary);
+            else if(batch->grouped){
+                int section=part==Casters::First?1:part==Casters::Second?2:0;
+                tris=shapes[k].draw(*batch,frustum,secondary,section,floor,pass==0&&k==Box);
+            }else tris=batch->draw(secondary);
             if(pass==0)triangleCount+=tris;
         }
         if(pass!=3)glDisable(GL_CULL_FACE);
         if(last==Sprigs&&leafProgram)p.use();
+        // Dynamic props share the live shadow pass, never the baked
+        // occlusion, facade or rain maps. Both meshes have two-sided panels.
+        if((pass==0||reflected||pass==4||(pass==1&&leafShadow&&part!=Casters::Second))&&
+           frustum.sees({f.vessel.x,.44f,f.vessel.y},{1.53f,1.04f,1.53f})){
+            glUniform1i(p.kind,-1);
+            auto tris=canoe->draw(false)+oar->draw(false);
+            if(pass==0)triangleCount+=tris;
+        }
         if(bodyVisible&&(pass==0||(reflected&&frustum.sees(vec3(f.playerInfo)+up(.93f),vec3(.87f,1.14f,.87f))))){
             auto& actorProgram=f.modes.x==0?photoActor:artActor;
             actorProgram.use();
@@ -943,8 +1096,8 @@ struct Renderer::Impl {
     void bakeSky(FrameData snapshot){
         // Rasterize the actual roofs, arcades, towers and tree cores from
         // 24 sky directions. Reuse the same field in the camera and mirrors.
-        constexpr int views=24,W=192,H=48,D=352;
-        constexpr int depthW=544,depthH=960;
+        constexpr int views=24,W=ProbeGrid::width,H=ProbeGrid::height,D=ProbeGrid::depth;
+        constexpr int depthW=704,depthH=1216;
         std::array<vec2,views> slopes;
         Program integrate("screen.vert","sky_transfer.frag");
         GLuint fbo,slices;
@@ -969,9 +1122,12 @@ struct Renderer::Impl {
             auto s=vec2(cosf(a),sinf(a))*std::min(3.3f,std::sqrt(1-y*y)/y);
             slopes[i]=s;
             mat4 m(0.f);
-            m[0][0]=1.f/38;m[2][1]=1.f/68;
-            m[1]={-s.x/38,-s.y/68,-1.f/25,0};
-            m[3]={4*s.x/38,4*s.y/68,17.f/25,1};
+            // Shear about the middle of the occupied height. Slanted views
+            // have enough overscan for both the street and the sixth storey.
+            vec2 scale=1.f/(vec2(37.f,69.f)+13.f*glm::abs(s));
+            m[0][0]=scale.x;m[2][1]=scale.y;
+            m[1]={-s.x*scale.x,-s.y*scale.y,-1.f/25,0};
+            m[3]={12*s.x*scale.x,12*s.y*scale.y,17.f/25,1};
             // This XZ projection has its Y axis reversed relative to a top view.
             glFrontFace(GL_CW);
             uniforms(snapshot,m,1);
@@ -995,7 +1151,7 @@ struct Renderer::Impl {
             glFramebufferTextureLayer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,skyVisibility,0,i);
             if(i==0&&glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)
                 throw std::runtime_error("Skylight transfer volume unavailable");
-            glUniform1f(y,-1.f+(i+.5f)*14.f/H);
+            glUniform1f(y,ProbeGrid::level(i));
             rect(integrate);
         }
         glBindFramebuffer(GL_FRAMEBUFFER,0);
@@ -1024,7 +1180,7 @@ struct Renderer::Impl {
         }
         // Camera rotation cannot change a world-space shadow. Keep the light
         // projection stationary around the walker until the region needs to move.
-        vec3 center(f.camera.x,4.f,f.camera.z);
+        vec3 center(f.camera.x,std::max(4.f,f.camera.y-1.f),f.camera.z);
         float distance=glm::distance(center,shadowCenter);
         bool moved=distance>4.f;
         float elapsed=f.camera.w-completed.camera.w;
@@ -1062,6 +1218,17 @@ struct Renderer::Impl {
         f.lightVP=completed.lightVP;
     }
     void pose(const Camera& player,const Lens& lens,bool firstBody,float time,FrameData& f){
+        const auto& b=player.boat;
+        RowPose r=rowingPose(b,time);
+        f.vessel=vec4(b.center,b.forward());
+        f.stroke=vec4(b.speed,b.weight,b.drive,b.cycle);
+        auto stream=[](Batch& batch,mat4 transform){
+            Instance item{transform,vec4(1,1,1,0)};
+            glBindBuffer(GL_ARRAY_BUFFER,batch.instances);
+            glBufferData(GL_ARRAY_BUFFER,sizeof(item),&item,GL_STREAM_DRAW);
+        };
+        stream(*canoe,r.hull);
+        stream(*oar,r.oar);
         const vec3 feet=player.feet();
         bool onFoot=!player.fly&&!player.tour;
         bool first=onFoot&&!player.following();
@@ -1070,6 +1237,18 @@ struct Renderer::Impl {
         bodyVisible=f.playerInfo.w>.001f;
         if(!onFoot){lastPose=-1;return;}
         traveler.setWind(vec2(f.flow)*f.horizon.w);
+        if(b.seated()){
+            prints.clear();
+            lastPose=-1;
+            if(!bodyVisible)return;
+            traveler.row(r.seat,b.yaw,r.left,r.right,r.reach,r.lean,time,b.pier,b.weight,b.beginBody);
+            auto contact=traveler.soles();
+            f.leftSole=vec4(contact[0],0.f);
+            f.rightSole=vec4(contact[1],0.f);
+            f.playerInfo=vec4(glm::mix(b.pier,r.seat-up(.27f),b.weight),f.playerInfo.w);
+            skin->apply(traveler.palette(),previousBody);
+            return;
+        }
         float heading=first?player.yaw:player.bodyYaw;
         // A perspective change invalidates the image history, not the gait.
         float dt=time-lastPose;
@@ -1095,7 +1274,7 @@ struct Renderer::Impl {
         // Keep animated feet out of the amortised town shadow atlas.
         f.lampWeights=vec4(0.f);
         if(!bodyVisible||f.settings.w<.5f)return;
-        vec3 pivot=vec3(f.playerInfo)+up(.91f);
+        vec3 pivot=vec3(f.playerInfo)+up(.91f*travelerScale);
         mat4 view=glm::lookAt(pivot+vec3(f.key)*5.f,pivot,up(1));
         f.actorVP=glm::ortho(-1.42f,1.42f,-1.42f,1.42f,.05f,14.f)*view;
         bodyDepth.use();glClear(GL_DEPTH_BUFFER_BIT);
@@ -1160,8 +1339,10 @@ struct Renderer::Impl {
         bool upscale=width!=outWidth||height!=outHeight;
         float aspect=float(outWidth)/outHeight;
         Lens lens=rig.evaluate(player,opt,time,aspect);
+        if(lens.relocated)shadowReady=shadowPending=false;
         const Camera& cam=lens.view;
         FrameData f=dataFor(cam,clock,opt,time,width,height);
+        f.chime=bellRotation(time,opt);
         pose(player,lens,opt.firstBody,time,f);
         mat4 projection=lens.projection(aspect,f.params.x,f.params.y);
         const mat4 view=glm::lookAt(cam.eye,cam.eye+cam.forward(),up(1));
@@ -1183,7 +1364,9 @@ struct Renderer::Impl {
         }
         mat4 vp=projection*view;
         constexpr vec2 warp(.145f,.213f);
-        const auto canal=ReflectionRegion::project(vp,vec3(0),{3.72f,51.f},warp);
+        occlusion.project(vp,-1.e6f);
+        auto canal=ReflectionRegion::project(vp,vec3(0),{3.72f,51.f},warp);
+        if(opt.debug!=5)canal=occlusion.river(cam.eye,canal,warp);
         const bool river=canal.visible();
         // A thin slab around road level catches irregular paving and sills.
         // The plane closest to the eye encloses the more distant plane.
@@ -1222,7 +1405,7 @@ struct Renderer::Impl {
             bakeSky(f);
             bakeFacades(f);
             cover.use();
-            mat4 top=glm::ortho(-28.f,28.f,-56.f,56.f,1.f,51.f)*glm::lookAt(up(43),vec3(0),dz(-1));
+            mat4 top=glm::ortho(-36.f,28.f,-66.5f,66.5f,1.f,51.f)*glm::lookAt(up(43),vec3(0),dz(-1));
             glClear(GL_DEPTH_BUFFER_BIT);
             uniforms(f,top,1);renderTown(f,1);coverReady=true;
         }

@@ -18,7 +18,7 @@ static bool atDock(vec2 p){
 static float bridgeClearance(float x){
     // The square end caps extend farther than the intermediate finials.
     // Ease into a wider margin only as the walker reaches the abutments.
-    return .359f+.087f*glm::smoothstep(reach-.85f,reach-.35f,x);
+    return .338f+.084f*glm::smoothstep(reach-.85f,reach-.35f,x);
 }
 float ground(vec2 p) {
     if(std::abs(p.x)<bank&&atDock(p))
@@ -29,50 +29,85 @@ float ground(vec2 p) {
 }
 bool Obstacle::contains(vec2 p,float padding) const {
     p-=center;
-    vec2 q=glm::abs(vec2(c*p.x-s*p.y,s*p.x+c*p.y))-half;
-    return glm::length(glm::max(q,vec2(0)))<padding;
+    vec2 q=glm::max(glm::abs(vec2(c*p.x-s*p.y,s*p.x+c*p.y))-half,vec2(0));
+    return glm::dot(q,q)<padding*padding;
 }
-bool World::canStand(vec2 p,float height) const{
-    float x=std::abs(p.x);
-    if(x>18.5f||std::abs(p.y)>50.8f)return false;
-    // Only a registered upper surface can extend across the water at
-    // the south gate. Street obstacles still apply beneath a balcony.
+namespace {
+// Return the normal of the same rounded rectangle that blocked the capsule.
+// The last safe sample is used for the tangent, avoiding flips when a foot
+// passes a post or slides across the corner of a turned pavilion.
+vec2 outside(const Obstacle& o,vec2 p){
+    p-=o.center;
+    vec2 d(o.c*p.x-o.s*p.y,o.s*p.x+o.c*p.y);
+    vec2 a=d-glm::clamp(d,-o.half,o.half);
+    float l=glm::length(a);
+    if(l<1.e-6f)return {};
+    return vec2(o.c*a.x+o.s*a.y,o.c*a.y-o.s*a.x)/l;
+}
+bool clearStep(const World& w,vec2 p,float height,vec2* normal=nullptr){
+    float x=std::abs(p.x),zAbs=std::abs(p.y);
+    auto stop=[&](vec2 n){if(normal)*normal=n;return false;};
+    if(p.x>18.5f||p.x< -33.f)return stop({-glm::sign(p.x),0});
+    if(p.x< -18.5f){
+        bool path=false;
+        for(auto& d:w.nearDecks(p))
+            if(std::abs(d.height-height)<.23f&&d.area.contains(p,.0003f)){path=true;break;}
+        if(!path)if(auto r=w.stepAt(p,height)){
+            vec2 along=r->local(p);
+            path=std::abs(along.x)<=r->width*.5f+.0003f&&along.y>=-r->run*.5f-.001f&&
+                 along.y<=r->run*r->count+.001f;
+        }
+        if(!path)return stop({});
+    }
+    if(zAbs>65.f)return stop({0,-glm::sign(p.y)});
+    // The river arches and the gate stairs have their own walking surfaces.
+    // Extending the playable envelope must not open an invisible floor
+    // beyond the town or a shortcut through the river.
     bool raised=height>lane+.32f;
-    if(!raised){
-        if(std::abs(p.y)>46.8f)return false;
-        for(float z:bridges){
+    if(!raised&&zAbs>46.8f)return stop({0,-glm::sign(p.y)});
+    if(raised&&zAbs>50.8f&&std::abs(w.floorAt(p,height)-height)>.23f)return stop({});
+    if(!raised||zAbs<41.f){
+        if(x<reach+.2f)for(float z:bridges){
             float d=std::abs(p.y-z),width=bridgeWidth(z);
-            if(x<reach+.2f&&d<width+.22f)return d<width-bridgeClearance(x);
+            if(d<width+.22f){
+                if(d<width-bridgeClearance(x))return true;
+                return stop({0,-glm::sign(p.y-z)});
+            }
         }
-        if(x<bank+.17f)return x>=2.54f&&atDock(p);
-    }else if(std::abs(p.y)<41.f&&x<reach+.2f){
-        // A bridge crest is high too. Retain the stone parapet clearance.
-        for(float z:bridges){
-            float d=std::abs(p.y-z),width=bridgeWidth(z);
-            if(d<width+.22f)return d<width-bridgeClearance(x);
+        if(x<bank+.17f){
+            if(!raised&&x>=2.54f&&atDock(p))return true;
+            return stop({glm::sign(p.x),0});
         }
-        if(x<bank+.17f)return false;
     }
+    auto touches=[&](const Obstacle& o,float radius){
+        if(!o.contains(p,radius))return false;
+        if(normal)*normal=outside(o,p);
+        return true;
+    };
     if(height<lane+2.48f)
-        for(const auto& o:walls)if(o.contains(p,std::max(o.half.x,o.half.y)>.44f?.244f:.19f))return false;
-    // Reserve a little shoulder room beside full-height walls. Low furniture,
-    // narrow landings and the gaps between balusters keep their foot clearance.
-    for(const auto& b:barriers){
-        if(b.top<=height+.031f||b.bottom>=height+1.905f)continue;
-        float radius=b.top>height+1.48f?.248f:.205f;
-        if(b.area.contains(p,radius))return false;
+        for(const auto& o:w.nearWalls(p))
+            if(touches(o,std::max(o.half.x,o.half.y)>.44f?shoulderRadius:shinRadius))return false;
+    for(const auto& b:w.nearBarriers(p)){
+        if(b.top<=height+.031f||b.bottom>=height+walkHeight)continue;
+        // A sloping rail gradually moves from hip to shoulder level.
+        float room=glm::smoothstep(1.24f,1.67f,b.top-height);
+        if(touches(b.area,glm::mix(shinRadius,shoulderRadius,room)))return false;
     }
-    for(const auto& d:doors){
-        if(d.sill.y>=height+1.905f||d.sill.y+d.height<=height)continue;
-        for(int side:{-1,1})if(d.leaf(side).contains(p,.252f))return false;
+    for(const auto& d:w.doors){
+        if(d.sill.y>=height+walkHeight||d.sill.y+d.height<=height)continue;
+        vec2 q=d.local(p);
+        if(std::abs(q.y)>.35f||std::abs(q.x)>d.width+.4f)continue;
+        for(int side:{-1,1})if(touches(d.leaf(side),shoulderRadius+.008f))return false;
     }
     return true;
 }
+}
+bool World::canStand(vec2 p,float height) const{return clearStep(*this,p,height);}
 bool World::walkable(vec2 p) const{
     return canStand(p,floorAt(p,ground(p)));
 }
 vec3 World::landing(vec2 p,float referenceY) const{
-    p=glm::clamp(p,vec2(-18.5f,-50.5f),vec2(18.5f,50.5f));
+    p=glm::clamp(p,vec2(-33.f,-64.7f),vec2(18.5f,64.7f));
     auto floor=[&](vec2 q){return vec3(q.x,floorAt(q,referenceY),q.y);};
     auto safe=[&](vec3 q){return canStand({q.x,q.z},q.y);};
     vec3 here=floor(p);
@@ -106,7 +141,7 @@ vec3 Camera::forward() const {
     return {sinf(y)*cosf(p),sinf(p),-cosf(y)*cosf(p)};
 }
 void Camera::inspect(){
-    if(fly||tour)return;
+    if(fly||tour||boat.active())return;
     inspecting=!inspecting;
     if(!inspecting)return;
     if(!thirdPerson)bodyYaw=yaw;
@@ -116,6 +151,7 @@ void Camera::inspect(){
 }
 void Camera::jump(int i) {
     inspecting=false;
+    boat.leave();
     auto v=views.at(i);
     ++relocation;
     eye=v.eye; bodyYaw=yaw=v.yaw; pitch=v.pitch; fly=v.fly; tour=false;
@@ -123,7 +159,7 @@ void Camera::jump(int i) {
 void Camera::perspective(const World& w,bool third){
     inspecting=false;
     if(fly)toggleFlight(w);
-    if(third&&!thirdPerson)bodyYaw=yaw;
+    if(third&&!thirdPerson&&!boat.active())bodyYaw=yaw;
     thirdPerson=third;
 }
 void Camera::toggleTour(const World& w){
@@ -132,6 +168,7 @@ void Camera::toggleTour(const World& w){
 }
 void Camera::toggleFlight(const World& w) {
     inspecting=false;
+    boat.leave();
     tour=false;
     if(fly){
         eye=w.landing({eye.x,eye.z},eye.y-eyeHeight)+up(eyeHeight);
@@ -141,7 +178,7 @@ void Camera::toggleFlight(const World& w) {
     fly=!fly;
 }
 void Camera::move(const World& w,vec3 input,float distance) {
-    if(glm::dot(input,input)<.0001f)return;
+    if(boat.active()||glm::dot(input,input)<.0001f)return;
     inspecting=false;
     if(tour)toggleTour(w);
     vec3 f=forward(),r=glm::normalize(glm::cross(f,up(1)));
@@ -149,24 +186,53 @@ void Camera::move(const World& w,vec3 input,float distance) {
     vec3 d=f*input.z+r*input.x+up(input.y);
     d*=distance/std::max(1.f,glm::length(d));
     if(fly){
-        eye=glm::clamp(eye+d,vec3(-26,.42f,-52),vec3(26,33,52));
+        eye=glm::clamp(eye+d,vec3(-36,.42f,-67),vec3(26,33,67));
         return;
     }
     vec2 p(eye.x,eye.z);
     float height=eye.y-eyeHeight;
     int n=std::max(1,int(ceilf(glm::length(d)/.069f)));
-    auto advance=[&](vec2 q){
-        float floor=w.floorAt(q,height);
-        if(std::abs(floor-height)>.221f||!w.canStand(q,floor))return false;
-        p=q;height=floor;return true;
+    auto probe=[&](vec2 q,float& floor,vec2* contact=nullptr){
+        floor=w.floorAt(q,height);
+        if(std::abs(floor-height)>.221f){
+            // Approach a flight from a landing, not from the void beside it.
+            auto run=w.stepAt(p,height);
+            if(contact&&run)*contact=vec2(-run->forward.y,run->forward.x);
+            return false;
+        }
+        return clearStep(w,q,floor,contact);
     };
     for(int k=0;k<n;k++){
-        // Try the full vector first, so a diagonal step over a rotated
-        // stone threshold is not mistaken for an approach from the side.
         vec2 step(d.x/n,d.z/n);
-        if(advance(p+step))continue;
-        if(step.x!=0)advance(p+vec2(step.x,0));
-        if(step.y!=0)advance(p+vec2(0,step.y));
+        for(int slide=0;slide<3;slide++){
+            vec2 normal{};
+            float floor;
+            if(probe(p+step,floor,&normal)){p+=step;height=floor;break;}
+            // Reach the actual contact point before projecting the rest of
+            // the step. Separate X/Z retries would produce a stair-step
+            // trajectory and alternating foot targets on a diagonal wall.
+            float lo=0.f,hi=1.f,level=height;
+            for(int i=0;i<9;i++){
+                float mid=(lo+hi)*.5f;
+                vec2 hit{};
+                if(probe(p+mid*step,floor,&hit)){lo=mid;level=floor;}
+                else {hi=mid;normal=hit;}
+            }
+            p+=step*lo;height=level;
+            vec2 left=step*(1-lo);
+            if(glm::dot(normal,normal)<.5f){
+                // An unguarded edge between two decks has no solid face.
+                // Retain the longer component that remains on the deck.
+                vec2 a(left.x,0),b(0,left.y);
+                if(std::abs(left.y)>std::abs(left.x))std::swap(a,b);
+                if(probe(p+a,floor)){p+=a;height=floor;}
+                else if(probe(p+b,floor)){p+=b;height=floor;}
+                break;
+            }
+            vec2 tangent=left-normal*glm::dot(left,normal);
+            if(glm::dot(tangent,tangent)<std::max(1.e-11f,.013f*glm::dot(step,step)))break;
+            step=tangent;
+        }
     }
     // Use the successful, post-collision displacement. Pushing on a railing
     // must neither rotate the body nor advance its gait.
@@ -178,6 +244,7 @@ void Camera::move(const World& w,vec3 input,float distance) {
     eye={p.x,height+eyeHeight,p.y};
 }
 void Camera::cruise(float dt){
+    boat.leave();
     inspecting=false;
     fly=true;
     tourTime=fmodf(tourTime+dt,72.f);
@@ -188,10 +255,13 @@ void Camera::cruise(float dt){
     pitch=1-9*expf(-sq(z/6.f));
 }
 const char* Camera::location() const {
+    if(boat.active())return "行舟";
     if(tour)return "泛舟";
+    if(!fly&&std::abs(eye.z)>50.f)return eye.z<0?"栖霞塔":"醉月阁";
     if(eye.y>10)return "云上枕河";
     if(std::abs(eye.x)<bank&&atDock({eye.x,eye.z}))return "浣花埠";
     if(std::abs(eye.x)>8&&std::abs(eye.x)<12&&(std::abs(eye.z)<2||std::abs(eye.z-27)<2))return "月洞门";
+    if(eye.x< -18.5f)return "西山";
     if(std::abs(eye.x)>12)return eye.x<0?"竹里巷":"听风园";
     if(std::abs(eye.z)<2.1f)return "望月桥";
     if(eye.z>24&&eye.z<30)return "听雨桥";

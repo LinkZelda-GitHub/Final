@@ -20,7 +20,7 @@ Obstacle Door::leaf(int side) const{
 bool Door::occupied(vec3 feet) const{
     vec2 p=local({feet.x,feet.z});
     return std::abs(p.y)<.43f&&std::abs(p.x)<width*.5f+.31f&&
-        feet.y<sill.y+height&&feet.y+1.91f>sill.y;
+        feet.y<sill.y+height&&feet.y+walkHeight>sill.y;
 }
 void Door::pose(std::vector<Instance>& out) const{
     out=leaves;

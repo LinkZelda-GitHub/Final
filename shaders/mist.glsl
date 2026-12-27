@@ -67,7 +67,7 @@ vec3 riverMist(vec3 scene,vec2 coords,float z){
         float canal=1.-smoothstep(2.8,5.8,abs(p.x));
         float sheet=p.y-(.61+.76*(vapour.g-.5)+1.34*(fold-.5));
         density+=canal*exp(-3.62*sheet*sheet)*(.193+2.69*fold);
-        vec3 volume=(p+vec3(29.,1.,56.))/vec3(58.,14.,112.);
+        vec3 volume=probeUV(p);
         vec4 openSky=textureLod(mistOpening,volume.xzy,0.);
         float outside=smoothstep(.447,.504,max(max(abs(volume.x-.5),abs(volume.z-.5)),volume.y-.5));
         float uncovered=mix(smoothstep(.006,.24,openSky.w),1.,outside);

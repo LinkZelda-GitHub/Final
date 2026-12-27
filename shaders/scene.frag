@@ -23,6 +23,8 @@ float line(float t,float r){
     return (1.-smoothstep(r-a,r+a,abs(fract(t+.5)-.5)))*(1.-smoothstep(.22,.56,a));
 }
 #include "koi.glsl"
+#include "spring.glsl"
+#include "woodland.glsl"
 #include "craft.glsl"
 vec3 plants(vec3 albedo,float shade){
     vec3 spring=albedo;
@@ -204,10 +206,26 @@ void main(){
     }else if(mat==Hill||mat==Pine){
         shade=.91+.43*tint;
         base=mix(base,base*vec3(1.32,.91,.77),season.z);
+        if(mat==Pine){
+            shade*=.796+.623*crownTips(p,tex);
+            n=normalize(n+.48*(grain-.5));
+        }
         if(n.y<0.)n=-n;
         edge=.21;
     }else if(mat==Bamboo){
         shade=.86+.18*grain.r+.16*line(p.y*2.33,.054);
+    }else if(mat==Crag||mat==Hillside){
+        base=mix(base,vec3(.357,.471,.219),smoothstep(.28,.84,n.y+.83*tint));
+        if(mat==Hillside)base=mix(vec3(.323,.31,.274),base,smoothstep(.28,.82,n.y+tint+.1));
+        shade=.86+.29*tint+.13*grain.g;
+    }else if(mat==Spring){
+        vec3 stream=springFlow(tex,1.-abs(n.y),color.r);
+        n=normalize(n+vec3(stream.x*n.y,-stream.x*n.x,stream.y));
+        base=mix(vec3(.213,.506,.48),vec3(.817,.938,.922),stream.z);
+        base=mix(base,sky.rgb,.067+.41*pow(1.-sat(dot(n,v)),3.));
+        gloss=.33;
+        emission=base*.17;
+        edge=.16;
     }else if(mat==Pool){
         vec2 q=p.xz-vec2(15.33,-6.45);
         vec2 wave=texture(surface,q*.108+seconds*.007).rg-.5;
@@ -244,7 +262,7 @@ void main(){
     }else if(mat==Cloth){
         shade=.955+.074*sin(uv.x*31.)+.071*grain.r;
     }
-    if(season.w>.001&&kind!=-2&&mat!=Lantern&&mat!=Glow&&mat!=Window&&mat!=Sign&&mat!=ArtGlass){
+    if(season.w>.001&&kind!=-2&&mat!=Lantern&&mat!=Glow&&mat!=Window&&mat!=Sign&&mat!=ArtGlass&&mat!=Spring){
         float coverage=smoothstep(.24,.63,n.y+.38*tint+.1*grain.g)*(1.-interior);
         if(mat==Paving)coverage*=.87+.12*grain.r;
         if(mat==Gold||mat==Lacquer||mat==Satin)coverage*=.08;
@@ -268,7 +286,7 @@ void main(){
     float spec=pow(max(dot(n,normalize(v+key.xyz)),0.),mat==Paving?15.:38.);
     float ao=1.-.17*(1.-smoothstep(.01,.37,abs(p.y-1.)))*(1.-sat(n.y));
     if(p.y<1.95&&p.y>.6){
-        float proximity=texture(groundMap,p.xz/vec2(51.2,102.4)+.5).r;
+        float proximity=texture(groundMap,p.xz/vec2(70.4,134.4)+.5).r;
         float contact=(mat==Paving||mat==Rock)?.64:.36;
         ao*=1.-contact*proximity*(1.-smoothstep(.0,.56,abs(p.y-1.)))*extra.x;
     }

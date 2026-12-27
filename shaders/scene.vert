@@ -29,6 +29,8 @@ void main(){
         panelT=vec4(normalize(b),length(b));
     }
     vec3 n=normalize(m*(normal/size));
+    float motion=kind<0?vertexColor.w:tint.w;
+    if(motion>=200.)n.yz=bellTurn(motion>=300.)*n.yz;
     N=n;
     gl_ClipDistance[0]=mat==Pool&&extra.y>1.25?-1.:p.y-extra.y+.024;
     gl_Position=vp*vec4(p,1);

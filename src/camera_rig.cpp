@@ -14,7 +14,8 @@ struct Collider {
     float limit(vec3 start,vec3 direction,float radius,float length)const{
         vec3 o=axes*(start-center),d=axes*direction;
         vec3 h=half+vec3(radius);
-        float first=0,last=length;
+        constexpr float skin=.025f;
+        float first=0,last=length+skin;
         for(int i=0;i<3;i++){
             if(std::abs(d[i])<1.e-6f){
                 if(std::abs(o[i])>h[i])return length;
@@ -28,30 +29,31 @@ struct Collider {
         // A small intersecting edge at the pivot must not pin the camera
         // to the player's face when the camera is travelling away from it.
         if(first<.001f&&last<.25f)return length;
-        return std::max(0.f,first-.025f);
+        return glm::clamp(first-skin,0.f,length);
     }
 };
 bool nonSolid(Surface s){
     return s==Leaves||s==Blossom||s==Willow||s==Foliage||s==Petal||s==Grass||
-           s==Sign||s==WaterPlant||s==Hill||s==Pine||s==Glow||s==SilkFringe;
+           s==Sign||s==WaterPlant||s==Hill||s==Hillside||s==Pine||s==Glow||s==SilkFringe;
 }
 }
 
 struct CameraRig::Impl {
-    static constexpr int sizeX=26,sizeZ=54;
+    static constexpr int sizeX=38,sizeZ=70;
     std::array<std::vector<int>,sizeX*sizeZ> grid;
     std::vector<Collider> objects;
     const World& world;
     unsigned serial=0,relocation=0;
     vec3 previous{},previousDir{};
     float time=-1,arm=0,settle=0,ink=0,photo=0,shoulder=0;
+    vec2 offset{};
     bool third=false,inspecting=false;
     float orbitYaw=0,inputYaw=0,orbitPitch=0,orbitRange=portraitDefault;
     static int col(float x){return std::clamp(int(floorf(x*.5f))+sizeX/2,0,sizeX-1);}
     static int row(float z){return std::clamp(int(floorf(z*.5f))+sizeZ/2,0,sizeZ-1);}
     void add(vec3 c,vec3 h,glm::mat3 basis){
         vec3 r=glm::abs(basis[0])*h.x+glm::abs(basis[1])*h.y+glm::abs(basis[2])*h.z;
-        if(std::abs(c.x)-r.x>25||std::abs(c.z)-r.z>53||c.y-r.y>10||c.y+r.y<.08f)return;
+        if(std::abs(c.x)-r.x>37||std::abs(c.z)-r.z>69||c.y-r.y>32||c.y+r.y<.08f)return;
         int i=int(objects.size());
         objects.push_back({c,h,glm::transpose(basis)});
         for(int z=row(c.z-r.z);z<=row(c.z+r.z);z++)
@@ -95,7 +97,7 @@ struct CameraRig::Impl {
     float available(vec3 pivot,vec3 dir,float distance,float radius){
         if(++serial==0){for(auto& obj:objects)obj.tested=0;++serial;}
         vec3 end=pivot+dir*distance;
-        vec3 lo=glm::min(pivot,end)-radius,hi=glm::max(pivot,end)+radius;
+        vec3 lo=glm::min(pivot,end)-(radius+.025f),hi=glm::max(pivot,end)+(radius+.025f);
         for(int z=row(lo.z);z<=row(hi.z);z++)for(int x=col(lo.x);x<=col(hi.x);x++){
             for(int index:grid[z*sizeX+x]){
                 auto& obj=objects[index];
@@ -150,6 +152,7 @@ Lens CameraRig::evaluate(const Camera& player,const Options& opt,float seconds,f
         state.inputYaw=player.inspectYaw;
         vec3 pivot;
         auto room=[&](float yaw,float pitch,float range){
+            // The orbit also clears the original windowsills and stonework.
             float height=std::max(.896f,1.813f-.236f*range);
             pivot=player.feet()+up(height);
             cam.yaw=yaw;
@@ -158,7 +161,7 @@ Lens CameraRig::evaluate(const Camera& player,const Options& opt,float seconds,f
         };
         float aim=requested,pitch=player.inspectPitch;
         float distance=room(aim,pitch,wanted);
-        constexpr float clearance=.81f;
+        float clearance=std::max(.81f,state.arm-5.12f*dt);
         if(lens.cut){
             // Find a clear initial angle once. Never jump around a wall
             // while the user is rotating the camera.
@@ -191,6 +194,11 @@ Lens CameraRig::evaluate(const Camera& player,const Options& opt,float seconds,f
         lens.arm=state.arm=goal;
         cam.fov=std::min(72.f,2.f*glm::degrees(atanf(tanf(glm::radians(15.f))*wanted/std::max(.1f,goal))));
         cam.eye=pivot-cam.forward()*lens.arm;
+        // Aim at the new face height without lowering the physical lens into
+        // rail caps, benches or a sill when the model is closely inspected.
+        vec3 subject=pivot-up((pivot.y-player.feet().y)*(1.f-travelerScale));
+        vec3 look=subject-cam.eye;
+        cam.pitch=glm::degrees(atan2f(look.y,glm::length(vec2(look.x,look.z))));
         lens.actorOpacity=1;
         return lens;
     }
@@ -210,13 +218,37 @@ Lens CameraRig::evaluate(const Camera& player,const Options& opt,float seconds,f
         cam.pitch=glm::clamp(player.pitch-9.f,-73.f,34.f);
         cam.fov=glm::clamp(player.fov-11.f,48.f,75.f);
         vec3 right=glm::normalize(glm::cross(cam.forward(),up(1)));
-        vec3 dir=glm::normalize(-cam.forward()+right*.073f);
-        vec3 pivot=player.feet()+up(1.24f);
+        const auto& boat=player.boat;
+        if(boat.seated()){
+            // The bridge may be between the stern and the camera. Ease the
+            // whole boom below its soffit before either end crosses the lip.
+            // Use the flat range, never the current (possibly shortened)
+            // arm, so clearing a post cannot retrigger the same collision.
+            float z=boat.center.y;
+            float tail=z+cosf(glm::radians(cam.yaw))*player.followDistance;
+            float requested=cam.pitch;
+            float lowerBound=std::min(requested,0.f);
+            for(float bridge:bridges){
+                float distance=std::max({0.f,std::min(z,tail)-bridge,bridge-std::max(z,tail)})
+                               -bridgeWidth(bridge);
+                float reach=1.f-glm::smoothstep(.62f,4.86f,distance);
+                float headroom=bridge<0?.33f:bridge>0?.57f:1.014f;
+                float angle=-glm::degrees(asinf(headroom/player.followDistance));
+                lowerBound=std::max(lowerBound,glm::mix(std::min(requested,0.f),std::max(std::min(requested,0.f),angle),reach));
+            }
+            float high=glm::degrees(asinf(.204f/player.followDistance));
+            cam.pitch=glm::mix(requested,glm::clamp(requested,lowerBound,high),boat.weight);
+        }
+        vec3 dir=glm::normalize(-cam.forward()+right*(.073f*(1.f-boat.weight)));
+        // Aim above the new shoulder line. Preserving a little height lets the
+        // lens see past balusters and merchants' baskets in a narrow street.
+        constexpr float followHeight=1.24f;
+        vec3 pivot=player.feet()+up(followHeight);
         float radius=glm::clamp(.075f*tanf(glm::radians(cam.fov)*.5f)*std::sqrt(1+aspect*aspect)+.04f,.13f,.19f);
         float room=state.available(pivot,dir,followMax,radius);
         float goal=std::min(room,player.followDistance);
         bool approaching=false;
-        bool confined=state.world.place(player.feet())!=nullptr;
+        bool confined=boat.seated()||state.world.place(player.feet())!=nullptr;
         if(!lens.cut&&dt>0){
             // On an elevated turn, a diagonal line of sight can run into
             // a post before the pivot does. Probe the arc of the boom and
@@ -228,16 +260,11 @@ Lens CameraRig::evaluate(const Camera& player,const Options& opt,float seconds,f
                 for(int i=0;i<probes;i++){
                     float ahead=confined?.077f*(i+1):.091f;
                     vec3 travel=movement*(std::min(confined?ahead:.125f,
-                        (confined?.96f:.48f)/std::max(moveRate,.001f))/dt);
+                        (boat.seated()?2.26f:confined?.96f:.48f)/std::max(moveRate,.001f))/dt);
                     vec3 turn=delta*(std::min(ahead,
                         (confined?.84f:.225f)/std::max(turnRate,.001f))/dt);
                     float roomAhead=state.available(pivot+travel,glm::normalize(dir+turn),goal,radius);
-                    if(confined&&roomAhead<1.65f){
-                        // A short boom also rises from shoulder to eye height.
-                        vec3 high=pivot+travel+up(eyeHeight-1.24f);
-                        roomAhead=state.available(high,glm::normalize(dir+turn),roomAhead,radius);
-                    }
-                    float braking=confined?std::max(0.f,ahead-.094f)*4.08f:0.f;
+                    float braking=confined?std::max(0.f,ahead-.138f)*3.41f:0.f;
                     float next=roomAhead+braking;
                     if(next<goal){
                         approaching|=next+.065f<goal;
@@ -266,21 +293,57 @@ Lens CameraRig::evaluate(const Camera& player,const Options& opt,float seconds,f
         float tight=1.f-glm::smoothstep(.3f,1.42f+.24f*state.shoulder,state.arm);
         if(tight>0.f){
             // In a stair turn look past the shoulder from just above the
-            // head. Sweep the vertical and lateral offsets separately: a
-            // low lintel should never push the lens through the ceiling.
+            // head. Sweep the shoulder and the whole arm together.
             float lead=state.shoulder*tight;
-            float lift=tight*(eyeHeight-1.24f)+lead*.053f;
-            float rise=lead>0?state.available(pivot,up(1),lift,radius):lift;
-            pivot+=up(rise);
-            float shift=lead>0?state.available(pivot,right,.198f*lead,radius):0.f;
-            pivot+=right*shift;
-            lens.arm=state.available(pivot,dir,lens.arm,radius);
-            if(confined)state.arm=lens.arm;
+            float lift=tight*(eyeHeight-followHeight)+lead*.053f;
+            vec2 wanted(.198f*travelerScale*lead,lift);
+            if(!lens.cut&&dt>0){
+                // Ease back to the shoulder after a low beam has passed.
+                vec2 delta=wanted-state.offset;
+                float len=glm::length(delta);
+                if(len>dt*1.62f)wanted=state.offset+delta*(1.62f*dt/len);
+            }
+            vec3 offset=up(wanted.y)+right*wanted.x;
+            float length=glm::length(offset);
+            if(length>.0001f){
+                float maxK=state.available(pivot,offset/length,length,radius)/length;
+                // Keep the arm length already cleared by the base pivot.
+                // A lintel trims the shoulder offset instead of shortening
+                // the arm, which would lift the camera further next frame.
+                auto limit=[&](float k){
+                    return state.available(pivot+k*offset,dir,lens.arm,radius);
+                };
+                float span=limit(maxK);
+                if(span<lens.arm){
+                    // On a shallow diagonal a few cm of clearance at the
+                    // tip can cost the whole shoulder lift. Trade the two
+                    // continuously, without feeding the result back into
+                    // next frame's arm length.
+                    float lo=0,best=lens.arm;
+                    for(int i=0;i<7;i++){
+                        float k=.5f*(lo+maxK);
+                        float d=limit(k);
+                        if(lens.arm-d<=length*(1.f-k)){lo=k;best=d;}
+                        else maxK=k;
+                    }
+                    maxK=lo;
+                    lens.arm=best;
+                }
+                wanted*=maxK;
+                pivot+=offset*maxK;
+            }
+            state.offset=wanted;
             cam.fov+=7.12f*lead;
-        }
-        float overhead=state.shoulder*glm::smoothstep(1.48f,1.775f,pivot.y+dir.y*lens.arm-player.feet().y);
-        lens.actorOpacity=glm::smoothstep(.66f-.483f*overhead,1.08f-.767f*overhead,lens.arm);
+        }else state.offset=vec2(0);
+        float overhead=state.shoulder*glm::smoothstep(1.48f*travelerScale,1.775f*travelerScale,pivot.y+dir.y*lens.arm-player.feet().y);
+        lens.actorOpacity=glm::smoothstep(.66f-.483f*overhead,1.08f-.767f*overhead,lens.arm/travelerScale);
         cam.eye=pivot+dir*lens.arm;
+        // The height constraint applies to the boom, not the player's
+        // ability to look at a bridge name or a rooftop while afloat.
+        if(boat.seated()){
+            float requested=glm::clamp(player.pitch-9.f,-73.f,34.f);
+            cam.pitch+=glm::clamp(requested-cam.pitch,-10.f,26.f)*boat.weight;
+        }
     }
     // A mild long lens and vertical shift organize the ink layers, retaining
     // a real projective frustum for walking, depth tests and planar reflections.
