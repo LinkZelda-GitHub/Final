@@ -32,7 +32,9 @@ vec3 celSurface(vec3 c,vec3 base,vec3 p,vec3 n,vec3 v,float lambert,float shade,
     w=max(w,min(.195,fwidth(roll)*.49));
     float lit=celStep(roll,.175,w);
     float bright=celStep(roll,.69,w*.84);
-    float shadeLevel=celStep(visibilityFactor,.50,w*1.57+.038);
+    // Keep a painted break, but never quantise a subpixel transition.
+    float shadowWidth=min(.5,.73*fwidth(visibilityFactor));
+    float shadeLevel=celStep(visibilityFactor,.50,max(w*1.57+.038,shadowWidth));
     float keyLevel=lit*shadeLevel;
     float cap=bright*shadeLevel;
     float sunEnergy=mix(.44,1.,daylight)*(1.-overcast*.78);

@@ -24,6 +24,9 @@ layout(location=1)out vec4 outNormal;
 // eyes and metal finish out of the town and reflection material branches.
 #ifdef TRAVELER
 #include "traveler.glsl"
+in vec4 priorClip;
+uniform vec2 samplePhase;
+layout(location=2)out vec2 motion;
 void main(){
     if(playerInfo.w<1.&&hash(floor(gl_FragCoord.xy))>playerInfo.w)discard;
     vec3 p=worldPos,face=normalize(N),v=normalize(eye-p);
@@ -36,8 +39,13 @@ void main(){
     // The low leather tag also lets offscreen tests see the displayed boots.
     float tag=mat==ActorBoot&&p.y-playerInfo.y<.169?199./255.:.72;
     outNormal=vec4(face*.5+.5,tag);
+    // The previous projected position of this same point on the skin.
+    // Store a small delta to preserve subpixel accuracy in half floats.
+    vec2 current=(gl_FragCoord.xy+samplePhase)*screen.zw;
+    motion=priorClip.w>.0001?priorClip.xy/priorClip.w*.5+.5-current:vec2(2.);
 }
 #else
+#include "footprints.glsl"
 #include "glass.glsl"
 #include "koi.glsl"
 #include "craft.glsl"
@@ -320,6 +328,8 @@ void main(){
         if(mat==Gold||mat==Lacquer||mat==Satin)coverage*=.08;
         if(mat==Wood)coverage*=.49;
         float snow=season.w*coverage*(1.-.82*wetness)*mix(.128,1.,exposed)*outside;
+        if(face.y>.69&&exposed>.1&&(stone||mat==Wood))
+            snow*=1.-.65*exposed*compressedSnow(p,dist);
         f.albedo=mix(f.albedo,vec3(.873,.91,.942),snow*(.95+.05*grain.g));
         f.rough=mix(f.rough,.89,snow);
         f.metallic*=1.-snow;
@@ -335,8 +345,13 @@ void main(){
     vec3 result=lightFinish(f,p,face,v,ao,plant,luminous)+emission;
     if(mat==Pool){
         vec3 reflected=distantAir(reflect(-v,f.normal));
-        if(passID==0&&reflectParams.w>.5)
-            reflected=texture(pondMap,gl_FragCoord.xy*screen.zw+.14*f.normal.xz).rgb;
+        // Cracks in the coping expose the vertical sides of the pool box.
+        // Only the top is on the mirror plane. Keep bilinear footprints
+        // inside the 0.046 UV margin reserved by ReflectionRegion.
+        if(passID==0&&reflectParams.w>.5&&face.y>.5){
+            vec2 warp=clamp(.14*f.normal.xz,vec2(-.043),vec2(.043));
+            reflected=texture(pondMap,gl_FragCoord.xy*screen.zw+warp).rgb;
+        }
         result=mix(result,reflected,.044+.64*fifth(1.-sat(dot(f.normal,v))));
     }
     if(!smallMirror&&glaze>.0){
@@ -346,6 +361,7 @@ void main(){
     }
     if(!smallMirror&&wet>.0&&passID==0&&face.y>.8&&abs(p.y-1.)<.053&&extra.z>.5){
         vec3 rings=rainRings(p.xz*2.51)*exposed*(1.-smoothstep(9.,24.,dist));
+        if(stone&&pool>.01)rings+=bootRings(p,dist)*exposed*smoothstep(.01,.32,pool);
         vec2 q=gl_FragCoord.xy*screen.zw+.008*(grain.rg-.5)+rings.xy*.024+f.normal.xz*.043;
         vec3 mirror=texture(puddleMap,q).rgb;
         float strength=.074+.69*pow(1.-sat(dot(face,v)),2.72);

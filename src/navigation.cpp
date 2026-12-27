@@ -15,6 +15,11 @@ static bool atDock(vec2 p){
     }
     return false;
 }
+static float bridgeClearance(float x){
+    // The square end caps extend farther than the intermediate finials.
+    // Ease into a wider margin only as the walker reaches the abutments.
+    return .359f+.087f*glm::smoothstep(reach-.85f,reach-.35f,x);
+}
 float ground(vec2 p) {
     if(std::abs(p.x)<bank&&atDock(p))
         return glm::clamp(lane-(bank-std::abs(p.x))*.51f,.34f,lane);
@@ -37,24 +42,29 @@ bool World::canStand(vec2 p,float height) const{
         if(std::abs(p.y)>46.8f)return false;
         for(float z:bridges){
             float d=std::abs(p.y-z),width=bridgeWidth(z);
-            if(x<reach+.2f&&d<width+.22f)return d<width-.34f;
+            if(x<reach+.2f&&d<width+.22f)return d<width-bridgeClearance(x);
         }
         if(x<bank+.17f)return x>=2.54f&&atDock(p);
     }else if(std::abs(p.y)<41.f&&x<reach+.2f){
         // A bridge crest is high too. Retain the stone parapet clearance.
         for(float z:bridges){
             float d=std::abs(p.y-z),width=bridgeWidth(z);
-            if(d<width+.22f)return d<width-.34f;
+            if(d<width+.22f)return d<width-bridgeClearance(x);
         }
         if(x<bank+.17f)return false;
     }
     if(height<lane+2.48f)
-        for(const auto& o:walls)if(o.contains(p,.19f))return false;
-    for(const auto& b:barriers)
-        if(b.top>height+.031f&&b.bottom<height+1.905f&&b.area.contains(p,.205f))return false;
+        for(const auto& o:walls)if(o.contains(p,std::max(o.half.x,o.half.y)>.44f?.244f:.19f))return false;
+    // Reserve a little shoulder room beside full-height walls. Low furniture,
+    // narrow landings and the gaps between balusters keep their foot clearance.
+    for(const auto& b:barriers){
+        if(b.top<=height+.031f||b.bottom>=height+1.905f)continue;
+        float radius=b.top>height+1.48f?.248f:.205f;
+        if(b.area.contains(p,radius))return false;
+    }
     for(const auto& d:doors){
         if(d.sill.y>=height+1.905f||d.sill.y+d.height<=height)continue;
-        for(int side:{-1,1})if(d.leaf(side).contains(p,.215f))return false;
+        for(int side:{-1,1})if(d.leaf(side).contains(p,.252f))return false;
     }
     return true;
 }

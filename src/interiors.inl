@@ -18,6 +18,9 @@
             bar(x+.008f*k,1.666f,-.688f,span-.016f,3.332f,.146f,molding,Plaster);
             bar((gap+.048f)*k,1.302f,-.36f,.096f,2.604f,.818f,wood);
             g.barrier({x,1.284f,-.34f},{span,2.568f,.844f});
+            // The open leaf rests in front of the display. Keep its track
+            // clear of the shoulder even while the door is sliding outward.
+            g.barrier({k*(gap+.48f),1.284f,.143f},{.96f,2.568f,.166f});
         }
         g.door({0,sill,.15f},2*gap,top-sill,wood,shopName());
     }

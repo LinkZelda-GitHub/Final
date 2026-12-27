@@ -58,7 +58,9 @@ vec3 lightFinish(Finish f,vec3 p,vec3 face,vec3 v,float ao,bool plant,bool trans
     if(mat==ActorSkin)ndl=sat((lambert+.21)/1.21);
 #endif
     if(plant)ndl=.16+.84*max(.0,lambert);
-    float shadow=visibility(p,face);
+    // Skin wrap and leaf transmission already contribute to ndl. Where it
+    // is zero, both direct BRDF lobes vanish. Skylight and lamps still apply.
+    float shadow=visibility(p,face,ndl>0.);
     float visibilityTerm=shadow*(.28+.72*f.cavity);
     vec4 probe=ambientProbe(p,face);
     vec3 fill=bouncedSky(p,n,probe);
@@ -104,7 +106,7 @@ vec3 lightFinish(Finish f,vec3 p,vec3 face,vec3 v,float ao,bool plant,bool trans
     }
 #endif
     if(!plant&&mat!=Sign){
-        lit+=sunbeam*microfacet(f0,rough,n,v,key.xyz);
+        if(ndl>0.)lit+=sunbeam*microfacet(f0,rough,n,v,key.xyz);
         lit+=bouncedSpecular(n,v,f0,rough,probe)*ao*f.cavity;
 #ifdef TRAVELER
         if(mat==ActorPlate||mat==Gold){

@@ -1,6 +1,7 @@
 #include "interface.hpp"
 #include "controls.hpp"
 #include "exploration.hpp"
+#include "movement.hpp"
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -39,7 +40,7 @@ struct Args {
     bool openDoors=false;
     glm::vec4 pose{};
     bool smoke=false,showUI=false,benchmark=false,route=false,hidden=false;
-    bool profile=false,travelerFilm=false,paintingFilm=false,exploreFilm=false;
+    bool profile=false,travelerFilm=false,paintingFilm=false,exploreFilm=false,movementFilm=false;
     std::string path,model;
 };
 int number(const char* s,int lo,int hi){
@@ -67,6 +68,7 @@ Args arguments(int argc,char** argv,App& app){
         else if(arg=="--traveler")a.travelerFilm=true;
         else if(arg=="--painting")a.paintingFilm=true;
         else if(arg=="--explore")a.exploreFilm=true;
+        else if(arg=="--motion")a.movementFilm=true;
         else if(arg=="--detail"){
             app.options.detailHeight=glm::clamp(decimal(next()),.1f,1.85f);
             app.options.detailDistance=glm::clamp(decimal(next()),.42f,5.2f);
@@ -125,10 +127,11 @@ Args arguments(int argc,char** argv,App& app){
         else throw std::runtime_error("Unknown option "+arg);
     }
     if(mist>=0)app.options.air.mist=app.options.air.mistTarget=mist;
-    int selected=int(a.travelerFilm)+int(a.paintingFilm)+int(a.exploreFilm);
-    if(selected&&!a.filmRate&&!(a.exploreFilm&&a.benchmark))
-        throw std::runtime_error("Use --stream FPS, or --benchmark N for --explore");
-    if(a.exploreFilm&&a.route)throw std::runtime_error("Choose --explore or --route");
+    int selected=int(a.travelerFilm)+int(a.paintingFilm)+int(a.exploreFilm)+int(a.movementFilm);
+    bool walk=a.exploreFilm||a.movementFilm;
+    if(selected&&!a.filmRate&&!(walk&&a.benchmark))
+        throw std::runtime_error("Use --stream FPS, or --benchmark N for --explore and --motion");
+    if(walk&&a.route)throw std::runtime_error("Choose one of --explore, --motion and --route");
     if(selected>1)throw std::runtime_error("Choose one film per stream");
     if(app.options.detailDistance>0&&(a.path.empty()||!app.camera.thirdPerson))
         throw std::runtime_error("--detail needs --shot PATH --third");
@@ -185,6 +188,41 @@ double difference(const std::vector<unsigned char>& a,const std::vector<unsigned
     for(size_t i=0;i<a.size();i+=4)
         for(int c=0;c<3;c++)changed+=std::abs(a[i+c]-b[i+c])>5;
     return double(changed)/(a.size()/4*3);
+}
+// Freeze the entire world for one eight-phase cycle. An uncentred resolve
+// makes a stationary view oscillate, even with a perfectly still camera.
+void checkStability(Renderer& renderer,int w,int h){
+    Camera c;
+    c.jump(startView);
+    Clock day;
+    day.running=false;
+    Options settings;
+    settings.air.wind=0;
+    settings.particles=false;
+    auto draw=[&]{renderer.draw(c,day,settings,9.f,w,h);};
+    for(Quality quality:{Quality::Balanced,Quality::Native}){
+        settings.quality=quality;
+        ++c.relocation;
+        for(int i=0;i<20;i++)draw();
+        auto last=validateFrame(w,h);
+        size_t high=0;
+        double sum=0;
+        for(int frame=0;frame<8;frame++){
+            draw();
+            auto pixels=validateFrame(w,h);
+            for(size_t i=0;i<pixels.size();i+=4){
+                int delta=std::abs(pixels[i]-last[i]+2*(pixels[i+1]-last[i+1])+pixels[i+2]-last[i+2]);
+                sum+=.25*delta;
+                high+=delta>32;
+            }
+            last.swap(pixels);
+        }
+        double samples=double(w)*h*8.;
+        std::cout<<"Static "<<(quality==Quality::Balanced?"balanced":"native")
+                 <<" mean delta "<<sum/samples<<", above 8: "<<100.*high/samples<<"%\n";
+        if(sum>samples*1.55||high>samples*.035)
+            throw std::runtime_error("Temporal jitter in a stationary frame");
+    }
 }
 // Include the real mesh, per-step pose and depth test. An invisible foot
 // can pass a perfect navigation test if a visual slab was placed too high.
@@ -302,6 +340,8 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,Worl
         renderer.draw(app.camera,app.clock,app.options,app.time,width,height);
         if(a.showUI)drawUI(app,w,renderer.triangles());
     };
+    auto path=a.movementFilm?movementReel:a.exploreFilm?explorationReel:nullptr;
+    int pathSeconds=a.movementFilm?movementSeconds:explorationSeconds;
     if(a.filmRate){
         app.travel.centerDot=false;
 #ifdef _WIN32
@@ -312,16 +352,16 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,Worl
         glReadBuffer(GL_BACK);
         std::vector<unsigned char> rgb(size_t(width)*height*3);
         app.recording=true;
-        int duration=a.exploreFilm?explorationSeconds:a.paintingFilm?paintingSeconds:
+        int duration=path?pathSeconds:a.paintingFilm?paintingSeconds:
                      a.travelerFilm?travelerSeconds:showcaseSeconds;
         auto sequence=a.paintingFilm?paintingReel:a.travelerFilm?travelerReel:showcase;
         for(int i=0;i<duration*a.filmRate;i++){
             float t=float(i)/a.filmRate;
             float dt=1.f/a.filmRate;
-            float delta=a.exploreFilm?explorationReel(app,w,t,dt):sequence(app,w,t,dt);
+            float delta=path?path(app,w,t,dt):sequence(app,w,t,dt);
             if(delta>.14f)
                 throw std::runtime_error("Blocked path at "+std::to_string(t));
-            app.hud=t<37.f||t>=44.f;
+            if(!a.movementFilm)app.hud=t<37.f||t>=44.f;
             frame();
             glReadPixels(0,0,width,height,GL_RGB,GL_UNSIGNED_BYTE,rgb.data());
             checkGL();
@@ -347,21 +387,24 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,Worl
             app.camera.jump(startView);app.clock.hour=14;app.clock.season=0;
             app.options={};app.options.air.wind=2.8f;
             app.options.temporal=false; // Compare the same subpixel sample.
-            app.time=4.f;frame();
-            app.time+=.1f;frame();frame();
-            auto split=validateFrame(width,height);
-            app.options.shadow=false;frame();
-            auto unlit=validateFrame(width,height);
-            app.options.shadow=true;frame();
-            auto full=validateFrame(width,height);
-            size_t changed=0,errors=0;
-            for(size_t j=0;j<full.size();j++){
-                changed+=std::abs(full[j]-unlit[j])>4;
-                errors+=std::abs(full[j]-split[j])>2;
+            for(Quality quality:{Quality::Balanced,Quality::Native}){
+                app.options.quality=quality;
+                app.time=4.f;frame();
+                app.time+=quality==Quality::Native?.02f:.1f;frame();frame();
+                auto split=validateFrame(width,height);
+                app.options.shadow=false;frame();
+                auto unlit=validateFrame(width,height);
+                app.options.shadow=true;frame();
+                auto full=validateFrame(width,height);
+                size_t changed=0,errors=0;
+                for(size_t j=0;j<full.size();j++){
+                    changed+=std::abs(full[j]-unlit[j])>4;
+                    errors+=std::abs(full[j]-split[j])>2;
+                }
+                std::cout<<"Shadow check "<<int(quality)<<": "<<changed<<" affected channels, "<<errors<<" mismatches\n";
+                if(changed<100||errors>full.size()/10000)
+                    throw std::runtime_error("Shadow update mismatch");
             }
-            std::cout<<"Shadow check: "<<changed<<" affected channels, "<<errors<<" mismatches\n";
-            if(changed<100||errors>full.size()/10000)
-                throw std::runtime_error("Shadow update mismatch");
             // Alternate between a wet street, a view away from the river
             // and a river view again, including an upscale on the fast preset.
             app.options.air.choose(3,true);
@@ -456,6 +499,7 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,Worl
             }
         }
         if(!a.showUI){
+            checkStability(renderer,width,height);
             checkLandings(renderer,w,width,height);
             checkPaint(renderer,width,height);
         }
@@ -474,15 +518,15 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,Worl
         // Repeatable camera path, independent of the player's chosen movement speed.
         // Block only in the benchmark so that percentiles include GPU execution.
         int simulationStep=0;
-        int rate=std::max(60,(a.frames+explorationSeconds-1)/explorationSeconds);
+        int rate=std::max(60,(a.frames+pathSeconds-1)/pathSeconds);
         auto pose=[&](int i){
-            if(a.exploreFilm){
+            if(path){
                 // Retain every simulation event even if only a few frames
-                // are requested. At 2880 samples this is exactly 60 Hz.
-                int target=i*rate*explorationSeconds/a.frames;
+                // are requested. A full recording advances at 60 Hz.
+                int target=i*rate*pathSeconds/a.frames;
                 while(simulationStep<=target){
                     float t=float(simulationStep++)/rate;
-                    if(explorationReel(app,w,t,1.f/rate)>.14f)
+                    if(path(app,w,t,1.f/rate)>.14f)
                         throw std::runtime_error("Blocked benchmark route at "+std::to_string(t));
                 }
                 return;
@@ -506,7 +550,7 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,Worl
         for(int i=0;i<a.frames;i++){
             double before=glfwGetTime();
             constexpr float dt=1.f/60;
-            if(!a.exploreFilm){
+            if(!path){
                 app.time+=dt;app.clock.tick(dt);app.options.air.tick(dt);
             }
             pose(i);
@@ -643,7 +687,7 @@ int main(int argc,char** argv){
             if(a.inspect)app.camera.inspect();
             Renderer renderer(world);checkGL();
             if(a.hidden){
-                if(a.filmRate)a.showUI=!a.travelerFilm&&!a.paintingFilm&&!a.exploreFilm;
+                if(a.filmRate)a.showUI=!a.travelerFilm&&!a.paintingFilm&&!a.exploreFilm&&!a.movementFilm;
                 if(a.showUI)setupUI(window);
                 offscreen(window,a,app,renderer,world);
                 if(a.showUI)shutdownUI();

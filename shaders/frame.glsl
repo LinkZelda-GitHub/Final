@@ -2,11 +2,12 @@ layout(std140) uniform FrameData {
     mat4 vp,invVP,lightVP;
     vec4 camera,sun,moon,key,sky,horizon,ambient,sunlight,season,settings,params,extra,screen,climate,flow;
     ivec4 modes;
-    vec4 artParams,playerInfo,viewParams;
+    vec4 artParams,playerInfo,viewParams; // left/right sleeve clearance, follow view, walking eye
     mat4 actorVP;
     vec4 leftSole,rightSole,reflectParams;
     mat4 lampVP[2];
     vec4 lampInfo[2],lampWeights;
+    vec4 trackBounds,tracks[24]; // XZ bounds then two vec4 per sole impression
 };
 const float tau=6.28318530718;
 #define eye camera.xyz

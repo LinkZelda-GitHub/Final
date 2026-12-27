@@ -12,17 +12,6 @@ flat out int mat;
 void main(){
     vec3 p=animate(mat,color);
     worldPos=p;
-    if(kind==-2&&passID==0&&viewParams.w>.5){
-        // The stable walking anchor is over the feet. Set the shoulders
-        // back relative to the eyes for the near view only. Both sole
-        // contacts and all world-space shadows stay at the true pose.
-        vec2 right=normalize(invVP[0].xz);
-        float h=p.y-playerInfo.y;
-        // The greaves sit ahead of the knees. Let the lower leg recede
-        // gradually above the ankle so a downward glance can see the toe cap.
-        float lean=.31*smoothstep(.19,1.37,h)+.073*smoothstep(.13,.65,h);
-        p.xz+=vec2(-right.y,right.x)*lean;
-    }
     tex=uv;
     mat3 m=mat3(model);
     vec3 size=vec3(dot(m[0],m[0]),dot(m[1],m[1]),dot(m[2],m[2]));
@@ -48,4 +37,3 @@ void main(){
         gl_Position.xy+=normalize(dir+1e-7)*settings.x*screen.zw*gl_Position.w*3.;
     }
 }
-

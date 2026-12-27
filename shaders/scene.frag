@@ -4,8 +4,11 @@
 #include "materials.glsl"
 #ifdef INK_SPRIG
 #define kind Sprigs
+#elif defined(ACTOR_PASS)
+#define kind (-2)
 #endif
 #include "shading.glsl"
+#include "footprints.glsl"
 #define SURFACE_PASS
 #include "art.glsl"
 in vec3 worldPos,N;
@@ -246,7 +249,12 @@ void main(){
         if(mat==Paving)coverage*=.87+.12*grain.r;
         if(mat==Gold||mat==Lacquer||mat==Satin)coverage*=.08;
         if(mat==Wood)coverage*=.44;
-        if((mat==Paving||mat==Rock||mat==Tile)&&topAt(p.xz)>p.y+.45)coverage*=.19;
+        if(mat==Paving||mat==Rock||mat==Tile){
+            if(topAt(p.xz)>p.y+.45)coverage*=.19;
+            else if(n.y>.69)coverage*=1.-.65*compressedSnow(p,dist);
+        }else if(mat==Wood&&n.y>.69&&topAt(p.xz)<p.y+.45){
+            coverage*=1.-.65*compressedSnow(p,dist);
+        }
         base=mix(base,vec3(.91,.953,.98),season.w*coverage*(1.-.77*wetness));
     }
     float lambert=dot(n,key.xyz);
@@ -289,6 +297,7 @@ void main(){
         if(abs(p.y-1.)<.045){
             float patchiness=smoothstep(.24,.61,grain.r+.27*(grain.g-.5));
             vec3 rings=rainRings(p.xz*2.51)*exposed*(1.-smoothstep(9.,24.,dist));
+            if(mat!=Wood)rings+=bootRings(p,dist)*exposed*smoothstep(.01,.32,wet*patchiness);
             vec2 q=gl_FragCoord.xy*screen.zw+.009*vec2(tint,grain.g-.5)+rings.xy*.031;
             vec3 mirror=extra.z>.5?texture(puddleMap,q).rgb:sky.rgb*.91;
             float strength=.11+.48*pow(1.-abs(dot(n,v)),1.84);
@@ -311,4 +320,3 @@ void main(){
     if(style==2&&(mat==Plaster||mat==Paving||mat==Rock||mat==Trim))edge=.51;
     outNormal=vec4(n*.5+.5,edge);
 }
-

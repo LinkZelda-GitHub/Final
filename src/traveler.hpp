@@ -24,6 +24,10 @@ public:
     };
     std::vector<SkinVertex> skinVertices() const;
     Palette palette() const;
+    // Remaining first-person view displacement on each arm, left then right.
+    vec2 firstPersonLean() const;
+    // Free space around the upper body and setback of the raised collar.
+    vec2 firstPersonFit() const;
     ~Traveler();
     // A non-owning contact surface for raised decks and stair flights.
     // Bind before reset(). A null world keeps the original terrain sampler.
@@ -41,5 +45,14 @@ public:
     const std::vector<uint32_t>& proxyIndices() const;
     // Contact point on each sole, including any height through a swing.
     std::array<vec3,2> soles() const;
+    // Unlike the rolling support point, the middle of a planted sole
+    // stays still when weight shifts from heel to toe.
+    struct Boot {
+        vec3 center;
+        vec2 forward;
+        float clearance;
+        bool planted;
+    };
+    std::array<Boot,2> boots() const;
 };
 }

@@ -1,5 +1,6 @@
 #include "camera_rig.hpp"
 #include "showcase.hpp"
+#include "movement.hpp"
 #include "reflection_bounds.hpp"
 #include <algorithm>
 #include <cmath>
@@ -211,6 +212,28 @@ void inTown(){
             if(lens.actorOpacity<.99f||lens.arm+.04f<app.options.detailDistance)
                 throw std::runtime_error("Obstructed traveler camera at "+std::to_string(t)+
                                          " s, arm "+std::to_string(lens.arm));
+        }
+    }
+
+    for(int fps:{1,24,60,120}){
+        App app;
+        Quality preset=fps==1?Quality::Fast:fps==60?Quality::Native:Quality::Balanced;
+        app.options.quality=preset;
+        for(int i=0;i<fps*movementSeconds;i++){
+            float t=float(i)/fps;
+            require(movementReel(app,w,t,1.f/fps)<.003f,"blocked movement study");
+            require(app.options.quality==preset,"movement study changed benchmark quality");
+            auto p=app.camera.feet();
+            require(std::abs(w.floorAt({p.x,p.z},p.y)-p.y)<.012f,"lost stair or balcony support");
+            auto lens=rig.evaluate(app.camera,app.options,t,16.f/9);
+            if(lens.actorOpacity<=.999f||lens.arm+.01f<app.options.detailDistance)
+                throw std::runtime_error("Obstructed movement shot at "+std::to_string(t)+
+                                         " s, arm "+std::to_string(lens.arm));
+            if(i==8*fps-1&&fps>=24){
+                bool opened=false;
+                for(const auto& door:w.doors)opened|=door.progress>.97f;
+                require(opened,"wine shop door did not open");
+            }
         }
     }
     std::cout<<"Shortest arm on walk, bridge and moon gate: "<<closest<<" m\n";

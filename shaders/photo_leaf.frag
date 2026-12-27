@@ -1,5 +1,6 @@
 #version 410 core
 #include "frame.glsl"
+#include "shadow_filter.glsl"
 uniform sampler2DArray materialMaps;
 in vec2 leafUV;
 in vec3 unlit,sunlit,leafNormal,airTint;
@@ -25,7 +26,9 @@ void main(){
     vec3 q=lightCoord.xyz*.5+.5;
     float visibility=1.;
     if(settings.w>.5&&abs(q.x-.5)<.499&&abs(q.y-.5)<.499){
-        visibility=texture(shadowMap,q-vec3(0.,0.,.000065));
+        q.z-=.000065;
+        if(modes.w==0)visibility=texture(shadowMap,q);
+        else visibility=filteredShadow(shadowMap,q,vec2(0.),vec2(0.),false);
         visibility=mix(visibility,1.,smoothstep(.424,.496,max(abs(q.x-.5),abs(q.y-.5))));
     }
     outColor=vec4((unlit+sunlit*visibility)*tissue+airTint,1.);

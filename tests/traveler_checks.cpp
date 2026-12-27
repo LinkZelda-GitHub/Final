@@ -1,4 +1,5 @@
 #include "traveler.hpp"
+#include "footprints.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -171,6 +172,81 @@ void checkArmSwing(Traveler& actor,const Landmarks& marks){
     float slow=sample(1.15f),brisk=sample(2.15f);
     require(slow>.13f&&brisk>1.32f*slow,"stride speed ignored by arm swing");
 }
+void checkWeightShift(Traveler& actor,const Landmarks& marks){
+    // Follow the actual belt and shoulder yoke instead of duplicating the
+    // skeleton's joint numbers. Measure fore-aft motion on each side.
+    actor.reset(start,0);
+    const auto& m=actor.mesh();
+    auto cloth=[&](vec3 target){
+        float best=.04f;
+        size_t marker=m.v.size();
+        for(size_t i=0;i<m.v.size();i++){
+            if(int(m.v[i].tint.w)!=ActorCloth)continue;
+            float d=glm::distance(m.v[i].p,start+target);
+            if(d<best){best=d;marker=i;}
+        }
+        require(marker<m.v.size(),"missing gait reference point");
+        return marker;
+    };
+    auto pair=[&](float x,float y,float z){
+        return std::array<size_t,2>{cloth({-x,y,z}),cloth({x,y,z})};
+    };
+    auto belt=pair(.168f,1.005f,.01f),yoke=pair(.124f,1.375f,-.077f);
+    auto twist=[&](const auto& ids){return m.v[ids[1]].p.z-m.v[ids[0]].p.z;};
+    const float waist=twist(belt),chest=twist(yoke);
+    auto measure=[&](float speed){
+        actor.reset(start,0);
+        float step=0,high=0,low=100,palm=0,hips=0,shoulders=0,counter=0;
+        for(int k=1;k<=120;k++){
+            actor.update(start-dz(k*speed/60.f),0,1.f/60,true);
+            if(k<30)continue;
+            float y=m.v[marks.crown].p.y;
+            high=std::max(high,y);
+            low=std::min(low,y);
+            step=std::max(step,std::abs(marks.soleCenter(m,0).z-marks.soleCenter(m,1).z));
+            palm=std::max(palm,marks.palm(m,0).y-start.y);
+            float a=twist(belt)-waist,b=twist(yoke)-chest;
+            hips+=a*a;shoulders+=b*b;counter-=a*b;
+        }
+        if(speed>.5f&&speed<3.f)
+            require(hips>.01f&&shoulders>.01f&&counter>.59f*std::sqrt(hips*shoulders),
+                    "shoulders and hips do not counter-rotate");
+        if(speed<.5f&&speed>0)require(high-low<.025f,"exaggerated weight shift at low speed");
+        if(speed>3.f)require(palm>1.01f,"running hand never comes up past the belt");
+        return step;
+    };
+    float slow=measure(.38f),brisk=measure(2.15f),back=measure(-2.15f);
+    measure(3.7f);
+    require(slow>.12f&&slow<.56f*brisk,"slow steps use a full walking stride");
+    require(back>.49f*brisk&&back<.94f*brisk,"missing short backward steps");
+}
+void checkStandingTurn(Traveler& actor,const Landmarks& marks){
+    const auto& m=actor.mesh();
+    for(int fps:{24,120}){
+        actor.reset(start,0);
+        auto planted=actor.soles();
+        for(int k=0;k<fps/4;k++)actor.update(start,8,1.f/fps,true);
+        for(int i=0;i<2;i++)
+            require(glm::distance(planted[i],actor.soles()[i])<.001f,"feet dragged by a small glance");
+        for(float yaw:{179.f,68.f,-25.f}){
+            std::array<float,2> lift{};
+            for(int k=0;k<fps;k++){
+                auto before=actor.soles();
+                actor.update(start,yaw,1.f/fps,true);
+                auto after=actor.soles();
+                require(std::min(glm::distance(before[0],after[0]),glm::distance(before[1],after[1]))<.002f,
+                        "both boots sliding during a standing turn");
+                require(glm::distance(marks.soleCenter(m,0),marks.soleCenter(m,1))>.125f,
+                        "overlapping boots during a standing turn");
+                for(int i=0;i<2;i++)lift[i]=std::max(lift[i],marks.low(m,i));
+            }
+            auto soles=actor.soles();
+            vec3 right(cosf(glm::radians(yaw)),0,sinf(glm::radians(yaw)));
+            require(glm::dot(right,soles[1]-soles[0])>.16f,"turn failed to settle on new heading");
+            for(int i=0;i<2;i++)require(lift[i]>.023f&&marks.low(m,i)<.008f,"missing turn step");
+        }
+    }
+}
 void checkPivot(Traveler& actor,const Landmarks& marks){
     actor.reset(start,0);
     const auto& mesh=actor.mesh();
@@ -290,6 +366,15 @@ void checkSteps(Traveler& actor,const Landmarks& marks){
     walk(-.64f,end+.71f,yaw,1.23f,false);
     walk(end+.39f,-.43f,yaw+180.f,2.15f,false);
     walk(.67f,2.35f,yaw+90.f,1.17f,true);
+    // A quarter turn partway up the staircase rolls the boot towards
+    // the next nosing. Include the toe cap as well as the flat contact ring.
+    actor.reset(point(.588f),yaw-90.f);
+    for(int k=1;k<=55;k++){
+        vec3 p=point(.588f+k*1.22f/60);
+        actor.update(p,yaw-90.f*std::max(0.f,1.f-k*7.f/60),1.f/60,true);
+        for(int i=0;i<2;i++)require(clearance(i)>-.004f,"toe clipped a stair while turning");
+    }
+    rest(point(.588f+55*1.22f/60),yaw);
     // The same X/Z can be the outdoor pavement or the balcony overhead.
     vec3 terrace=point(end+1.f);
     for(float height:{lane,terrace.y}){
@@ -330,6 +415,50 @@ void checkShortCuts(Traveler& actor,const Landmarks& marks){
     }
     require(std::min(high[0],high[1])>.085f,"normal sprint mistaken for a cut");
 }
+void checkFootprints(){
+    Traveler actor(Traveler::Output::Palette);
+    for(float speed:{.38f,2.15f,5.84f}){
+        int expected=0;
+        for(int fps:{24,60,144}){
+            vec3 p{5.16f,lane,17.95f};
+            actor.reset(p,0);
+            Footprints trail;
+            Footprints::Data data;
+            float dt=1.f/fps;
+            int count=0,side=0;
+            for(int i=0;i<fps;i++)
+                require(!trail.sample(data,actor.boots(),dt,1,1),"idle foot emitted a mark");
+            for(int i=1;i<=fps*4;i++){
+                p.z=17.95f-i*dt*speed;
+                actor.update(p,0,dt);
+                auto feet=actor.boots();
+                int n=trail.sample(data,feet,dt,.84f,.91f);
+                require(n>=0&&n<=Footprints::capacity,"footprint limit");
+                if(!n)continue;
+                const auto& step=data.marks[0];
+                // The first wave has the width of the sole. A repeat draw of
+                // the same pose must neither age it nor add a second imprint.
+                if(step.center.w>.047f)continue;
+                int leg=step.shape.w>0?1:0;
+                require(side*step.shape.w<=0&&step.shape.w!=0,"double heel strike");
+                bool paving=std::abs(feet[leg].center.y-lane)<.06f;
+                require((step.shape.z>0)==paving,"ripple crossed a raised landing");
+                require(feet[leg].planted&&feet[leg].clearance<=.014f,"print above ground");
+                require(glm::length(vec3(step.center)-feet[leg].center)<1.e-5f,
+                        "heel strike slipped");
+                require(std::abs(glm::length(vec2(step.shape))-1.f)<.001f,"sole direction");
+                require(trail.sample(data,feet,0,.84f,.91f)==n,"repeat frame stamped twice");
+                side=leg?1:-1;
+                count++;
+            }
+            require(count>=5&&(!expected||count==expected),"frame-dependent footfalls");
+            expected=count;
+            for(int i=0;i<14;i++)trail.sample(data,actor.boots(),.25f,1,1);
+            require(!trail.sample(data,actor.boots(),0,1,1),"expired footprint");
+        }
+    }
+}
+
 void checkOrientation(Traveler& actor){
     actor.reset(start,179);
     vec3 p=start;
@@ -455,11 +584,14 @@ int main(){
         checkGrade(actor,marks,-16,4.3f,2.57f,1.5f);
         checkSteps(actor,marks);
         checkArmSwing(actor,marks);
+        checkWeightShift(actor,marks);
+        checkStandingTurn(actor,marks);
         checkPivot(actor,marks);
         checkInterruptedSteps(actor,marks);
         checkWalkingEye(actor,marks);
         checkShortCuts(actor,marks);
         checkOrientation(actor);
+        checkFootprints();
         require(actor.mesh().idx==triangles&&size==actor.mesh().v.size(),"topology changed");
         checkMesh(actor.mesh());
         std::cout<<"Traveler geometry, locomotion and contact checks passed\n";

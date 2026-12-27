@@ -1,4 +1,4 @@
-"""Record the town tour, traveler study, painting study or exploration walk."""
+"""Record an in-engine town tour, character, movement, art or exploration reel."""
 from pathlib import Path
 import argparse
 import subprocess
@@ -8,21 +8,24 @@ parser.add_argument("--exe", type=Path, default=Path("build/Zhenhe.exe"))
 parser.add_argument("--out", type=Path)
 reels = parser.add_mutually_exclusive_group()
 reels.add_argument("--traveler", action="store_true", help="Record the close-up character and gait study")
+reels.add_argument("--motion", action="store_true", help="Watch turns, rail clearance and stair footfalls")
 reels.add_argument("--explore", action="store_true", help="Walk up to the balcony and onto the stage")
 reels.add_argument("--painting", action="store_true", help="Record the ink and oil painting study")
 parser.add_argument("--width", type=int, default=1920)
 parser.add_argument("--height", type=int, default=1080)
 parser.add_argument("--fps", type=int, default=60)
 args = parser.parse_args()
+films = {"motion": "Movement", "explore": "Exploration", "painting": "Painting", "traveler": "Traveler"}
+selected = next((key for key in films if getattr(args, key)), None)
 if args.out is None:
-    film = "Exploration" if args.explore else "Painting" if args.painting else "Traveler" if args.traveler else "Zhenhe"
+    film = films.get(selected, "Zhenhe")
     args.out = Path("previews") / (film + ".mp4")
 if not (320 <= args.width <= 7680 and 200 <= args.height <= 4320 and 1 <= args.fps <= 120):
     parser.error("Expected 320–7680 by 200–4320 pixels, 1–120 fps")
 if args.width % 2 or args.height % 2:
     parser.error("The H.264 video needs even width and height")
 args.out.parent.mkdir(exist_ok=True, parents=True)
-choice = ["--explore"] if args.explore else ["--painting"] if args.painting else ["--traveler"] if args.traveler else []
+choice = ["--" + selected] if selected else []
 renderer = subprocess.Popen([str(args.exe.resolve()), "--size", str(args.width), str(args.height),
                             "--stream", str(args.fps), *choice],
                            stdout=subprocess.PIPE)

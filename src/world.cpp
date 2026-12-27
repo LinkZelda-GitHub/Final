@@ -223,7 +223,10 @@ void World::panel(vec3 a,vec3 b,vec3 c,vec3 d,vec3 col,Surface s,vec2 uv,vec2 of
 void World::wall(vec3 p,float x,float z,float angle){
     p=pos(p);
     vec3 n=vec3(frame*vec4(radial(-angle),0));
-    walls.push_back({{p.x,p.z},{x*.5f,z*.5f},n.x,-n.z});
+    // Wall dimensions are already in metres. A scaled drawing frame must
+    // not change the rotation or the distance to the collision face.
+    vec2 axis=glm::normalize(vec2(n.x,n.z));
+    walls.push_back({{p.x,p.z},{x*.5f,z*.5f},axis.x,-axis.y});
 }
 void World::light(vec3 p,float size){ lights.push_back({pos(p),size,hook}); }
 
@@ -484,12 +487,16 @@ void World::bridge(float z){
             beam(x,y,stone?.094f:.124f,stone?side*1.2f:dark,mat,true);
             beam(x+up(.83f),y+up(.83f),.059f,stone?side*1.19f:beamRed,stone?Rock:Lacquer,true);
             beam(x+up(.25f),y+up(.25f),.052f,side,mat,true);
+            // Each arched bay has its own handrail height and wider posts.
+            // Keep these contact faces in the very same frame as the stone.
+            barrier((x+y)*.5f+up(.45f),{y.x-x.x,.93f+std::abs(y.y-x.y),.118f});
             if(i%2==0){
                 vec3 p=x;
                 bool big=i%4==0;
                 float r=big?.112f:.059f;
                 box(p+up(.46f),vec3(2*r,big?1.06f:.8f,2*r),side,mat);
                 if(big){
+                    barrier(p+up(.64f),{.27f,1.28f,.27f});
                     box(p+up(.96f),{.265f,.085f,.27f},stone?side*1.2f:rgb(0xc89b59),stone?Rock:Gold);
                     box(p+up(.143f),{.248f,.088f,.248f},side*.94f,mat);
                     balusterHead(*this,p,stone);
@@ -514,6 +521,7 @@ void World::bridge(float z){
     bridgeName(*this,z,w);
     for(float x:{-reach,reach})for(float s:{-1.f,1.f}){
         vec3 p(x,1.f,s*w);
+        barrier(p+up(.615f),{.39f,1.23f,.39f});
         box(p+up(.59f),{.28f,1.18f,.28f},side,mat);
         box(p+up(1.18f),{.39f,.1f,.39f},stone?side*1.14f:dark,mat);
         if(z>=0){
@@ -526,6 +534,7 @@ void World::bridge(float z){
     if(z<0){
         for(int i=-2;i<=2;i++)for(float s:{-1.f,1.f}){
             vec3 p(i*2.64f,0,s*w);
+            barrier(p+up(2.965f),{.214f,3.93f,.214f});
             beam(p+up(1),p+up(4.93f),.107f,beamRed,Wood);
             beam(p+up(4.87f),p+vec3(.68f,4.91f,0),.088f,oak,Wood,true);
             vec3 crook=p+vec3(.18f,4.758f,.37f*s);

@@ -6,47 +6,43 @@ float roomLight(vec3 p,vec3 n){
     vec2 room=textureLod(groundMap,q,0.).ba;
     return room.x*smoothstep(-.12,.08,14.*room.y-p.y);
 }
-float staticVisibility(vec3 p,vec3 n){
-    if(settings.w<.5)return 1.;
-    vec3 q=(lightVP*vec4(p+n*.023,1)).xyz*.5+.5;
+#include "shadow_filter.glsl"
+float staticVisibility(vec3 q,vec3 n,vec2 area){
     float fade=smoothstep(.424,.496,max(abs(q.x-.5),abs(q.y-.5)));
     if(fade>=1.||q.z>=1.)return 1.;
     q.z-=.000065;
 #ifdef SMALL_REFLECTION
-    // Hardware bilinear comparison already covers four depth samples.
     return mix(texture(shadowMap,q),1.,fade);
+#else
+    float size=float(textureSize(shadowMap,0).x);
+    vec2 slope=planeGradient(mat3(lightVP)*n,64.,205.,size);
+    float v=filteredShadow(shadowMap,q,slope,area*(size/64.)*(size/64.),modes.w==2);
+    return mix(v,1.,fade);
 #endif
-    vec2 tx=1./vec2(textureSize(shadowMap,0));
-    float v=0.;
-    if(modes.w<2){
-        // Four bilinear depth comparisons span a similar penumbra at 2K.
-        vec2 s=tx*.68;
-        v=texture(shadowMap,vec3(q.xy+s,q.z))+texture(shadowMap,vec3(q.xy-s,q.z));
-        s.x=-s.x;
-        v+=texture(shadowMap,vec3(q.xy+s,q.z))+texture(shadowMap,vec3(q.xy-s,q.z));
-        return mix(v*.25,1.,fade);
-    }
-    for(int i=-1;i<=1;i++)
-        for(int j=-1;j<=1;j++)
-            v+=texture(shadowMap,vec3(q.xy+vec2(i,j)*tx*1.2,q.z));
-    return mix(v/9.,1.,fade);
 }
-float visibility(vec3 p,vec3 n){
-    float world=staticVisibility(p,n);
-    if(playerInfo.w<=.001||settings.w<.5||world<.01)return world;
-    vec3 q=(actorVP*vec4(p+n*.004,1)).xyz*.5+.5;
-    if(any(greaterThan(abs(q-.5),vec3(.499))))return world;
+float visibility(vec3 p,vec3 n,bool receives){
+    if(settings.w<.5)return 1.;
+    vec3 q=(lightVP*vec4(p+n*.023,1)).xyz*.5+.5;
+    // Both parallel lights have the same world-space footprint. Evaluate
+    // derivatives before selecting pixels covered by the character atlas.
+    vec2 area=shadowArea(q.xy*64.);
+    if(!receives)return 1.;
+    float world=staticVisibility(q,n,area);
+    if(playerInfo.w<=.001||world<.01)return world;
+    q=(actorVP*vec4(p+n*.004,1)).xyz*.5+.5;
+    if(any(greaterThan(abs(q-.5),vec3(.496))))return world;
     q.z-=.00011;
     q.x*=2./3.;
 #ifdef SMALL_REFLECTION
     return min(world,mix(1.,texture(actorShadow,q),playerInfo.w));
+#else
+    const float size=768.;
+    vec2 slope=planeGradient(mat3(actorVP)*n,2.84,13.95,size);
+    float sh=filteredShadow(actorShadow,q,slope,area*(size/2.84)*(size/2.84),modes.w>0);
+    return min(world,mix(1.,sh,playerInfo.w));
 #endif
-    vec2 d=vec2(.83)/vec2(textureSize(actorShadow,0));
-    float sh=texture(actorShadow,vec3(q.xy+d,q.z))+texture(actorShadow,vec3(q.xy-d,q.z));
-    d.x=-d.x;
-    sh+=texture(actorShadow,vec3(q.xy+d,q.z))+texture(actorShadow,vec3(q.xy-d,q.z));
-    return min(world,mix(1.,.25*sh,playerInfo.w));
 }
+float visibility(vec3 p,vec3 n){return visibility(p,n,true);}
 // The right-hand strip of the actor depth texture contains two 384-square
 // perspective views. Subtract only the hidden lamp's share of the light.
 float lampVisibility(vec3 p,vec3 n,float energy){
@@ -68,11 +64,16 @@ float lampVisibility(vec3 p,vec3 n,float energy){
         if(power<.002)continue;
         vec2 atlas=(tc.xy+vec2(2.,float(i)))/vec2(3.,2.);
         float z=tc.z-.000081;
-        vec2 stepUV=vec2(1./1152.,1./768.)*(1.3+4.*smoothstep(.13,5.,d2));
-        float shade=texture(actorShadow,vec3(atlas+stepUV,z))+texture(actorShadow,vec3(atlas-stepUV,z));
-        stepUV.x=-stepUV.x;
-        shade+=texture(actorShadow,vec3(atlas+stepUV,z))+texture(actorShadow,vec3(atlas-stepUV,z));
-        blocked+=power*lampWeights[i]*(1.-shade*.25)*(1.-smoothstep(.414,.48,edge));
+        // The nearest two lanterns use perspective views of the actor.
+        // A centre and three opposite pairs avoid four detached penumbras.
+        vec2 radius=vec2(1./1152.,1./768.)*(1.6+2.75*smoothstep(.13,5.,d2));
+        float shade=2.*texture(actorShadow,vec3(atlas,z));
+        const vec2 disk[3]=vec2[3](vec2(.966,.259),vec2(.259,.966),vec2(-.707,.707));
+        for(int j=0;j<3;++j){
+            vec2 offset=radius*disk[j];
+            shade+=texture(actorShadow,vec3(atlas+offset,z))+texture(actorShadow,vec3(atlas-offset,z));
+        }
+        blocked+=power*lampWeights[i]*(1.-shade*.125)*(1.-smoothstep(.414,.48,edge));
     }
     return 1.-.86*playerInfo.w*sat(blocked/energy)*(1.-smoothstep(14.,22.,d2));
 }

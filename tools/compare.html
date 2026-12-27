@@ -58,17 +58,20 @@ video{display:block;width:100%;aspect-ratio:16/9;background:#132625}
 footer{padding:24px 0 40px;border-top:1px solid var(--line)}
 @media(max-width:850px){.film{grid-template-columns:1fr;gap:14px}.gallery{gap:20px}.tabs{margin-left:-5px}.head{gap:12px}button{padding:.55em .9em}}
 @media(max-width:620px){header{height:70px}nav{font-size:13px;gap:.85em}.logo{font-size:19px;gap:.58em}.seal{font-size:14px}section{margin:24px 0 50px}.gallery{grid-template-columns:1fr}.legend{flex-wrap:wrap;gap:8px}.legend p{width:100%}.legend a{margin-right:12px}.badge{font-size:12px;top:8px;left:8px}#tagRight{right:8px}.tabs{font-size:14px}footer{font-size:12px}.divider::after{width:30px;height:30px;font:15px/30px system-ui}}
-@media(max-width:480px){header{flex-wrap:wrap;justify-content:center;gap:6px;height:auto;padding:14px 0}nav{width:100%;justify-content:center;gap:clamp(.6em,3.2vw,1.6em)}.tabs{width:100%;display:grid;grid-template-columns:repeat(3,1fr);margin:0}.tabs button{padding:.55em .15em}}
+@media(max-width:480px){header{flex-wrap:wrap;justify-content:center;gap:6px;height:auto;padding:14px 0}nav{width:100%;justify-content:center;flex-wrap:wrap;gap:clamp(.48em,2.5vw,1.6em)}.tabs{width:100%;display:grid;grid-template-columns:repeat(3,1fr);margin:0}.tabs button{padding:.55em .15em}}
 </style>
 </head>
-<body id="top" data-previous="0" data-moon="0">
+<body id="top" data-previous="0" data-moon="0" data-motion="0">
 <header><a class="logo" href="#top"><span class="seal">枕河</span>枕河 · 四时</a>
-<nav aria-label="页内导航"><a href="#compare">对照</a><a href="#explore">探索</a><a href="#painting">画风</a><a href="#traveler">猎人</a><a href="#film">漫游</a><a href="#gallery">取景</a></nav></header>
+<nav aria-label="页内导航"><a href="#compare">对照</a><a href="#motion">动作</a><a href="#explore">探索</a><a href="#painting">画风</a><a href="#traveler">猎人</a><a href="#film">漫游</a><a href="#gallery">取景</a></nav></header>
 <main>
 <section id="compare">
   <div class="head">
     <div><p class="eyebrow" id="place">听雨桥　夏日 08:54</p><h1 id="heading">雾起枕河</h1></div>
     <div class="tabs" aria-label="对照内容" role="group">
+      <button data-mode="rail" hidden aria-pressed="false">手臂避栏</button>
+      <button data-mode="shadow" hidden aria-pressed="false">树影边缘</button>
+      <button data-mode="traces" aria-pressed="false">雨雪足迹</button>
       <button data-mode="fog" aria-pressed="true">晴天与大雾</button>
       <button data-mode="moon" hidden aria-pressed="false">写实月亮</button>
       <button data-mode="balcony" aria-pressed="false">阳台日夜</button>
@@ -93,6 +96,38 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
     <a id="openLeft" href="40-clear.png" target="_blank" rel="noopener">晴天原图</a>
     <a id="openRight" href="41-fog.png" target="_blank" rel="noopener">大雾原图</a>
   </div>
+</section>
+<section id="motion">
+  <div class="head"><div><p class="eyebrow">步态与避让　00:40</p><h2>贴栏登阶，转身望河</h2></div></div>
+  <div class="film"><div>
+    <video id="movement" controls playsinline preload="metadata" src="Movement.mp4" poster="61-finale.png" aria-label="沿河起跑和收步，阳台转身，靴底踏上石阶、护腕避让柱头、积水波纹、雪地足迹与黄昏戏台"></video>
+    <p class="warning" hidden>请把 Movement.mp4 和本页放在一起。</p>
+  </div>
+  <div class="chapter" role="group" aria-label="动作演示章节">
+    <button data-start="0"><span>00:00</span>沿河起步，穿过树影</button>
+    <button data-start="5.2"><span>00:05</span>减速收步，转向酒铺</button>
+    <button data-start="8"><span>00:08</span>楼上看花，侧身让开围栏</button>
+    <button data-start="14"><span>00:14</span>靴底与石阶</button>
+    <button data-start="18.4"><span>00:18</span>平台折返</button>
+    <button data-start="20.8"><span>00:21</span>护腕经过柱头</button>
+    <button data-start="24"><span>00:24</span>雨中踏过灯影</button>
+    <button data-start="28"><span>00:28</span>雪地上的靴印</button>
+    <button data-start="32"><span>00:32</span>晚霞里的戏台</button>
+    <p>想自己试走，可以按 P 切到第三人称，走到地图北端的望河台。靠近扶手，按住 W 上楼，再沿栏杆转身下楼。</p>
+  </div></div>
+</section>
+<section id="stability" hidden>
+  <div class="head"><div><p class="eyebrow">均衡档新旧对照　00:10</p><h2>看清屋檐与花枝</h2></div></div>
+  <div class="film"><div>
+    <video id="steady" controls playsinline preload="none" src="Stability.mp4" poster="01-spring.png" aria-label="左边为更新前，右边为更新后，依次对照静止、慢转和行走时的画面"></video>
+    <p class="warning" hidden>请把 Stability.mp4 和本页放在一起。</p>
+  </div>
+  <div class="chapter" role="group" aria-label="均衡档对比章节">
+    <button data-start="0"><span>00:00</span>站在长街，看屋檐和招牌</button>
+    <button data-start="3"><span>00:03</span>缓慢转头，看细枝和窗格</button>
+    <button data-start="6"><span>00:06</span>沿河行走，看衣角和靴边</button>
+    <p>两版使用相同机位和输入。各取画面中央 480 × 540 像素，放大两倍，左旧右新。</p>
+  </div></div>
 </section>
 <section id="explore">
   <div class="head"><div><p class="eyebrow">自由探索　00:48</p><h2>推门上楼，登台望河</h2></div></div>
@@ -173,6 +208,9 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
 const el=id=>document.getElementById(id);
 const bridge=['11-photo','写实','听雨桥　夏日 16:42','一座桥，四种画法'];
 const modes={
+  rail:['before-rail','旧版','望河台　春日 15:48','扶手旁的护腕','58-rail','新版','在同一块踏面站定，观察画面左侧的护腕、手套与朱漆栏杆。靠近时肩膀向内让，手肘沿栏杆方向收起。'],
+  shadow:['before-shadow','旧版','灯市长街　夏日 15:38','树影落在青石上','59-shadow','新版','两张图都用均衡档，关闭时域抗锯齿。对照树影的斜边与石板接缝，点击原图可看清边缘。'],
+  traces:['63-puddles','春雨','灯市长街　同一步','雨里涟漪，雪上足迹','64-tracks','冬雪','看右脚落在湿石板上的涟漪，再看雪地上留在身后的前掌和鞋跟。水波和鞋印都跟随实际落脚位置。'],
   fog:['40-clear','晴天','听雨桥　夏日 08:54','雾起枕河','41-fog','大雾','顺着两岸的灯笼望向远塔。按 B 切换天气，也可以在「Tab → 天气」单独调节水雾浓度。'],
   moon:['before-moon','原版','望月桥　春夜 22:15','塔尖上的月亮','39-tower','新版','对照同一时刻的月海、环形山和云层边缘。月亮会随时间移动，河面的月影跟着波纹散开。'],
   balcony:['50-veranda','日落前','锦绣坊　17:09 与 19:33','倚栏看灯','51-nightlook','亮灯后','从绣楼走到阳台，看看屋檐下的灯火和水面倒影。停在栏杆旁，按住 ] 可以快进时间。'],
@@ -210,8 +248,10 @@ const previous = document.body.dataset.previous==='1';
 for(const b of buttons)if(b.dataset.mode.startsWith('before'))b.hidden=!previous;
 const hasMoon=document.body.dataset.moon==='1';
 buttons.find(b=>b.dataset.mode==='moon').hidden=!hasMoon;
+const hasMotion=document.body.dataset.motion==='1';
+for(const b of buttons)if(['rail','shadow'].includes(b.dataset.mode))b.hidden=!hasMotion;
 const requested=buttons.find(b=>!b.hidden&&b.dataset.mode===location.hash.slice(1));
-show(requested?requested.dataset.mode:'fog');
+show(requested?requested.dataset.mode:hasMotion?'rail':'fog');
 const films=[...document.querySelectorAll('.film')];
 for(const film of films){
   const video=film.querySelector('video'), warning=film.querySelector('.warning');
@@ -234,6 +274,10 @@ for(const film of films){
   }));
 }
 const pictures=[
+ ['58-rail','扶手旁','肩、肘、护腕与柱头的间距'],['60-footwork','石阶上','脚跟落地，后脚蹬离踏面'],
+ ['59-shadow','树下青石','树影经过石板缝'],['62-sleeve','低头看路','第一人称贴着楼梯转身'],
+ ['63-puddles','踏水','涟漪荡开灯影'],['64-tracks','踏雪','前掌、足弓与鞋跟'],
+ ['61-finale','日暮登台','灯影与秋色'],
  ['38-moon','月上灯河','月面、薄云与水中碎影'],['39-tower','塔尖望月','站在望月桥上仰望'],
  ['40-clear','夏日清晨','晴天的听雨桥'],['41-fog','晨雾入城','河道与远桥的明暗层次'],
  ['42-drizzle','烟雨入夜','细雨落在灯影里'],['43-evening','雾夜','隔着河雾看塔和月亮'],

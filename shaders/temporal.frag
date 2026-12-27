@@ -1,7 +1,10 @@
 #version 410 core
 #include "frame.glsl"
-uniform sampler2D historyImage;
-uniform mat4 previousVP;
+uniform sampler2D historyImage,motionMap;
+// The two matrices used for this transform never contain the sample offset.
+uniform mat4 historyClip;
+uniform vec2 samplePhase;
+uniform bool fixedCamera;
 uniform float retained;
 in vec2 uv;
 out vec4 filtered;
@@ -10,73 +13,86 @@ vec3 ycocg(vec3 c){
     return vec3(.25*c.r+.5*c.g+.25*c.b,.5*(c.r-c.b),.5*c.g-.25*(c.r+c.b));
 }
 vec3 toRGB(vec3 c){return vec3(c.x+c.y-c.z,c.x+c.z,c.x-c.y-c.z);}
-// Repeated bilinear reprojection progressively erases small shop lettering.
-// A separable cubic reconstruction merges its two central taps in hardware.
-vec3 reconstruct(vec2 p){
-    vec2 x=p*screen.xy;
+// Two-dimensional cubic reprojection without the four small corner taps.
+// Renormalise after dropping them, so a constant colour is invariant.
+vec3 reconstruct(vec2 q){
+    vec2 x=q*screen.xy;
     vec2 anchor=floor(x-.5)+.5;
     vec2 t=x-anchor;
-    vec2 a=t*(-.5+t*(1.-.5*t));
-    vec2 b=1.+t*t*(-2.5+1.5*t);
-    vec2 d=t*t*(-.5+.5*t);
+    vec2 a=t*(-.66+t*(1.32-.66*t));
+    vec2 b=1.+t*t*(-2.34+1.34*t);
+    vec2 d=t*t*(-.66+.66*t);
     vec2 c=1.-a-b-d;
     vec2 middle=b+c;
     vec2 low=(anchor-1.)*screen.zw;
     vec2 centre=(anchor+c/middle)*screen.zw;
     vec2 high=(anchor+2.)*screen.zw;
-    vec3 row0=a.x*texture(historyImage,low).rgb+
-              middle.x*texture(historyImage,vec2(centre.x,low.y)).rgb+
-              d.x*texture(historyImage,vec2(high.x,low.y)).rgb;
-    vec3 row1=a.x*texture(historyImage,vec2(low.x,centre.y)).rgb+
-              middle.x*texture(historyImage,centre).rgb+
-              d.x*texture(historyImage,vec2(high.x,centre.y)).rgb;
-    vec3 row2=a.x*texture(historyImage,vec2(low.x,high.y)).rgb+
-              middle.x*texture(historyImage,vec2(centre.x,high.y)).rgb+
-              d.x*texture(historyImage,high).rgb;
-    return a.y*row0+middle.y*row1+d.y*row2;
+    vec3 row=a.x*textureLod(historyImage,vec2(low.x,centre.y),0.).rgb+
+             middle.x*textureLod(historyImage,centre,0.).rgb+
+             d.x*textureLod(historyImage,vec2(high.x,centre.y),0.).rgb;
+    vec3 rest=a.y*textureLod(historyImage,vec2(centre.x,low.y),0.).rgb+
+              d.y*textureLod(historyImage,vec2(centre.x,high.y),0.).rgb;
+    return (row*middle.y+rest*middle.x)/(middle.y+(a.y+d.y)*middle.x);
+}
+// Current samples cover the subpixel position (i+offset), not i.
+// The quadratic weights have sum 1 and first moment -offset. Reuse
+// these nine taps for the colour and variance bounds of the history.
+vec3 centreWeights(float offset){
+    float h=.5*offset*offset;
+    return vec3(h+.5*offset,1.-2.*h,h-.5*offset);
 }
 void main(){
-    vec3 c=texture(colorMap,uv).rgb;
-    float z=texture(depthMap,uv).r;
+    ivec2 pixel=ivec2(gl_FragCoord.xy);
+    float z=texelFetch(depthMap,pixel,0).r;
     float viewZ=params.x*params.y/(params.y-z*(params.y-params.x));
-    filtered=vec4(c,viewZ);
-    if(retained<=0.)return;
-    vec4 p=invVP*vec4(uv*2.-1.,z*2.-1.,1.);
-    vec4 prev=previousVP*vec4(p.xyz/p.w,1.);
-    vec2 q=prev.xy/prev.w*.5+.5;
-    if(prev.w<.01||any(greaterThan(abs(q-.5),vec2(.4999))))return;
-    vec4 old=texture(historyImage,q);
-    float depthError=abs(prev.w-old.a)/max(.01,prev.w);
-    float valid=1.-smoothstep(.016,.085,depthError);
-    if(z>.99998&&old.a>params.y*.95)valid=1.;
-    // Preserve subpixel edges at rest, but discard occluded history during
-    // turns. The neighbourhood clamp also bounds these edge samples.
-    float speed=length((uv-q)*screen.xy);
-    valid=max(valid,.71*(1.-smoothstep(.9,1.68,speed)));
-    if(valid<=0.)return;
-    vec3 m=vec3(0.),square=vec3(0.);
+    vec3 wx=centreWeights(samplePhase.x),wy=centreWeights(samplePhase.y);
+    vec3 reconstructed=vec3(0.),m=vec3(0.),square=vec3(0.);
     vec3 lo=vec3(1.),hi=vec3(-1.);
-    for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++){
-        vec3 s=ycocg(texture(colorMap,uv+screen.zw*vec2(i,j)).rgb);
-        m+=s/9.;square+=s*s/9.;
+    for(int j=0;j<3;++j)for(int i=0;i<3;++i){
+        vec3 s=ycocg(textureLod(colorMap,uv+screen.zw*vec2(i-1,j-1),0.).rgb);
+        reconstructed+=wx[i]*wy[j]*s;
+        m+=s*(1./9.);square+=s*s*(1./9.);
         lo=min(lo,s);hi=max(hi,s);
     }
+    vec3 current=clamp(reconstructed,lo,hi);
+    current.x+=clamp((current.x-m.x)*(fixedCamera?.153:.294),-.046,.046);
+    filtered=vec4(clamp(toRGB(current),0.,1.),viewZ);
+    if(retained<=0.)return;
+    float material=texelFetch(normalMap,pixel,0).a;
+    bool character=material>.60&&material<.82;
+    vec4 old;
+    float speed=0.,valid=1.;
+    if(fixedCamera&&!character){
+        old=texelFetch(historyImage,pixel,0);
+    }else{
+        vec4 prev=historyClip*vec4(uv*2.-1.,z*2.-1.,1.);
+        if(prev.w<=.0001)return;
+        vec2 q=character?uv+texelFetch(motionMap,pixel,0).rg:prev.xy/prev.w*.5+.5;
+        if(any(greaterThan(abs(q-.5),vec2(.4999))))return;
+        float expected=prev.w*viewZ;
+        speed=length((uv-q)*screen.xy);
+        old=textureLod(historyImage,q,0.);
+        float depthError=abs(expected-old.a)/max(.01,expected);
+        valid=1.-smoothstep(.016,.085,depthError);
+        if(z>.99998&&old.a>params.y*.95)valid=1.;
+        valid=max(valid,.8*(1.-smoothstep(.2,1.35,speed)));
+        if(valid<=0.)return;
+        old.rgb=reconstruct(q);
+    }
     vec3 sigma=sqrt(max(vec3(0.),square-m*m));
-    float moving=smoothstep(1.35,14.,speed);
-    vec3 width=sigma*mix(1.45,.91,moving)+.003;
-    vec3 history=ycocg(reconstruct(q));
+    float moving=smoothstep(.26,11.,speed);
+    vec3 width=sigma*mix(1.86,.97,moving)+.004;
+    vec3 history=ycocg(old.rgb);
     vec3 bounded=clamp(history,max(lo,m-width),min(hi,m+width));
     float disagreement=abs(history.x-bounded.x);
-    float trust=valid*(1.-.92*smoothstep(.024,.18,disagreement));
-    float material=texture(normalMap,uv).a;
-    // Animated silhouettes, ripples and rain cannot be tracked using a
-    // stationary-world projection. Reduce feedback on those pixels.
-    if(material>.60&&material<.82)trust*=.50;
-    if(material>.01&&material<.21)trust*=.48;
-    if(material>.21&&material<.37)trust*=.81;
-    trust*=1.-.21*rain;
-    vec3 current=ycocg(c);
-    current.x+=clamp((current.x-m.x)*.147,-.033,.033);
-    float blend=min(retained,.795-.386*moving)*trust;
-    filtered=vec4(clamp(toRGB(mix(current,bounded,blend)),0.,1.),viewZ);
+    float trust=valid*(1.-.91*smoothstep(.025,.205,disagreement));
+    float limit=mix(.944,.725,smoothstep(.0,.73,speed))-.269*moving;
+    // Reject occlusions more readily on independently animated thin edges.
+    if(character)limit=min(limit,.891);
+    // The river and the crowns have no surface velocity in this pass.
+    if(material>.01&&material<.21)limit*=.61;
+    if(material>.21&&material<.37)limit*=.86;
+    limit*=1.-.19*rain;
+    float blend=min(retained,limit)*trust;
+    filtered.rgb=clamp(toRGB(mix(current,bounded,blend)),0.,1.);
 }

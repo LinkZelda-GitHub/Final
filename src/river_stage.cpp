@@ -24,13 +24,16 @@ void rail(World& w,vec3 a,vec3 b,int posts,bool parapet){
         float thickness=main?.101f:.042f;
         w.box(p+up(.47f*h),{thickness,h+.083f,thickness},main?vermilion:wood,Lacquer);
         if(main){
+            w.barrier(p+up(.5f*h+.097f),{.158f,h+.194f,.158f});
             w.box(p+up(h+.078f),{.158f,.052f,.158f},wood,Wood);
             w.oval(p+up(h+.131f),{.069f,.063f,.069f},brass,Gold);
             w.box(p+up(.083f),{.156f,.23f,.156f},slate,Rock);
         }
         if(i==posts)break;
         vec3 e=span/float(posts),q=p+.5f*e;
-        w.barrier(q+up(.48f*h),glm::abs(e)+vec3(.097f,h+.095f,.097f));
+        // Keep one continuous clearance line along the widest cap. The
+        // walker needn't dodge each post while ascending the outer edge.
+        w.barrier(q+up(.48f*h),glm::abs(e)+vec3(.158f,h+.095f,.158f));
         if(parapet){
             vec3 m=q+up(.449f);
             for(float sign:{-1.f,1.f}){
@@ -277,6 +280,7 @@ void World::riverLanding(bool theatre){
     box({0,6.201f,z},{8.634f,.246f,.311f},vermilion,Lacquer);
     for(float side:{-1.f,1.f}){
         vec3 pillar{4.192f*side,level,z};
+        barrier(pillar+up(1.53f),{.222f,3.06f,.222f});
         beam(pillar,pillar+up(3.076f),.111f,vermilion,Lacquer);
         for(float h:{.16f,.24f,2.528f,2.607f})beam(pillar+up(h),pillar+up(h+.046f),.126f,brass,Gold);
         beam(pillar+up(2.243f),pillar+up(2.86f)-dx(side*.883f),.101f,jade,Wood,true);

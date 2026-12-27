@@ -1,6 +1,7 @@
 #include "render.hpp"
 #include "camera_rig.hpp"
 #include "traveler.hpp"
+#include "footprints.hpp"
 #include "photometry.hpp"
 #include "paint_texture.hpp"
 #include "reflection_bounds.hpp"
@@ -121,6 +122,7 @@ struct Program {
                                 "coverMap","puddleMap"};
         for(int i=0;i<13;i++)glUniform1i(glGetUniformLocation(id,samplers[i]),i);
         glUniform1i(glGetUniformLocation(id,"actorShadow"),13);
+        glUniform1i(glGetUniformLocation(id,"motionMap"),11);
         glUniform1i(glGetUniformLocation(id,"pondMap"),7);
         glUniform1i(glGetUniformLocation(id,"inkMap"),13);
         glUniform1i(glGetUniformLocation(id,"historyImage"),13);
@@ -228,18 +230,18 @@ GLuint bakeGround(const World& world){
     return tex;
 }
 struct Target {
-    GLuint id=0,color=0,normal=0,depth=0;
+    GLuint id=0,color=0,normal=0,depth=0,motion=0;
     int w=0,h=0;
     enum Type { Shadow,Reflect,Scene,GlowBuffer,Resolve };
     Target(){glGenFramebuffers(1,&id);}
     ~Target(){clear();glDeleteFramebuffers(1,&id);}
     void clear(){
-        for(GLuint t:{color,normal,depth})if(t)glDeleteTextures(1,&t);
-        color=normal=depth=0;
+        for(GLuint t:{color,normal,depth,motion})if(t)glDeleteTextures(1,&t);
+        color=normal=depth=motion=0;
     }
-    void resize(int width,int height,Type type){
+    void resize(int width,int height,Type type,bool needMotion=false){
         width=std::max(1,width);height=std::max(1,height);
-        if(width==w&&height==h)return;
+        if(width==w&&height==h&&(!needMotion||motion))return;
         clear();w=width;h=height;use();
         auto add=[&](GLuint& tex,GLenum attach,GLenum format,int filter){
             bool isDepth=attach==GL_DEPTH_ATTACHMENT;
@@ -256,6 +258,7 @@ struct Target {
         if(type!=Shadow)add(color,GL_COLOR_ATTACHMENT0,type==Resolve?GL_RGBA8:GL_RGBA16F,GL_LINEAR);
         if(type==Scene){
             add(normal,GL_COLOR_ATTACHMENT1,GL_RGBA8,GL_NEAREST);
+            if(needMotion)add(motion,GL_COLOR_ATTACHMENT2,GL_RG16F,GL_NEAREST);
             const GLenum outputs[]={GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1};
             glDrawBuffers(2,outputs);
         }
@@ -303,10 +306,12 @@ struct Frustum {
 struct Batch {
     GLuint vao,instances,alternateVao=0,detailEbo=0;
     int count,n,kind,alternateCount=0;
+    bool lateShadow=false;
     vec3 center,extents;
     Batch(const Geometry& g,const Mesh& m,const Instance* ptr,int size,int mode,const Geometry* alternate=nullptr,
           const std::vector<uint32_t>* proxy=nullptr){
         kind=mode;count=g.count;n=size;
+        lateShadow=mode>Box;
         instances=upload(GL_ARRAY_BUFFER,ptr,n*sizeof(Instance));
         auto layout=[&](const Geometry& geometry,GLuint elements=0){
             GLuint id;
@@ -456,10 +461,11 @@ struct SkinStream {
     struct Posed {vec3 p,n;};
     static_assert(sizeof(Posed)==6*sizeof(float));
     Program program{"skin.vert",nullptr};
-    GLuint sourceVao,input,output;
+    GLuint sourceVao,input,output=0,older=0;
+    const Batch& body;
     GLint joints,expression;
     GLsizei count;
-    SkinStream(const Traveler& traveler,const Batch& batch){
+    SkinStream(const Traveler& traveler,const Batch& batch):body(batch){
         joints=glGetUniformLocation(program.id,"joint[0]");
         expression=glGetUniformLocation(program.id,"expression");
         if(joints<0||expression<0||glGetUniformLocation(program.id,"joint[23]")<0)
@@ -475,22 +481,21 @@ struct SkinStream {
         attr(2,4,sizeof(V),offsetof(V,weights));
         attr(3,3,sizeof(V),offsetof(V,shift));
         attr(4,3,sizeof(V),offsetof(V,turn));
-        glGenBuffers(1,&output);
-        glBindBuffer(GL_ARRAY_BUFFER,output);
-        glBufferData(GL_ARRAY_BUFFER,rest.size()*sizeof(Posed),nullptr,GL_DYNAMIC_COPY);
-        for(GLuint vao:{batch.vao,batch.alternateVao})if(vao){
-            glBindVertexArray(vao);
-            attr(0,3,sizeof(Posed),offsetof(Posed,p));
-            attr(1,3,sizeof(Posed),offsetof(Posed,n));
+        for(GLuint* buf:{&output,&older}){
+            glGenBuffers(1,buf);
+            glBindBuffer(GL_ARRAY_BUFFER,*buf);
+            glBufferData(GL_ARRAY_BUFFER,rest.size()*sizeof(Posed),nullptr,GL_DYNAMIC_COPY);
         }
         glBindVertexArray(0);
     }
     ~SkinStream(){
         glDeleteBuffers(1,&input);
         glDeleteBuffers(1,&output);
+        glDeleteBuffers(1,&older);
         glDeleteVertexArrays(1,&sourceVao);
     }
-    void apply(const Traveler::Palette& pose)const{
+    void apply(const Traveler::Palette& pose,bool motion){
+        std::swap(older,output);
         program.use();
         glUniformMatrix4fv(joints,GLsizei(pose.joints.size()),GL_FALSE,glm::value_ptr(pose.joints[0]));
         glUniform2fv(expression,1,glm::value_ptr(pose.expression));
@@ -502,6 +507,18 @@ struct SkinStream {
         glEndTransformFeedback();
         glDisable(GL_RASTERIZER_DISCARD);
         glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER,0,0);
+        // Keep last frame's positions on the GPU. No second skinning pass
+        // or CPU readback is needed to follow a moving boot or swinging arm.
+        for(GLuint vao:{body.vao,body.alternateVao})if(vao){
+            glBindVertexArray(vao);
+            glBindBuffer(GL_ARRAY_BUFFER,output);
+            attr(0,3,sizeof(Posed),offsetof(Posed,p));
+            attr(1,3,sizeof(Posed),offsetof(Posed,n));
+            if(vao==body.vao){
+                glBindBuffer(GL_ARRAY_BUFFER,motion?older:output);
+                attr(11,3,sizeof(Posed),offsetof(Posed,p));
+            }
+        }
         glBindVertexArray(0);
     }
     void validate(const Traveler& traveler)const{
@@ -529,6 +546,7 @@ struct alignas(16) FrameData {
     vec4 leftSole,rightSole,reflectParams;
     mat4 lampVP[2];
     vec4 lampInfo[2],lampWeights;
+    Footprints::Data trail;
 };
 struct Palette {
     float hour;
@@ -607,10 +625,11 @@ struct Renderer::Impl {
         inkScene{"scene.vert","scene.frag","FIXED_ART 2"},
         inkSprigs{"scene.vert","scene.frag","FIXED_ART 2\n#define INK_SPRIG"},
         oilScene{"scene.vert","scene.frag","FIXED_ART 3"},
-        shadow{"shadow.vert","shadow.frag"},
+        shadow{"shadow.vert","shadow.frag"},actorDepth{"traveler.vert","shadow.frag","DEPTH_ONLY"},
         dapple{"shadow.vert","leaf_shadow.frag"},
         physical{"scene.vert","photo.frag"},photoMirror{"scene.vert","photo.frag","SMALL_REFLECTION"},
-        photoActor{"scene.vert","photo.frag","TRAVELER"},
+        photoActor{"traveler.vert","photo.frag","TRAVELER"},
+        artActor{"traveler.vert","scene.frag","ACTOR_PASS"},
         photoSky{"screen.vert","photo_sky.frag"},
         photoLeaves{"photo_leaf.vert","photo_leaf.frag"},
         facade{"scene.vert","facade.frag"},
@@ -626,13 +645,16 @@ struct Renderer::Impl {
     Target history[2];
     mat4 previousVP{1};
     vec3 previousForward{};
+    vec4 previousLean{};
+    vec2 previousSleeves{1};
+    bool previousBody=false;
     float previousHour=0;
     unsigned historySamples=0;
     int previousIndex=0;
     bool coverReady=false;
     Photometry photoData;
     GLuint skyVisibility=0;
-    enum class Casters { All, Structures, Rounded };
+    enum class Casters { All, Structures, First, Second };
     int activeShadow=0;
     bool shadowReady=false,shadowPending=false;
     vec3 shadowCenter{};
@@ -652,12 +674,13 @@ struct Renderer::Impl {
         Batch* batch;
         float progress;
         std::vector<Instance> posed;
-        void sync(){
-            if(progress==door->progress)return;
+        bool sync(){
+            if(progress==door->progress)return false;
             progress=door->progress;
             door->pose(posed);
             glBindBuffer(GL_ARRAY_BUFFER,batch->instances);
             glBufferData(GL_ARRAY_BUFFER,posed.size()*sizeof(Instance),posed.data(),GL_STREAM_DRAW);
+            return true;
         }
     };
     std::vector<DoorStream> sliding;
@@ -670,6 +693,7 @@ struct Renderer::Impl {
     std::vector<Light> lampSources;
     float lastPose=-1;
     bool bodyVisible=false;
+    Footprints prints;
     Impl(const World& w):rig(w),lampSources(w.lights){
         traveler.setWorld(&w);
         glGenVertexArrays(1,&quad);glBindVertexArray(quad);
@@ -726,8 +750,15 @@ struct Renderer::Impl {
                 const auto& items=entry.second.items[k];
                 if(items.empty())continue;
                 if(k==Sprigs)sprigs.add(items);
-                else batches.push_back(std::make_unique<Batch>(*geo[k],w.shapes[k],items.data(),
-                                                              int(items.size()),k,alternate[k]));
+                else{
+                    auto batch=std::make_unique<Batch>(*geo[k],w.shapes[k],items.data(),
+                                                       int(items.size()),k,alternate[k]);
+                    // The first pass also clears the atlas and draws all panels.
+                    // Distribute one in four 18 m cells over the second pass to
+                    // smooth frame times on both sides of the river.
+                    if(k==Box)batch->lateShadow=(unsigned(entry.first.first+entry.first.second)%4)==3;
+                    batches.push_back(std::move(batch));
+                }
             }
             if(k==Box)for(const auto& d:w.doors){
                 auto batch=std::make_unique<Batch>(*geo[k],w.shapes[k],d.leaves.data(),int(d.leaves.size()),k);
@@ -806,7 +837,8 @@ struct Renderer::Impl {
             if(pass==3&&k!=Ball&&k!=Shade&&k!=Crown)continue;
             if(pass==1&&((k==Sprigs&&!dappled)||k==Tuft))continue;
             if(part==Casters::Structures&&k>Box)continue;
-            if(part==Casters::Rounded&&k<=Box)continue;
+            if(part==Casters::First&&batch->lateShadow)continue;
+            if(part==Casters::Second&&!batch->lateShadow)continue;
             if(k!=Sprigs&&!frustum.sees(batch->center,batch->extents))continue;
             if(k==BambooSpray&&reflected&&glm::length(batch->center-vec3(f.camera))>42)continue;
             if(k!=last){
@@ -835,11 +867,18 @@ struct Renderer::Impl {
         if(pass!=3)glDisable(GL_CULL_FACE);
         if(last==Sprigs&&leafProgram)p.use();
         if(bodyVisible&&(pass==0||(reflected&&frustum.sees(vec3(f.playerInfo)+up(.93f),vec3(.87f,1.14f,.87f))))){
-            auto& actorProgram=f.modes.x==0?photoActor:p;
+            auto& actorProgram=f.modes.x==0?photoActor:artActor;
             actorProgram.use();
-            glUniform1i(actorProgram.kind,-2);
             int limit=pass==0&&f.viewParams.w>.5f?traveler.firstPersonIndices():0;
+            if(limit)glUniform2fv(glGetUniformLocation(actorProgram.id,"eyeFit"),1,
+                                  glm::value_ptr(traveler.firstPersonFit()));
+            // Untouched pixels need no clear: only the visible actor's
+            // material tags are allowed to read this attachment in the resolve.
+            const GLenum buffers[]={GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1,GL_COLOR_ATTACHMENT2};
+            bool velocity=pass==0&&f.extra.w>.5f;
+            if(velocity)glDrawBuffers(3,buffers);
             auto tris=body->draw(reflected,limit);
+            if(velocity)glDrawBuffers(2,buffers);
             if(pass==0)triangleCount+=tris;
         }
         if(reflected)glFrontFace(GL_CCW);
@@ -848,6 +887,13 @@ struct Renderer::Impl {
         // Populate early Z with the continuous walls, roofs and ground before
         // evaluating expensive normals, shadows, glass and wet stone.
         glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);
+        // The tunic, fur and metalwork have many overlapping layers. Seed
+        // their exact posed depth before lighting either the street or the
+        // costume. A fading actor must still let the scenery show through.
+        if(bodyVisible&&f.playerInfo.w>=1.f&&f.viewParams.z>.5f){
+            actorDepth.use();
+            body->draw(false);
+        }
         renderTown(f,4,Casters::Structures);
         glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
         glDepthFunc(GL_LEQUAL);
@@ -959,7 +1005,7 @@ struct Renderer::Impl {
     }
     void castShadow(FrameData& snapshot,Target& target,Casters part){
         target.use();
-        if(part!=Casters::Rounded){
+        if(part!=Casters::Second){
             glClear(GL_DEPTH_BUFFER_BIT);
             mat4 view=glm::lookAt(vec3(snapshot.key)*107.f,vec3(0),up(1));
             float texels=target.w/64.f;
@@ -971,7 +1017,7 @@ struct Renderer::Impl {
         renderTown(snapshot,1,part,true);
         glDisable(GL_POLYGON_OFFSET_FILL);
     }
-    void updateShadows(FrameData& f,const Options& opt){
+    void updateShadows(FrameData& f,const Options& opt,bool doorsMoved){
         if(!opt.shadow&&opt.debug!=3){
             shadowReady=shadowPending=false;
             return;
@@ -984,8 +1030,17 @@ struct Renderer::Impl {
         float elapsed=f.camera.w-completed.camera.w;
         float turn=glm::distance(vec3(f.key),vec3(completed.key));
         bool winterChanged=(f.season.w>.65f)!=(completed.season.w>.65f);
-        if(!shadowReady||distance>5.f||opt.quality==Quality::Native||opt.debug==3||
-           elapsed<0||elapsed>.24f||turn>.004f||winterChanged){
+        // Reuse the same full-resolution, full-geometry two-part draw at
+        // native quality, beginning a fresh map on every free frame. A fast
+        // sun sweep or an edited scene must bypass the one-frame staging lag.
+        bool native=opt.quality==Quality::Native;
+        float interval=opt.quality==Quality::Fast?.125f:.075f;
+        bool refresh=native?(elapsed>0||turn>.00001f):(elapsed>=interval||turn>.0013f);
+        float windChange=glm::distance(vec2(f.flow)*f.horizon.w,vec2(completed.flow)*completed.horizon.w);
+        bool jump=elapsed<0||elapsed>(native?.16f:.24f)||turn>(native?.0021f:.004f)
+               ||windChange>.12f||winterChanged||doorsMoved
+               ||(elapsed==0.f&&(turn>1e-5f||windChange>.001f));
+        if(!shadowReady||distance>5.f||opt.debug==3||jump){
             if(!shadowReady||moved)shadowCenter=center;
             completed=f;
             castShadow(completed,shadows[activeShadow],Casters::All);
@@ -993,15 +1048,15 @@ struct Renderer::Impl {
         }else if(shadowPending&&!moved){
             // Both halves use one frozen wind, sun and boat state. Publish only
             // the finished depth image together with the matrix that produced it.
-            castShadow(staged,shadows[1-activeShadow],Casters::Rounded);
+            castShadow(staged,shadows[1-activeShadow],Casters::Second);
             activeShadow=1-activeShadow;
             completed=staged;shadowPending=false;
-        }else if(moved||elapsed>=(opt.quality==Quality::Fast?.125f:.075f)||turn>.0013f){
+        }else if(moved||refresh||windChange>.025f){
             // A normal walking step across the 4 m boundary need not
             // render every caster in one frame. Large jumps still do.
             if(moved)shadowCenter=center;
             staged=f;
-            castShadow(staged,shadows[1-activeShadow],Casters::Structures);
+            castShadow(staged,shadows[1-activeShadow],Casters::First);
             shadowPending=true;
         }
         f.lightVP=completed.lightVP;
@@ -1011,20 +1066,30 @@ struct Renderer::Impl {
         bool onFoot=!player.fly&&!player.tour;
         bool first=onFoot&&!player.following();
         f.playerInfo=vec4(feet,first&&firstBody?1.f:lens.actorOpacity);
-        f.viewParams=vec4(lens.shift,lens.arm,player.following()?1.f:0.f,first?1.f:0.f);
+        f.viewParams=vec4(1,1,player.following()?1.f:0.f,first?1.f:0.f);
         bodyVisible=f.playerInfo.w>.001f;
         if(!onFoot){lastPose=-1;return;}
         traveler.setWind(vec2(f.flow)*f.horizon.w);
         float heading=first?player.yaw:player.bodyYaw;
         // A perspective change invalidates the image history, not the gait.
-        if(lastPose<0||lens.relocated)traveler.reset(feet,heading);
-        else if(time>lastPose)traveler.update(feet,heading,time-lastPose,first);
+        float dt=time-lastPose;
+        if(lastPose<0||lens.relocated||dt<0){
+            traveler.reset(feet,heading);
+            prints.clear();
+            dt=0;
+        }else if(dt>0)traveler.update(feet,heading,dt,first);
         lastPose=time;
-        if(!bodyVisible)return;
+        if(!bodyVisible){prints.clear();return;}
+        if(first){
+            vec2 room=traveler.firstPersonLean();
+            f.viewParams.x=room.x;
+            f.viewParams.y=room.y;
+        }
         auto soles=traveler.soles();
-        f.leftSole=vec4(soles[0],0.f);
+        int count=prints.sample(f.trail,traveler.boots(),dt,f.climate.z,f.season.w);
+        f.leftSole=vec4(soles[0],float(count));
         f.rightSole=vec4(soles[1],0.f);
-        skin->apply(traveler.palette());
+        skin->apply(traveler.palette(),previousBody);
     }
     void characterShadow(FrameData& f){
         // Keep animated feet out of the amortised town shadow atlas.
@@ -1037,7 +1102,7 @@ struct Renderer::Impl {
         glViewport(0,0,768,768);
         uniforms(f,f.actorVP,1);
         glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(1.4f,2.f);
-        shadow.use();glUniform1i(shadow.kind,-2);
+        actorDepth.use();
         body->draw(f.modes.w!=int(Quality::Native));
         if(f.moon.w>.015f&&f.modes.w!=int(Quality::Fast)){
             // Select the two strongest nearby lamps. The third is a soft
@@ -1084,7 +1149,8 @@ struct Renderer::Impl {
     void draw(const Camera& player,const Clock& clock,const Options& opt,float time,int outWidth,int outHeight){
         timing.mark(Timing::Start);
         triangleCount=0;
-        for(auto& door:sliding)door.sync();
+        bool doorsMoved=false;
+        for(auto& door:sliding)doorsMoved|=door.sync();
         bool fast=opt.quality==Quality::Fast,native=opt.quality==Quality::Native;
         // Scale the expensive 3D passes only. The HUD always uses the display's pixels.
         float budget=fast?1152.f*648.f:1600.f*900.f;
@@ -1098,21 +1164,24 @@ struct Renderer::Impl {
         FrameData f=dataFor(cam,clock,opt,time,width,height);
         pose(player,lens,opt.firstBody,time,f);
         mat4 projection=lens.projection(aspect,f.params.x,f.params.y);
+        const mat4 view=glm::lookAt(cam.eye,cam.eye+cam.forward(),up(1));
+        const mat4 stableVP=projection*view;
         bool antialias=opt.temporal&&!fast&&opt.style==0&&opt.debug==0;
         if(!antialias||lens.cut||width!=history[0].w||height!=history[0].h||
            glm::dot(cam.forward(),previousForward)<.92f||std::abs(clock.hour-previousHour)>.23f)
             historySamples=0;
+        vec2 samplePhase(0);
         if(antialias){
-            // Centred eight-sample sequence. This subpixel shift affects
-            // geometry and its planar reflection together, never the HUD.
-            constexpr vec2 jitter[]={{1,-3},{-3,1},{3,3},{-1,-1},{-3,-3},{1,1},{-1,3},{3,-1}};
-            vec2 offset=jitter[historySamples%8]*.246f;
-            projection[2][0]+=offset.x/width;
-            projection[2][1]+=offset.y/height;
+            // Symmetric pairs. The raster view is displaced by -samplePhase,
+            // while the camera, motion and resolved image stay at pixel centres.
+            constexpr vec2 pattern[]={{1,-3},{-1,3},{3,1},{-3,-1},{-3,1},{3,-1},{-1,-3},{1,3}};
+            samplePhase=pattern[historySamples%8]*.125f;
+            projection[2][0]+=2.f*samplePhase.x/width;
+            projection[2][1]+=2.f*samplePhase.y/height;
             f.extra.w=1;
             for(auto& buffer:history)buffer.resize(width,height,Target::GlowBuffer);
         }
-        mat4 vp=projection*glm::lookAt(cam.eye,cam.eye+cam.forward(),up(1));
+        mat4 vp=projection*view;
         constexpr vec2 warp(.145f,.213f);
         const auto canal=ReflectionRegion::project(vp,vec3(0),{3.72f,51.f},warp);
         const bool river=canal.visible();
@@ -1131,13 +1200,13 @@ struct Renderer::Impl {
         if(shadows[0].w!=shadowSize){
             shadowReady=shadowPending=false;activeShadow=0;
             shadows[0].resize(shadowSize,shadowSize,Target::Shadow);
-            if(!native)shadows[1].resize(shadowSize,shadowSize,Target::Shadow);
+            shadows[1].resize(shadowSize,shadowSize,Target::Shadow);
         }
         int divider=fast?3:2;
         mirror.resize(width/divider,height/divider,Target::Reflect);
         if(!fast)puddle.resize(width/(native?3:4),height/(native?3:4),Target::Reflect);
         if(pondVisible)pond.resize(width/divider,height/divider,Target::Reflect);
-        main.resize(width,height,Target::Scene);
+        main.resize(width,height,Target::Scene,antialias);
         for(auto& b:glow)b.resize(width/4,height/4,Target::GlowBuffer);
         bool paintInk=opt.style==2&&opt.debug==0;
         if(!coverReady)facades.resize(2048,1024,Target::Reflect);
@@ -1164,7 +1233,7 @@ struct Renderer::Impl {
             photoData.bind();
         }else bind(14,paint);
         timing.mark(Timing::Prepare);
-        updateShadows(f,opt);
+        updateShadows(f,opt,doorsMoved);
         characterShadow(f);
         bind(13,bodyDepth.depth);glBindSampler(13,comparison);
         const auto& sunMap=shadows[activeShadow];
@@ -1199,6 +1268,18 @@ struct Renderer::Impl {
         f.camera.y=cam.eye.y;
         uniforms(f,vp,0);
         glClear(GL_DEPTH_BUFFER_BIT);
+        if(antialias&&bodyVisible){
+            photoActor.use();
+            mat4 prior=previousBody&&historySamples?previousVP:mat4(0.f);
+            glUniformMatrix4fv(glGetUniformLocation(photoActor.id,"priorCamera"),1,GL_FALSE,glm::value_ptr(prior));
+            glUniform4fv(glGetUniformLocation(photoActor.id,"priorLean"),1,glm::value_ptr(previousLean));
+            glUniform2fv(glGetUniformLocation(photoActor.id,"samplePhase"),1,glm::value_ptr(samplePhase));
+            vec2 right=glm::normalize(vec2(f.inv[0].x,f.inv[0].z));
+            glUniform2fv(glGetUniformLocation(photoActor.id,"priorSleeves"),1,glm::value_ptr(previousSleeves));
+            previousLean={-right.y,right.x,f.playerInfo.y,traveler.firstPersonFit().y};
+            previousSleeves=vec2(f.viewParams);
+        }
+        previousBody=antialias&&bodyVisible;
         drawStreets(f);
         if(opt.outline){
             uniforms(f,vp,3);
@@ -1246,13 +1327,22 @@ struct Renderer::Impl {
             bind(13,history[previousIndex].color);
             previousIndex=1-previousIndex;
             history[previousIndex].use();
+            bind(11,main.motion);
             temporal.use();
-            glUniformMatrix4fv(glGetUniformLocation(temporal.id,"previousVP"),1,GL_FALSE,glm::value_ptr(previousVP));
+            bool fixed=stableVP==previousVP;
+            // Compose once, in double precision. Subtracting two separately
+            // reconstructed world positions loses subpixel accuracy at range.
+            mat4 historyClip=fixed||!historySamples?mat4(1):
+                mat4(glm::dmat4(previousVP)*glm::inverse(glm::dmat4(stableVP)));
+            glUniformMatrix4fv(glGetUniformLocation(temporal.id,"historyClip"),1,GL_FALSE,
+                               glm::value_ptr(historyClip));
+            glUniform2fv(glGetUniformLocation(temporal.id,"samplePhase"),1,glm::value_ptr(samplePhase));
+            glUniform1i(glGetUniformLocation(temporal.id,"fixedCamera"),fixed);
             float keep=float(historySamples)/float(historySamples+1);
             glUniform1f(glGetUniformLocation(temporal.id,"retained"),keep);
             rect(temporal);
-            historySamples=historySamples==1023?8:historySamples+1;
-            previousVP=vp;previousHour=clock.hour;previousForward=cam.forward();
+            historySamples=historySamples==1023?64:historySamples+1;
+            previousVP=stableVP;previousHour=clock.hour;previousForward=cam.forward();
         }
         if(paintInk){
             glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,outWidth,outHeight);

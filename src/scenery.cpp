@@ -599,7 +599,9 @@ void World::vase(vec3 p,float size,bool withPlant){
             if(i%2==0)flower(p,.107f,i%4?rgb(0xff8a9c):rgb(0xffecab));
         }
     }
-    wall(vec3(0),.6f*size,.6f*size);
+    // The profile defines both the low hand contact and the walking edge.
+    // This frame already includes the scale of this particular pot.
+    barrier(up(.3615f),{.708f,.723f,.708f});
 }
 void World::stall(vec3 p,float angle){
     Frame local(*this,p,angle);

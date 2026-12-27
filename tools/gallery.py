@@ -62,6 +62,13 @@ VIEWS = {
     "55-terrace": "--third --walk .53 -46.68 184 -5 --floor 3.36 --hour 17.51 --season 0",
     "56-weather": "--page 1 --weather 4 --view 1 --hour 9",
     "57-route": "--third --walk 6.16 21.38 -93 -3 --floor 4.56 --hour 17.77 --open-doors --page 2",
+    "58-rail": "--walk -6.041 -44.35 0 -9 --floor 2.1 --hour 15.8 --third --detail 1.02 1.89 --face 180",
+    "59-shadow": "--eye 4.46 1.69 11.61 23 -42 --hour 15.63 --quality 1 --season 1 --wind 0 --no-temporal --time 4 --fov 61",
+    "60-footwork": "--walk -4.91 -43.57 0 -11 --floor 1.68 --third --detail .37 1.88 --steps .24 --season 1 --hour 15.84",
+    "61-finale": "--walk 1.77 45.56 7 -4 --floor 3.36 --third --detail 1.035 4.05 --face 114 --hour 17.91 --season 2 --style 1",
+    "62-sleeve": "--walk -6.041 -44.35 30 -82 --first --floor 2.1 --hour 15.8",
+    "63-puddles": "--walk 5.16 18.7 0 -24 --third --detail 0.19 2.45 --hour 18.01 --season 0 --weather 3 --steps 1.34 --wind .46",
+    "64-tracks": "--walk 5.16 18.7 0 -24 --third --detail 0.19 2.45 --hour 12.63 --season 3 --weather 0 --steps 1.34 --wind .46",
 }
 
 
@@ -73,6 +80,8 @@ def main():
                         help="Also record matching ink and oil frames from an earlier release")
     parser.add_argument("--moon-reference", type=Path,
                         help="Record the original moon from a pre-exploration release")
+    parser.add_argument("--movement-reference", type=Path,
+                        help="Record the same railing and tree shadow with a pre-movement executable")
     args = parser.parse_args()
     args.out.mkdir(exist_ok=True, parents=True)
 
@@ -92,6 +101,12 @@ def main():
     if args.moon_reference:
         render(args.moon_reference, "before-moon", VIEWS["39-tower"])
         page = page.replace('data-moon="0"', 'data-moon="1"')
+    if args.movement_reference:
+        render(args.movement_reference, "before-rail", VIEWS["58-rail"])
+        render(args.movement_reference, "before-shadow", VIEWS["59-shadow"])
+        page = page.replace('data-motion="0"', 'data-motion="1"')
+    if (args.out / "Stability.mp4").is_file():
+        page = page.replace('<section id="stability" hidden>', '<section id="stability">')
     (args.out / "index.html").write_text(page, encoding="utf-8")
 
 

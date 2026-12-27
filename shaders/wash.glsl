@@ -63,11 +63,13 @@ vec3 washSurface(vec3 c,vec3 base,vec3 p,vec3 n,vec3 v,float lambert,float shade
     float load=smoothstep(-.115,.136,pool+.56*bristle.x);
     float grain=.093*pool+.068*bristle.x;
     float lam=smoothstep(-.32,.6,lambert+.21*pool);
-    float lit=smoothstep(.17,.83,visibilityFactor)*(.14+.86*lam);
+    float footprint=min(.46,.71*fwidth(visibilityFactor));
+    float soft=max(.33,footprint),hard=max(.18,footprint);
+    float lit=smoothstep(.5-soft,.5+soft,visibilityFactor)*(.14+.86*lam);
     // Wide banks of glazing, a crisp seam at the end of the shadow and
     // a second fresh stroke on the sunny side.
     float sunlit=mix(.45,lit,1.-.72*overcast);
-    float castInk=(1.-smoothstep(.28,.64,visibilityFactor+.47*pool))*daylight*(1.-overcast);
+    float castInk=(1.-smoothstep(.46-hard,.46+hard,visibilityFactor+.47*pool))*daylight*(1.-overcast);
     float upFacing=sat(.53+.46*n.y+.48*pool);
     float keyLight=sat(.195+.539*sunlit+.311*upFacing+grain);
     float wick=smoothstep(.027,.68,local);
