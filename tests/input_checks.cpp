@@ -1,4 +1,6 @@
 #include "controls.hpp"
+#include "peak.hpp"
+#include "traversal.hpp"
 #include <glad/gl.h>
 #include <cmath>
 #include <iostream>
@@ -348,6 +350,124 @@ void exercise(GLFWwindow* win,bool visible,int rate){
         click(rects.at("漫游").center());
         tap(GLFW_KEY_TAB);tap(GLFW_KEY_M);
         require(!app.minimap&&!app.menu&&app.pointing()&&cam.eye==start,"exit HUD plan");
+        // The two mountain entries close the sheet and restore the same
+        // pointer mode. Use real HUD hit boxes so no click leaks to a route.
+        tap(GLFW_KEY_TAB);step();
+        click(rects.at("山脚出发").center());
+        require(!app.menu&&app.pointing()&&glm::distance(cam.feet(),peak::approach)<.01f,
+                "foothill shortcut");
+        key(GLFW_KEY_W,GLFW_PRESS);
+        for(int i=0;i<47&&!cam.traverse.nearby;++i)step();
+        key(GLFW_KEY_W,GLFW_RELEASE);step();
+        require(cam.traverse.nearby,"nearby grip at cliff");
+        hudTap(HudButtons::Grip);
+        require(cam.traverse.phase==Traverse::Climb&&!app.route.active(),"HUD grip");
+        hudTap(HudButtons::Cruise);
+        float beforeClimb=cam.eye.y;
+        for(int i=0;i<43;++i)step();
+        draw();
+        require(cam.traverse.autoUp&&cam.eye.y>beforeClimb+.6f,"HUD auto ascent");
+        // A held left drag uses the same axis path as a stick and does
+        // not aim a walk through the cliff. Return to centre is neutral.
+        pointerAt({420,275});push(GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS);
+        require(app.drag.radius>0&&app.drag.input==vec2{},"drag dead zone");
+        beforeClimb=cam.eye.y;
+        pointerAt({420,275+app.drag.radius});
+        for(int i=0;i<14;++i)step();
+        require(cam.eye.y<beforeClimb-.28f&&!cam.traverse.autoUp&&!app.route.active(),
+                "drag down the cliff");
+        auto lateral=cam.eye;
+        pointerAt({420+app.drag.radius,275});
+        for(int i=0;i<16;++i)step();
+        require(glm::distance(cam.eye,lateral)>.24f&&near(cam.eye.y,lateral.y),"wall traverse by mouse");
+        push(GLFW_MOUSE_BUTTON_LEFT,GLFW_RELEASE);
+        require(app.drag.radius==0&&!app.route.active(),"drag survived release");
+        hudTap(HudButtons::Cruise);
+        tap(GLFW_KEY_ESCAPE);
+        start=cam.eye;
+        float stamina=cam.traverse.stamina;
+        for(int i=0;i<10;++i)step();
+        require(app.menu&&cam.eye==start&&cam.traverse.stamina==stamina&&!cam.traverse.autoUp,
+                "pause on a wall");
+        click(rects.at("山顶试飞").center());
+        require(!app.menu&&!cam.traverse.active()&&glm::distance(cam.feet(),peak::summit)<.01f,
+                "summit shortcut");
+        bool running=app.clock.running;
+        hudTap(HudButtons::Leap);
+        for(int i=0;i<14;++i)step();
+        hudTap(HudButtons::Leap);
+        for(int i=0;i<39;++i)step();
+        require(cam.traverse.phase==Traverse::Glide&&app.clock.running==running&&!app.route.active(),
+                "HUD launch");
+        pointerAt({371,240});push(GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS);
+        float overRiver=cam.bodyYaw;
+        pointerAt({371+app.drag.radius,240});
+        for(int i=0;i<22;++i)step();
+        require(cam.bodyYaw>overRiver+18.f&&cam.traverse.bank>.58f,"bank by pointer drag");
+        push(GLFW_MOUSE_BUTTON_LEFT,GLFW_RELEASE);
+        require(!app.route.active()&&app.drag.radius==0,"gliding drag hit the street");
+        draw();
+        tap(GLFW_KEY_P);draw();
+        require(!cam.following()&&cam.traverse.flying(),"first person during flight");
+        tap(GLFW_KEY_P);tap(GLFW_KEY_SPACE);
+        require(cam.traverse.phase==Traverse::Air&&app.clock.running==running,"fold with space");
+        for(int i=0;i<11;++i)step();
+        tap(GLFW_KEY_SPACE);
+        require(cam.traverse.phase==Traverse::Glide,"reopen with space");
+        tap(GLFW_KEY_R);
+        require(!cam.traverse.active()&&cam.traverse.stamina==1,"reset during flight");
+        peakTrip(cam,false);
+        key(GLFW_KEY_Z,GLFW_PRESS);step();
+        key(GLFW_KEY_W,GLFW_PRESS);
+        for(int i=0;i<63;++i)step();
+        require(cam.traverse.phase==Traverse::Climb&&cam.feet().y>peak::approach.y+.43f,
+                "held grip did not catch or released again");
+        key(GLFW_KEY_W,GLFW_RELEASE);
+        key(GLFW_KEY_Z,GLFW_RELEASE);step();
+        tap(GLFW_KEY_Z);
+        require(cam.traverse.phase==Traverse::Air,"manual drop");
+        tap(GLFW_KEY_R);
+        std::cout<<"Menu launch, HUD grip, climb pause, flight and folding OK\n";
+        tap(GLFW_KEY_TAB);step();
+        click(rects.at("桃花埠出发").center());
+        require(!app.menu&&app.pointing()&&near(cam.eye.z,9.8f),"waterway menu entry");
+        require(std::string(cam.location())=="桃花埠","waterway starting pier label");
+        unsigned began=cam.relocation;
+        key(GLFW_KEY_W,GLFW_PRESS);
+        bool waded=false;
+        for(int i=0;i<300&&!cam.traverse.swimming();i++){
+            step();
+            waded|=cam.traverse.wading();
+        }
+        key(GLFW_KEY_W,GLFW_RELEASE);step();
+        require(waded&&cam.traverse.swimming()&&!app.route.active(),"keyboard into deep water");
+        draw();hudTap(HudButtons::Leap);
+        require(cam.traverse.swimming()&&cam.traverse.stroke>.7f&&app.clock.running==running,
+                "power stroke or clock input");
+        hudTap(HudButtons::View);
+        require(!cam.following()&&cam.traverse.swimming(),"waterline camera switch");
+        tap(GLFW_KEY_P);
+        for(int i=0;i<45;i++)step();
+        cam.yaw=0;
+        pointerAt({420,275});push(GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS);
+        require(app.drag.radius>0,"missing swim stick");
+        start=cam.eye;
+        pointerAt({420,275-app.drag.radius});
+        for(int i=0;i<26;i++)step();
+        push(GLFW_MOUSE_BUTTON_LEFT,GLFW_RELEASE);
+        require(cam.eye.z<start.z-.27f&&cam.traverse.swimming()&&!app.drag.radius&&
+                !app.route.active(),"swim gesture leaked into walking route");
+        hudTap(HudButtons::Cruise);
+        require(cam.traverse.autoUp&&!app.cruiseWalk,"water cruise");
+        tap(GLFW_KEY_TAB);start=cam.eye;
+        for(int i=0;i<18;i++)step();
+        require(app.menu&&cam.eye==start&&!cam.traverse.autoUp,"pause while swimming");
+        tap(GLFW_KEY_TAB);step();
+        draw();
+        require(cam.relocation==began&&cam.traverse.swimming(),"water travel teleported");
+        tap(GLFW_KEY_R);
+        require(!cam.traverse.controlling()&&!app.drag.radius&&app.pointing(),"water reset");
+        std::cout<<"Quay shortcut, wading, paddle, swim stick, cruise and pause OK\n";
         int width,height;glfwGetWindowSize(win,&width,&height);
         for(bool third:{false,true}){
             if(cam.following()!=third)tap(GLFW_KEY_P);
@@ -383,7 +503,12 @@ void exercise(GLFWwindow* win,bool visible,int rate){
             draw();
             vec3 goal(target.x,world.footing(target,heightHint),target.y),hit{};
             vec2 uv=renderer.project(goal);
-            require(renderer.groundHit(uv,hit)&&glm::distance(hit,goal)<.35f,"projected stair, bridge or doorway");
+            bool picked=renderer.groundHit(uv,hit);
+            if(!picked||glm::distance(hit,goal)>=.35f)
+                std::cerr<<"expected "<<goal.x<<", "<<goal.y<<", "<<goal.z<<" saw "<<hit.x<<", "<<hit.y
+                         <<", "<<hit.z<<" at "<<uv.x<<", "<<uv.y<<" from "<<cam.eye.x<<", "<<cam.eye.y
+                         <<", "<<cam.eye.z<<", follow "<<cam.following()<<"\n";
+            require(picked&&glm::distance(hit,goal)<.35f,"projected stair, bridge or doorway");
             click(uv*vec2(width,height));
             require(app.route.active(),"cannot start from rendered surface");
             auto pixels=[&]{
@@ -441,13 +566,46 @@ void exercise(GLFWwindow* win,bool visible,int rate){
         app.options.quality=Quality(oldQuality);
         padTap(GLFW_GAMEPAD_BUTTON_B);
         require(!app.menu&&grab(),"pad menu exit");
+        peakTrip(cam,true);
+        padTap(GLFW_GAMEPAD_BUTTON_A);
+        for(int i=0;i<18;++i)step();
+        padTap(GLFW_GAMEPAD_BUTTON_A);
+        for(int i=0;i<28;++i)step();
+        require(cam.traverse.phase==Traverse::Glide,"pad jump or wing");
+        padTap(GLFW_GAMEPAD_BUTTON_B);
+        require(cam.traverse.phase==Traverse::Air,"pad fold");
+        peakTrip(cam,false);
+        gamepad.axes[GLFW_GAMEPAD_AXIS_LEFT_Y]=-1.f;
+        for(int i=0;i<54&&!cam.traverse.nearby;++i)step();
+        gamepad.axes[GLFW_GAMEPAD_AXIS_LEFT_Y]=0;
+        padTap(GLFW_GAMEPAD_BUTTON_LEFT_THUMB);
+        padTap(GLFW_GAMEPAD_BUTTON_X);
+        require(cam.traverse.climbing()&&cam.traverse.autoUp&&!app.cruiseWalk,"pad wall grip");
+        for(int i=0;i<36;++i)step();
+        padTap(GLFW_GAMEPAD_BUTTON_B);
+        require(cam.traverse.phase==Traverse::Air,"pad release");
+        riverTrip(cam);
+        gamepad.axes[GLFW_GAMEPAD_AXIS_LEFT_Y]=-1.f;
+        for(int i=0;i<300&&!cam.traverse.swimming();++i)step();
+        gamepad.axes[GLFW_GAMEPAD_AXIS_LEFT_Y]=0.f;
+        padTap(GLFW_GAMEPAD_BUTTON_A);
+        require(cam.traverse.swimming()&&cam.traverse.stroke>.75f,"pad power stroke");
+        padTap(GLFW_GAMEPAD_BUTTON_X);
+        require(cam.traverse.autoUp&&!app.cruiseWalk,"pad swim cruise");
+        padTap(GLFW_GAMEPAD_BUTTON_X);
+        require(!cam.traverse.autoUp,"pad stop swimming");
+        padTap(GLFW_GAMEPAD_BUTTON_X);
+        require(cam.traverse.autoUp,"pad resume swim");
+        padTap(GLFW_GAMEPAD_BUTTON_B);
+        require(!app.menu&&!cam.traverse.autoUp&&cam.traverse.swimming(),"pad cancel water cruise");
+        cam.jump(startView);
         padTap(GLFW_GAMEPAD_BUTTON_X);
         require(app.cruiseWalk,"pad cruise");
         connected=false;step();start=cam.eye;step();
         require(!app.padActive&&!app.padConnected&&!app.cruiseWalk&&start==cam.eye,"pad disconnect");
         tap(GLFW_KEY_P);tap(GLFW_KEY_R);
         std::cout<<"Simulated controller, in-menu focus, analog axes and disconnect OK\n";
-        tap(GLFW_KEY_M);tap(GLFW_KEY_SPACE);tap(GLFW_KEY_B);tap(GLFW_KEY_B);tap(GLFW_KEY_B);
+        tap(GLFW_KEY_M);tap(GLFW_KEY_K);tap(GLFW_KEY_B);tap(GLFW_KEY_B);tap(GLFW_KEY_B);
         float hour=app.clock.hour;
         for(int i=0;i<180;i++)step();
         require(app.minimap&&near(app.options.air.rain,1.f)&&near(hour,app.clock.hour),"quick taps dropped");

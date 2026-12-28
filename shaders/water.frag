@@ -2,6 +2,7 @@
 #include "frame.glsl"
 #include "shading.glsl"
 #include "skiff.glsl"
+#include "swimmer.glsl"
 #include "materials.glsl"
 #include "art.glsl"
 in vec3 p;
@@ -26,6 +27,10 @@ void main(){
         slope+=rings.xy*.107;
     }
     vec2 wake=skiffWater(p.xz,a.y+b.x*.36,slope);
+    vec2 wakeBody=swimmerWater(p,a.x+c.y,slope);
+    vec2 bedSample=texture(groundMap,p.xz/vec2(70.4,134.4)+.5).gb;
+    wake.x=max(wake.x,wakeBody.x*.87);
+    wake.y+=wakeBody.y;
     vec3 n=normalize(vec3(slope.x,1.,slope.y));
     float fresnel=pow(1.-sat(dot(-d,n)),2.34);
     vec2 delta=vec2(slope.x*.096,slope.y*.22)*clamp(14./len,.32,1.07);
@@ -34,6 +39,7 @@ void main(){
     float shade=visibility(p,vec3(0,1,0));
     vec3 deep=mix(vec3(.087,.427,.427),vec3(.223,.452,.516),season.w);
     vec3 water=deep*(ambient.rgb*.83+sunlight.rgb*shade*.61);
+    water+=gravelLight(p,slope,bedSample.y*2.5,wave,len)*(.61+.72*daylight);
     water+=vec3(.053,.095,.086)*(.5+wave);
     vec3 color=mix(water,refl*vec3(.86,.992,1.05),.39+.53*fresnel);
     vec3 reflected=reflect(d,n);
@@ -47,7 +53,7 @@ void main(){
     float shore=abs(p.x)+wave*.185;
     color+=vec3(.46,.64,.57)*smoothstep(3.43,3.63,shore)*(.22+.37*a.y);
     color+=rings.z*vec3(.57,.74,.86);
-    float hull=max(wake.x,texture(groundMap,p.xz/vec2(70.4,134.4)+.5).g);
+    float hull=max(wake.x,bedSample.x);
     color*=1.-extra.x*.53*hull;
     float flecks=.5+.5*sin(23.*st.y+3.*sin(st.x*3.+seconds)+seconds*1.4);
     color+=vec3(.44,.73,.74)*smoothstep(.88,.995,flecks)*smoothstep(.45,.75,hull)*(.17+.37*daylight);

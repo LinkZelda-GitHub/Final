@@ -13,7 +13,50 @@ void main(){
     vec2 q=st;
     vec3 p;
     float size;
-    if(weather==2){
+    if(weather==3){
+        // Each droplet is a stretched point following a ballistic arc.
+        // The first group belongs to the impact site, not the moving body.
+        float id=float(gl_InstanceID);
+        vec3 h=vec3(hash(vec2(id,51)),hash(vec2(id,235)),hash(vec2(id,171)));
+        float age,energy,angle;
+        vec2 travel;
+        float lift;
+        if(id<108.){
+            energy=(.42+.58*swimState.y)*step(.021,waterImpact.w);
+            angle=2.39996*id+.26*h.x;
+            vec2 dir=vec2(cos(angle),sin(angle));
+            p=waterImpact.xyz;
+            p.xz+=dir*(.108+.157*h.x);
+            age=1.-waterImpact.w-h.z*.077;
+            travel=dir*(.47+1.42*h.z)*energy;
+            lift=energy*(1.36+2.29*h.x);
+        }else{
+            vec2 f=swimMotion.xy;
+            float side=id<132.?1.:-1.;
+            vec2 r=side*vec2(-f.y,f.x);
+            energy=(.32+.41*swimWater.w+.31*swimWater.z)*smoothstep(.07,1.47,swimMotion.z);
+            angle=h.x*2.3;
+            age=fract(swimMotion.w-.195-.158*h.y);
+            if(swimWater.z<.45)age=fract(2.*swimMotion.w-.28-.139*h.y);
+            p=vec3(playerInfo.x,swimWater.x,playerInfo.z);
+            p.xz+=r*(.15+.23*swimWater.z)+f*(.16+.154*swimWater.z);
+            travel=(r*(.6+h.z)-f*(.13+.64*swimMotion.z))*energy;
+            lift=(.94+2.21*h.y)*energy;
+        }
+        p.y+=age*(lift-4.905*age);
+        p.xz+=age*travel;
+        type=6;
+        if(age<0.||p.y<swimWater.x+.003||energy<.09||distance(eye,p)<.28){
+            gl_Position=vec4(2.,2.,2.,1.);tint=vec4(0.);return;
+        }
+        size=(.004+.012*h.y)*(.71+.51*energy);
+        // Stretch the highlight along the projected flight path.
+        vec3 velocity=vec3(travel.x,lift-9.81*age,travel.y);
+        vec2 screenV=(vp*vec4(velocity,0.)).xy*vec2(screen.x/screen.y,1.);
+        vec2 along=length(screenV)>.001?normalize(screenV):vec2(0,1);
+        q=vec2(along.y,-along.x)*q.x+along*q.y*(1.+.54*length(screenV));
+        tint=vec4(mix(vec3(.31,.39,.41),vec3(.79,.91,.93),daylight),(.38+.39*h.x)*energy);
+    }else if(weather==2){
         float id=float(gl_InstanceID);
         vec3 seed=vec3(hash(vec2(id,89)),hash(vec2(id,383)),hash(vec2(id,41)));
         float speed=8.3+seed.z*4.2;

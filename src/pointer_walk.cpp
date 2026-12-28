@@ -9,7 +9,7 @@ namespace {
 vec2 flat(vec3 p){return {p.x,p.z};}
 vec3 at(vec2 p,float y){return {p.x,y,p.y};}
 float span(vec3 from,vec3 to){return glm::distance(flat(from),flat(to));}
-bool walking(const Camera& c){return !(c.fly||c.tour||c.inspecting||c.boat.active());}
+bool walking(const Camera& c){return !(c.fly||c.tour||c.inspecting||c.boat.active()||c.traverse.controlling());}
 
 // Sample the same supports and clearances as Camera::move. A path edge must
 // stay on its own segment. The player may slide along a wall when driving

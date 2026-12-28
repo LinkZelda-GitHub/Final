@@ -1,4 +1,5 @@
 #include "preferences.hpp"
+#include "canoe.hpp"
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
 #include <imgui.h>
@@ -21,7 +22,7 @@ struct Rect {
 Rect body,focus;
 std::array<Rect,menuPages> tabs;
 std::vector<Rect> options;
-int frames=0,selections=0,draws=0;
+int frames=0,selections=0,draws=0,hudFrames=0,hudDraws=0;
 void observe(const char* name,vec2 point,vec2 size){
     Rect r{point,size};
     std::string id(name);
@@ -51,11 +52,151 @@ void preferences(){
     loadControls(broken,b);
     check(controlSettings(b)==saved,"invalid configuration");
 }
+void trailheadShortcuts(World& w){
+    for(int stop=0;stop<2;stop++){
+        App a;
+        a.camera.jump(startView);
+        a.camera.traverse.phase=Traverse::Glide;
+        a.camera.traverse.stamina=.24f;
+        a.camera.traverse.glideMeters=53.2f;
+        a.guide.visit(a.camera);
+        check(a.guide.bestGlide==0,"flight counted before landing");
+        a.camera.traverse.phase=Traverse::Walk;
+        a.guide.visit(a.camera);
+        a.camera.traverse.glideMeters=26.4f;
+        a.guide.visit(a.camera);
+        check(a.guide.bestGlide==53.2f&&a.guide.lastGlide==26.4f,"glide distances mixed");
+        a.camera.traverse.phase=Traverse::Glide;
+        a.cruiseWalk=true;
+        a.menu=true;
+        a.page=2;
+        a.panel.navigating=true;
+        auto frame=[&]{drawUI(a,w,1000000,{960,540},false);};
+        frame();
+        a.panel.step(0,1,false);frame();frame();
+        a.panel.step(stop,0,true);frame();
+        check(!a.menu&&!a.cruiseWalk&&!a.camera.traverse.active(),"trip retained menu or motion");
+        check(glm::distance(a.camera.feet(),peakMarks[stop].point)<.001f,"trailhead destination");
+        check(a.camera.traverse.stamina>.999f&&!a.camera.fly&&a.camera.following(),"trailhead reset");
+    }
+}
+void traversalHud(World& w,vec2 size,int zoom){
+    App a;
+    a.zoomUI(zoom);
+    a.camera.jump(startView);
+    a.camera.thirdPerson=true;
+    a.minimap=a.travel.clickWalk=true;
+    a.guide.set(peakMarks[1]);
+    auto& t=a.camera.traverse;
+    auto frame=[&](bool paint=false){
+        drawUI(a,w,1000000,size,paint);
+        hudFrames++;
+        if(paint){
+            hudDraws++;
+            check(ImGui::GetDrawData()->TotalVtxCount>700,"empty flight HUD");
+            check(glGetError()==GL_NO_ERROR,"GL drawing flight HUD");
+            // A system without a CJK font uses ImGui's Latin-only fallback.
+            auto font=ImGui::GetIO().FontDefault;
+            if(font->FindGlyphNoFallback(u'一')){
+                for(auto c:u"栖云峰麓听松崖石泉台望江攀爬跳跃开伞滑翔耐力翻越驻足落水顶部受阻横移下攀收伞下落上次最远漫游起点桃花埠出发涉水浅水鱼池游泳踩水划水水深慢游快游攀上岸松开方向键恢复"){
+                    if(c)check(font->FindGlyphNoFallback(c)!=nullptr,"missing climbing glyph");
+                }
+            }
+        }
+    };
+    auto button=[&](HudButtons::Button id){
+        auto r=a.shortcuts.rects[id];
+        vec2 center=.5f*vec2(r.x+r.z,r.y+r.w);
+        check(r.x>=0&&r.y>=0&&r.z<=size.x&&r.w<=size.y,"HUD shortcut out of bounds");
+        check(r.z-r.x>40&&r.w-r.y>37,"small HUD target");
+        check(a.shortcuts.at(center)==id,"HUD click reached another control");
+        return center;
+    };
+    for(bool pad:{false,true}){
+        a.padActive=pad;
+        t.phase=Traverse::Walk;t.nearby=true;
+        frame();
+        vec2 key=button(HudButtons::Leap);
+        button(HudButtons::Grip);
+        button(HudButtons::Panel);
+        button(HudButtons::Plan);
+        for(auto phase:{Traverse::Climb,Traverse::Mantle,Traverse::Air,Traverse::Glide}){
+            t.phase=phase;t.nearby=phase==Traverse::Air;
+            t.ledge=18;t.altitude=12;t.autoUp=pad;t.stamina=pad?.15f:.82f;
+            a.time+=.1f;
+            frame(phase==Traverse::Glide);
+            button(HudButtons::Panel);
+            if(phase==Traverse::Mantle){
+                check(a.shortcuts.rects[HudButtons::Leap]==vec4{},"jump during a mantle");
+                continue;
+            }
+            check(glm::distance(key,button(HudButtons::Leap))<.5f,"jump and wing do not share a target");
+            if(phase==Traverse::Climb){
+                button(HudButtons::Cruise);
+                button(HudButtons::Grip);
+                t.reroute=1.f;a.time+=.1f;frame();
+                button(HudButtons::Leap);
+                button(HudButtons::Grip);
+                t.reroute=0;
+            }else if(phase==Traverse::Glide){
+                t.phase=Traverse::Air;
+                a.time+=.1f;frame();
+                check(a.time-a.lastGlideAt<.48f,"folding not distinguished from jumping");
+                button(HudButtons::Leap);
+            }
+            if(t.nearby)button(HudButtons::Grip);
+            check(a.exertedAt==a.time,"missing stamina display");
+        }
+        for(bool deep:{false,true}){
+            t.phase=deep?Traverse::Swim:Traverse::Walk;
+            t.immersion=deep?1.32f:.41f;t.waterDepth=deep?2.35f:.41f;
+            t.nearby=!deep;t.autoUp=deep;
+            a.time+=.1f;
+            frame(true);
+            check(glm::distance(key,button(HudButtons::Leap))<.5f,"stroke button moved on entry");
+            button(HudButtons::Grip);
+            button(HudButtons::Cruise);
+            button(HudButtons::Panel);
+            check(a.exertedAt==a.time,"missing water depth and meter");
+        }
+        t={};
+    }
+    t.phase=Traverse::Air;t.stamina=0;t.exhausted=true;
+    frame();
+    check(a.shortcuts.rects[HudButtons::Leap]==vec4{},"deployment while exhausted");
+    t.phase=Traverse::Walk;t.stamina=.45f;t.exhausted=false;t.nearby=false;
+    a.time+=1.f;frame();
+    check(a.exertedAt==a.time,"recovery lost the meter");
+    t.perched=true;t.stamina=1.f;a.time+=.1f;frame();
+    int recovering=ImGui::GetDrawData()->TotalVtxCount;
+    a.time+=.85f;frame();
+    check(ImGui::GetDrawData()->TotalVtxCount+150<recovering,"meter pinned at full stamina on a roof");
+    a.camera.eye=peak::summit+up(eyeHeight);
+    a.time+=.1f;frame();
+    check(a.onMountain&&a.time==a.exertedAt,"missing summit cue");
+    a.time+=3.f;frame();
+    check(a.time-a.exertedAt>2.62f,"permanent cue on summit");
+    a.camera.jump(startView);a.time+=.1f;frame();
+    check(a.time-a.exertedAt>.55f,"stale recovery after teleport");
+    a.padActive=true;
+    const auto shore=piers[0].shore();
+    a.camera.eye={shore.x,lane+eyeHeight,shore.y};
+    frame();
+    check(a.actionRect.z>0&&a.shortcuts.rects[HudButtons::Leap]==vec4{},"A double-bound beside a pier");
+    a.camera.boat.state=Canoe::Calling;
+    frame();
+    check(a.actionRect==vec4{}&&a.shortcuts.rects[HudButtons::Leap]==vec4{},"A offered while calling a boat");
+    a.padActive=false;frame();
+    button(HudButtons::Leap);
+    a.hud=false;frame();
+    for(auto r:a.shortcuts.rects)check(r==vec4{},"hidden HUD retained a shortcut");
+}
 void test(){
     preferences();
     App a;
     World w;
     w.build();
+    trailheadShortcuts(w);
     a.camera.jump(startView);
     a.menu=true;
     a.panel.inspect=observe;
@@ -72,6 +213,7 @@ void test(){
         check(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE,"UI framebuffer");
         glViewport(0,0,int(size.x),int(size.y));
         for(int zoom:{1,3,0,2}){
+            traversalHud(w,size,zoom);
             a.zoomUI(zoom);
             MenuLayout layout(size.x,size.y,zoom);
             Rect panel{layout.corner,layout.size};
@@ -129,12 +271,16 @@ void test(){
                         visible();
                     }
                     if(page==4&&dir<0){
-                        for(int k=0;k<int(highlights.size());k++){
-                            a.panel.step(1,0,false);frame();frame();visible();
+                        int peaks=0;
+                        auto position=a.camera.eye;
+                        for(int k=0;k<int(highlights.size()+peakMarks.size());k++){
+                            a.panel.step(k?1:-999,0,false);frame();frame();visible();
+                            a.panel.step(0,0,true);frame();
+                            check(a.guide.pin.title&&a.camera.eye==position,"invalid map selection");
+                            for(auto& mark:peakMarks)if(a.guide.pin.title==mark.title)++peaks;
+                            a.guide.clear();
                         }
-                        a.panel.step(0,0,true);frame();
-                        check(a.guide.pin.title,"missing map selection");
-                        a.guide.clear();
+                        check(peaks==2,"peak markers not reachable from keyboard");
                     }
                 }
             }
@@ -143,6 +289,7 @@ void test(){
     }
     glBindFramebuffer(GL_FRAMEBUFFER,0);
     glDeleteFramebuffers(1,&fbo);glDeleteTextures(1,&texture);
+    std::cout<<hudFrames<<" traversal HUD frames, "<<hudDraws<<" GPU draws OK\n";
     std::cout<<frames<<" UI frames, "<<draws<<" GPU draws and "<<selections<<" focused options OK\n";
 }
 }

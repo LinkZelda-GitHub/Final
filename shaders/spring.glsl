@@ -15,3 +15,15 @@ vec3 springFlow(vec2 uv,float plunge,float aeration){
         +.41*aeration*fine;
     return vec3(relief,clamp(foam,0.,1.));
 }
+
+// A pool slopes gently towards its lip. Keep the boot wakes on the
+// local sheet and taper them out where it turns into a waterfall.
+void disturbSpring(vec3 p,float vertical,inout vec3 wave){
+    float height=abs(p.y-swimWater.x);
+    if(height>.17||vertical<.42)return;
+    float weight=(1.-smoothstep(.064,.17,height))*smoothstep(.42,.91,vertical);
+    vec2 slope=vec2(0.);
+    vec2 wake=swimmerWater(vec3(p.x,swimWater.x,p.z),wave.x,slope);
+    wave.xy+=slope*weight;
+    wave.z=min(1.,wave.z+weight*wake.y*.84);
+}

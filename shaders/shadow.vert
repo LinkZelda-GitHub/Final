@@ -12,6 +12,9 @@ void main(){
                 (season.w>.65&&(material==WaterPlant||material==Petal));
     if(passID!=1){
         hidden=hidden||material==Leaves||material==Willow||material==Blossom||material==Grass;
+        // Foliage and spray between the eye and player can be faded in
+        // the colour pass. Their hidden fragments must not seed early Z.
+        if((material==Bark||material==Spring)&&sight.w>0.)hidden=true;
     }
     gl_Position=hidden?vec4(2.,0.,0.,1.):vp*vec4(p,1.);
 }

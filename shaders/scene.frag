@@ -5,6 +5,7 @@
 #ifdef INK_SPRIG
 #define kind Sprigs
 #elif defined(ACTOR_PASS)
+#include "submerged.glsl"
 #define kind (-2)
 #endif
 #include "shading.glsl"
@@ -23,6 +24,7 @@ float line(float t,float r){
     return (1.-smoothstep(r-a,r+a,abs(fract(t+.5)-.5)))*(1.-smoothstep(.22,.56,a));
 }
 #include "koi.glsl"
+#include "swimmer.glsl"
 #include "spring.glsl"
 #include "woodland.glsl"
 #include "craft.glsl"
@@ -37,6 +39,7 @@ vec3 plants(vec3 albedo,float shade){
 #ifdef INK_SPRIG
 #include "ink_foliage.glsl"
 #endif
+#include "sightline.glsl"
 void main(){
     vec3 p=worldPos,n=normalize(N),base=color;
     vec3 v=normalize(eye-p);
@@ -62,7 +65,11 @@ void main(){
     bool plant=mat==Blossom||mat==Leaves||mat==Willow||mat==Foliage||mat==Grass;
 #endif
     if(kind==-2&&playerInfo.w<1.&&hash(floor(gl_FragCoord.xy))>playerInfo.w)discard;
-    if(plant&&viewParams.z>.5&&passID==0&&dist<.75)discard;
+    if(passID==0&&viewParams.z>.5){
+        if(plant&&dist<.75)discard;
+        bool fallingWater=mat==Spring&&veilCurtain(n.y,p.y);
+        if((plant||mat==Bark||fallingWater)&&veilForeground())discard;
+    }
     vec2 uv=abs(n.y)>.65?p.xz:vec2(abs(n.x)>abs(n.z)?p.z:p.x,p.y);
     vec3 grain=texture(surface,uv*.235).rgb;
     float tint=grain.r-.5;
@@ -102,6 +109,11 @@ void main(){
         gloss=mat==ActorHair?.068:mat==Gold?.37:mat==ActorPlate?.285:
               (mat==ActorLeather||mat==ActorBoot)?.085:.017;
         if(mat==ActorSkin)shade*=1.05;
+        else{
+            float soaked=swimState.w*(1.-smoothstep(-.1,.12,p.y-playerInfo.y-swimState.x));
+            base*=1.-.121*soaked;
+            gloss+=.069*soaked;
+        }
     }else if(mat==ArtGlass){
         vec3 skyLight=mix(horizon.rgb,sky.rgb,sat(reflect(-v,n).y));
         base=mix(base,skyLight,.12+.24*pow(1.-sat(dot(n,v)),3.));
@@ -220,6 +232,7 @@ void main(){
         shade=.86+.29*tint+.13*grain.g;
     }else if(mat==Spring){
         vec3 stream=springFlow(tex,1.-abs(n.y),color.r);
+        if(tex.y<2.)disturbSpring(p,abs(n.y),stream);
         n=normalize(n+vec3(stream.x*n.y,-stream.x*n.x,stream.y));
         base=mix(vec3(.213,.506,.48),vec3(.817,.938,.922),stream.z);
         base=mix(base,sky.rgb,.067+.41*pow(1.-sat(dot(n,v)),3.));
@@ -229,6 +242,9 @@ void main(){
     }else if(mat==Pool){
         vec2 q=p.xz-vec2(15.33,-6.45);
         vec2 wave=texture(surface,q*.108+seconds*.007).rg-.5;
+        vec2 wakeSlope=vec2(0.);
+        vec2 koiWake=swimmerWater(p,wave.y,wakeSlope);
+        wave+=4.27*wakeSlope;
         base=vec3(.084,.355,.344)+.099*wave.x;
         for(int i=0;i<4;i++)koi(q+.043*wave,float(i),base);
         float shimmer=texture(surface,q*vec2(.12,.33)-.017*seconds).r;
@@ -237,6 +253,7 @@ void main(){
         if(passID==0&&reflectParams.w>.5)
             reflected=texture(pondMap,gl_FragCoord.xy*screen.zw+.026*wave).rgb;
         base=mix(base,reflected,.086+.34*pow(1.-sat(n.y*v.y),2.));
+        base=base*(1.-.42*koiWake.x)+vec3(.55,.71,.72)*koiWake.y;
         emission=base*.28;
         gloss=.26;
     }else if(mat==Petal||mat==WaterPlant){
@@ -334,6 +351,11 @@ void main(){
     }
 #endif
     outColor.rgb=reflectedMist(outColor.rgb,p);
+#ifdef ACTOR_PASS
+    submerged(p,outColor);
+#else
+    if(swimWater.y>.001&&p.y<.012)outColor.a=1.;
+#endif
     // Ink distinguishes unpainted wall and stone from timber and roof tile.
     if(style==2&&(mat==Plaster||mat==Paving||mat==Rock||mat==Trim))edge=.51;
     outNormal=vec4(n*.5+.5,edge);

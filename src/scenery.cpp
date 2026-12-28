@@ -1,5 +1,7 @@
 #include "world.hpp"
 #include "ridge_layout.hpp"
+#include "terrain.hpp"
+#include "pagoda_layout.hpp"
 #include <cmath>
 #include <algorithm>
 
@@ -102,9 +104,11 @@ void gardenFence(World& w,float side){
     auto span=[&](float left,float right){
         if(right<=left)return;
         float x=.5f*(left+right),width=right-left;
+        w.faceBarrier({x,1.22f,-.14f},{width,2.45f,.268f});
         w.box({x,1.22f,-.14f},{width,2.45f,.268f},plaster,Plaster);
         w.box({x,.346f,-.116f},{width,.692f,.321f},stone*.81f,BlueBrick);
         w.box({x,2.414f,-.113f},{width,.149f,.428f},cap,Trim);
+        w.faceBarrier({x,2.414f,-.113f},{width,.149f,.428f});
     };
     constexpr float jamb=1.02f;
     for(int i=-3;i<=3;i++){
@@ -126,8 +130,10 @@ void gardenFence(World& w,float side){
             for(float s:{-1.f,1.f}){
                 float u=gap+s*jamb;
                 float a=s*5.34f,b=s*5.435f;
+                w.faceBarrier({(u+a)*.5f,1.426f,.127f},{std::abs(a-u),2.85f,.673f});
                 w.box({(u+a)*.5f,1.426f,.127f},{std::abs(a-u),2.85f,.673f},plaster,Plaster);
                 w.box({(u+b)*.5f,.361f,.151f},{std::abs(b-u),.722f,.736f},stone*.93f,BlueBrick);
+                w.faceBarrier({(u+b)*.5f,.361f,.151f},{std::abs(b-u),.722f,.736f});
                 vec3 post{u,1.33f,.084f},size{.153f,2.66f,1.011f};
                 w.barrier(post,size);
                 w.box(post,size,dark,Wood);
@@ -135,15 +141,20 @@ void gardenFence(World& w,float side){
                 w.box({u,2.302f,.085f},{.227f,.126f,1.041f},oak,Wood);
             }
             w.box({gap,2.59f,.08f},{2.185f,.362f,1.08f},dark,Wood);
+            w.barrier({gap,2.59f,.08f},{2.185f,.362f,1.08f});
             w.box({gap,2.627f,.653f},{.661f,.514f,.097f},rgb(0x926331),Gold);
             w.box({gap,2.627f,.708f},{.61f,.466f,.025f},ceramic*.7f,Trim);
             w.sign({gap,2.627f,.722f},{.39f,.402f},1,rgb(0xffda83));
         }else{
+            w.faceBarrier({0,1.426f,.127f},{10.68f,2.85f,.673f});
             w.box({0,1.426f,.127f},{10.68f,2.85f,.673f},plaster,Plaster);
             w.box({0,.361f,.151f},{10.87f,.722f,.736f},stone*.93f,BlueBrick);
+            w.faceBarrier({0,.361f,.151f},{10.87f,.722f,.736f});
         }
         w.box({0,2.785f,.13f},{10.96f,.231f,.876f},cap,Trim);
         w.box({0,3.207f,.11f},{10.881f,.18f,.181f},cap,Trim);
+        w.faceBarrier({0,2.785f,.13f},{10.96f,.231f,.876f});
+        w.faceBarrier({0,3.207f,.11f},{10.881f,.18f,.181f});
         for(float sign:{-1.f,1.f}){
             vec3 a{0,2.847f,.111f+sign*.489f},b{0,3.254f,.1f},d=dx(5.46f);
             w.panel(a-d,a+d,b+d,b-d,cap,Tile,{10.92f,.7f});
@@ -181,14 +192,16 @@ void gardenFence(World& w,float side){
 void bambooBed(World& w,float side,float z){
     Frame bed(w,{side*18.521f,lane,z});
     vec3 soil=rgb(0x605441),edging=rgb(0x7a7c74);
-    w.wall(vec3(0),1.146f,4.188f);
+    w.wall(vec3(0),1.146f,4.188f,0,.224f);
     w.box({0,.103f,0},{1.129f,.219f,4.161f},soil,Rock);
     for(float k:{-1.f,1.f}){
         for(int n=-2;n<=2;n++){
             vec3 p{k*.536f,.129f,n*.804f};
             w.box(p,{.108f,.265f,.793f},edging*(.96f+.083f*cosf(z+n)),Rock);
+            w.faceBarrier(p,{.108f,.265f,.793f});
         }
         w.box({0,.13f,k*2.05f},{1.18f,.266f,.126f},edging,Rock);
+        w.faceBarrier({0,.13f,k*2.05f},{1.18f,.266f,.126f});
     }
     for(int i=-2;i<=2;i++){
         vec3 p{.236f*cosf(i*2.62f),.321f,i*.826f};
@@ -197,15 +210,63 @@ void bambooBed(World& w,float side,float z){
     }
 }
 
+// A skirt underneath each pagoda. A closed crown looks convincing from
+// the river but its underside folds back on itself at the widest ring.
+// Continue the planted shoulder down into the next hill, so a walker can
+// follow the contour without stepping off a vertical lip.
+void mound(World& w,vec3 centre,float height){
+    constexpr int bands=8,count=34;
+    auto point=[&](float t,float a){
+        float ripple=.039f*sinf(3*a-.14f)+.051f*cosf(5*a+.76f)+.023f*sinf(8*a);
+        float r=t*(1.046f+ripple);
+        float h=(1.f-t*t)*(1.f+.48f*t*t);
+        return centre+vec3(12.f*r*cosf(a),height*h*(1.f+.76f*ripple*t)-.72f*sq(t*t),6.2f*r*sinf(a));
+    };
+    auto sample=[&](int i,int band){
+        float a=(i%count)*(2*PI/count),t=band/float(bands);
+        vec3 along=point(t,a+.01f)-point(t,a-.01f);
+        vec3 out=point(t+.01f,a)-point(t-.01f,a);
+        vec3 normal=band?glm::normalize(glm::cross(along,out)):up(1);
+        auto p=point(t,a);
+        return Vertex{p,normal,{p.x,p.z},vec4(rgb(0x618964),float(Hill))};
+    };
+    auto top=sample(0,0);
+    for(int i=0;i<count;i++){
+        auto a=sample(i,1),b=sample(i+1,1);
+        w.block(top.p).mesh.tri(top,b,a);
+        land::face(w,top.p,b.p,a.p);
+        for(int j=2;j<=bands;j++){
+            auto c=sample(i+1,j),d=sample(i,j);
+            land::patch(w,a,b,c,d);
+            a=d;b=c;
+        }
+    }
+}
+
 void endGardens(World& w){
     for(float k:{-1.f,1.f}){
         for(float side:{-1.f,1.f}){
-            w.box({27.7f*side,.536f,k*25.113f},{6.616f,1.032f,50.35f},rgb(0x657853),Hill);
-            w.box({side*17.114f,.336f,k*51.767f},{29.44f,1.314f,4.8f},rgb(0x617650),Hill);
+            if(k>0)land::box(w,{27.7f*side,.536f,0},{6.616f,1.032f,100.576f},rgb(0x657853),Hill);
+            constexpr float span=31.834f-bank;
+            vec3 turf=rgb(0x617650);
+            land::box(w,{side*(bank+.5f*span),.336f,k*51.767f},{span,1.314f,4.8f},turf,Hill);
+            // Fill the exposed step between the tower plinth, grass and
+            // first foothill. The two sloped edges share a mitred corner.
+            auto grade=[&](vec3 a,vec3 b,vec3 c,vec3 d){
+                if(glm::cross(b-a,d-a).y<0.f)std::swap(b,d);
+                w.panel(a,b,c,d,turf,Hill);
+                land::quad(w,a,b,c,d);
+            };
+            vec3 corner{side*15.f,.993f,k*54.167f},toe{side*16.19f,.409f,k*55.357f};
+            grade(corner,{side*31.834f,.993f,corner.z},{side*31.834f,toe.y,toe.z},toe);
+            grade(corner,{corner.x,corner.y,k*57.5f},{toe.x,toe.y,k*57.5f},toe);
             for(int i=0;i<13;i++){
-                vec3 p{side*(8.71f+.814f*i),1.12f,k*w.rnd(47.72f,48.55f)};
+                vec3 p{side*(8.71f+.814f*i),lane,k*w.rnd(47.72f,48.55f)};
                 float scale=w.rnd(.54f,1.03f);
-                w.oval(p,vec3(.592f,.34f,.627f)*scale,stone*.81f,Rock,i,Crown);
+                // Bury the widest ring of each stone. A shallow exposed
+                // dome can be approached without a vertical lip at its rim.
+                p.y-=.129f*scale;
+                land::crown(w,p,vec3(.592f,.396f,.627f)*scale,stone*.81f,Rock,i);
                 w.oval(p+up(.461f*scale),vec3(.761f,.893f,.611f)*scale,
                        rgb(0x5c7f43)*w.rnd(.73f,1.07f),Leaves,i,Sprigs);
                 w.oval(p+up(1.27f*scale),vec3(.463f,.798f,.596f)*scale,
@@ -296,7 +357,7 @@ void boatCover(World& w){
         });
     }
     w.beam({-.32f,1.429f,.791f},{-.32f,1.429f,1.024f},.022f,dark,Wood);
-    w.lantern({-.32f,1.42f,.96f},.55f,false,PlainPaper);
+    land::hangingLamp(w,{-.32f,1.42f,.96f},.55f,false,PlainPaper);
 }
 void litter(World& w,vec3 p,float radius,float a,int tone){
     const vec3 shades[]={rgb(0x857141),rgb(0xb78a48),rgb(0x9a5730),rgb(0x687946)};
@@ -434,7 +495,7 @@ void teapot(World& w,vec3 pos,float yaw){
 void umbrellaStand(World& w,vec3 p,float yaw,int style){
     w.parasol(p,1.073f,style);
     Frame table(w,p,yaw);
-    w.wall(vec3(0),.911f,.856f);
+    w.wall(vec3(0),.911f,.856f,0,.865f);
     for(float s:{-1.f,1.f}){
         for(float t:{-1.f,1.f})w.box({s*.384f,.407f,t*.321f},{.061f,.814f,.062f},dark,Wood);
         w.box({s*.38f,.196f,0},{.054f,.067f,.713f},pale,Wood);
@@ -454,6 +515,31 @@ void World::boat(vec3 p,float angle,bool covered){
     Frame local(*this,p,angle);
     motion=100;
     hulls.push_back({{p.x,p.z},{.54f,2.17f},cosf(angle),sinf(angle)});
+    // Water-level collision and overhead landings follow the same sheer
+    // as the hull, including the raised ends and the open boarding planks.
+    for(int i=-8;i<8;++i){
+        float t=(i+.5f)/8.f;
+        float width=.76f-.57f*t*t;
+        float y=.235f+.31f*sq(sq(t));
+        faceBarrier({0,(y-.28f)*.5f,t*2.86f},{width*2,y+.28f,.358f});
+        for(float s:{-1.f,1.f}){
+            float top=y+.266f;
+            faceBarrier({s*width,top*.5f-.032f,t*2.86f},{.103f,top+.064f,.358f});
+        }
+    }
+    constexpr float basketGap=.705f,rack=.296f;
+    if(covered){
+        // Sample the crown by transverse strips, so the arched awning
+        // supports a landing on its apex or either shoulder.
+        for(int i=-6;i<=6;++i){
+            float x=.122f*i;
+            float top=.442f+1.118f*sqrtf(std::max(0.f,1-sq(x/.789f)));
+            faceBarrier({x,(top+.238f)*.5f,-.25f},{.123f,top-.238f,2.22f});
+        }
+    }else{
+        // The gap between wicker rims is narrower than a sole.
+        faceBarrier({0,rack+.198f,0},{.588f,.516f,2*basketGap+.614f});
+    }
     auto hull=[](float t,float side,float y){
         return vec3{side*(.76f-.57f*t*t)*(.79f+.21f*y),-.28f+y*.72f+.31f*powf(t,4.f),t*2.86f};
     };
@@ -480,8 +566,9 @@ void World::boat(vec3 p,float angle,bool covered){
     }
     for(int i=0;i<16;i++){
         float a=(i-8)/8.f,b=a+.125f;
-        panel(hull(a,-1,.68f),hull(b,-1,.68f),hull(b,1,.68f),hull(a,1,.68f),oak*rnd(.8f,1.12f),Wood);
-        if(i%3==0)beam(hull(a,-1,.95f),hull(a,1,.95f),.065f,pale,Wood,true);
+        constexpr float planks=(.235f+.28f)/.72f;
+        panel(hull(a,-1,planks),hull(b,-1,planks),hull(b,1,planks),hull(a,1,planks),oak*rnd(.8f,1.12f),Wood);
+        if(i%3==0&&i!=12&&(covered||std::abs(a)>.4f))beam(hull(a,-1,.95f),hull(a,1,.95f),.065f,pale,Wood,true);
     }
     // Tie off the open ends of the rails at the bow and stern.
     for(int s:{-1,1}){
@@ -491,8 +578,12 @@ void World::boat(vec3 p,float angle,bool covered){
     if(covered){
         boatCover(*this);
     }else{
+        // Centre the baskets on a low slatted rack. The side aisles
+        // stay open at ankle height, including beside the tapered bow.
+        for(int i=-1;i<=1;++i)
+            box({.184f*i,rack-.031f,0},{.178f,.062f,2.01f},oak*(1.f+i*.06f),Wood);
         for(int i=-1;i<=1;i++){
-            vec3 q(.16f,.33f,i*.62f);
+            vec3 q(0,rack,i*basketGap);
             smoothGrid(*this,q,1,20,pale,Wicker,[&](int i,int j){
                 vec3 axis=radial(i*PI/10.f);
                 return PointNormal{q+axis*(.26f+.07f*j)+up(.29f*j),axis-up(.24f)};
@@ -537,22 +628,30 @@ void World::boat(vec3 p,float angle,bool covered){
             beam(q+up(.098f)-dz(.061f),q+up(.098f)+dz(.061f),.022f,rgb(0xc19855),Metal);
         }
     }
-    beam({-.19f,.41f,1.88f},{-.22f,1.82f,1.84f},.039f,dark,Wood);
-    beam({-.26f,1.8f,1.88f},{.32f,1.8f,1.88f},.034f,dark,Wood);
-    lantern({.23f,1.8f,1.88f},.78f,false,RiverWaves);
+    // Keep the light at the very end of the deck, clear of the
+    // boarding planks. Its post, bracket and shade share the same hook.
+    constexpr float end=2.37f;
+    beam({-.19f,.373f,end},{-.22f,1.82f,end-.04f},.039f,dark,Wood);
+    beam({-.26f,1.8f,end},{.32f,1.8f,end},.034f,dark,Wood);
+    faceBarrier({-.205f,1.1f,end-.02f},{.108f,1.46f,.115f});
+    faceBarrier({.03f,1.8f,end},{.58f,.068f,.068f});
+    land::hangingLamp(*this,{.23f,1.8f,end},.78f,false,RiverWaves);
     motion=0;
 }
 void World::parasol(vec3 p,float r,int style){
     Frame local(*this,p);
     vec3 c=style==0?rgb(0xdb4331):style==1?rgb(0xf2a950):rgb(0x2d9091);
     beam(vec3(0),up(2.89f),.047f,dark);
-    wall(vec3(0),.19f,.19f);
+    wall(vec3(0),.19f,.19f,0,2.89f);
     auto tip=[&](int i){return radial(i*PI/12)*r+up(2.2f);};
     for(int i=0;i<24;i++){
         vec3 a=tip(i),b=tip(i+1);
         auto rim=[](vec3 v){return .94f*v+up(.214f);};
         panel(a,b,rim(b),rim(a),i%2?c*.86f:rgb(0xffce80),Satin);
         panel(rim(a),rim(b),up(2.79f),up(2.79f),c*(i%2?1.f:.93f),Satin);
+        // A silk canopy can be approached from the shop below or from a roof.
+        roofQuad(pos(a),pos(b),pos(rim(b)),pos(rim(a)));
+        roofQuad(pos(rim(a)),pos(rim(b)),pos(up(2.79f)),pos(up(2.79f)));
         beam(a,up(2.79f),.014f,oak,Wood,true);
         if(i%2==0)beam(up(1.97f),.51f*a+up(1.385f),.012f,pale,Wood,true);
         if(i%4==0)beam(a,a-up(.19f),.016f,rgb(0xffba4c),Gold);
@@ -643,7 +742,7 @@ void World::stall(vec3 p,float angle){
     Frame local(*this,p,angle);
     // The west arcade has less depth between curb and columns.
     if(p.x<0)frame=glm::scale(frame,vec3(1,1,.824f));
-    wall(vec3(0),2.68f,p.x<0?.84f:1.02f);
+    wall(vec3(0),2.68f,p.x<0?.84f:1.02f,0,1.02f);
     box({0,.48f,0},{2.61f,.94f,1},oak,Wood);
     box({0,.97f,0},{2.78f,.09f,1.18f},pale,Wood);
     for(float s:{-1.f,1.f}){
@@ -656,7 +755,8 @@ void World::stall(vec3 p,float angle){
     for(int i=0;i<12;i++)box({i*.22f-1.22f,.48f,.52f},{.029f,.89f,.026f},dark,Wood);
     for(float x:{-1.24f,1.24f}){
         box({x,1.34f,-.38f},{.1f,2.7f,.11f},dark,Wood);
-        beam({x,2.63f,-.48f},{x,2.31f,.89f},.052f,oak,Wood,true);
+        faceBarrier({x,1.34f,-.38f},{.1f,2.7f,.11f});
+        roofBeam({x,2.63f,-.48f},{x,2.31f,.89f},.052f,oak,Wood);
         // Hang under the rear half of the awning, clear of the footway.
         lantern({x,2.401f,.337f},.409f,true,PlumSpray);
     }
@@ -673,8 +773,12 @@ void World::stall(vec3 p,float angle){
         auto scallop=[&](float u){return vec3(x+.3625f*u,2.149f-.071f*sinf(u*PI),.833f+.021f*sinf(u*PI));};
         for(int j=0;j<6;j++){
             float u=j/6.f,v=(j+1)/6.f;
-            for(int r=0;r<3;r++)panel(canopy(u,r/3.f),canopy(v,r/3.f),
-                                      canopy(v,(r+1)/3.f),canopy(u,(r+1)/3.f),c,Cloth);
+            for(int r=0;r<3;r++){
+                vec3 a=canopy(u,r/3.f),b=canopy(v,r/3.f);
+                vec3 end=canopy(v,(r+1)/3.f),start=canopy(u,(r+1)/3.f);
+                panel(a,b,end,start,c,Cloth);
+                roofQuad(pos(a),pos(b),pos(end),pos(start));
+            }
             vec3 a=scallop(u),b=scallop(v);
             panel(a,b,canopy(v,0),canopy(u,0),c,Cloth);
             panel(a+dz(.006f),b+dz(.006f),b+up(.018f)+dz(.006f),a+up(.018f)+dz(.006f),
@@ -717,6 +821,9 @@ void World::stall(vec3 p,float angle){
 }
 void World::landscape(){
     for(float s:{-1.f,1.f}){
+        // The paving, shallow drainage channel and granite coping form
+        // one walking grade. There is deliberately no surface in the canal.
+        land::plane(*this,{s*(bank+14),lane,0},28,101);
         box({s*(bank+14),-.32f,0},{28,2.48f,101},rgb(0x7d8281),Bricks);
         box({s*(bank+14.38f),.924f,0},{27.23f,.152f,101},rgb(0xadb0a9),Paving);
         for(int i=-50;i<=50;i++){
@@ -728,6 +835,7 @@ void World::landscape(){
         for(float z:{-49.f,49.f}){
             box({s*14,1.82f,z},{21,1.64f,.32f},rgb(0xe8e0cc),Plaster);
             box({s*14,2.72f,z},{21,.18f,.51f},rgb(0x465369),Trim);
+            barrier({s*14,1.905f,z},{21,1.81f,.42f});
         }
         for(float z:docks){
             if(z==9.8f&&s>0)continue;
@@ -745,10 +853,10 @@ void World::landscape(){
         }
     }
     for(float z:{-54.f,54.f}){
-        box({0,-1,z},{30,4,7},stone,Bricks);
+        land::box(*this,{0,-1,z},{30,4,7},stone,Bricks);
         // The ridges now skirt the exposed granite plinths. Leave the
         // approaches and the lower galleries clear of the uneven crown.
-        oval({z<0?-4.7f:6.4f,1,z*1.10f},{12,z<0?3.47f:2.04f,6.2f},rgb(0x618964),Hill,0,Crown);
+        mound(*this,{z<0?-4.7f:6.4f,1,z*1.10f},z<0?3.47f:2.04f);
     }
 }
 void World::details(){
@@ -788,10 +896,11 @@ void World::details(){
         for(float z:{-44.f,-33.f,-23.f,-11.f,-5.f,5.5f,13.7f,19.7f,35.f,41.f}){
             if((s<0&&z==19.7f)||(s>0&&z==13.7f))continue;
             vec3 p(s*(bank+.17f),lane,z+s*.52f);
-            wall(p,.26f,.26f);
+            wall(p,.26f,.26f,0,2.9875f);
             box(p+up(1.43f),{.14f,2.89f,.14f},dark,Wood);
             box(p+up(.2f),{.31f,.4f,.31f},stone,Rock);
             box(p+vec3(-s*.37f,2.72f,0),{1.22f,.11f,.094f},oak,Wood);
+            faceBarrier(p+vec3(-s*.37f,2.72f,0),{1.22f,.11f,.094f});
             beam(p+up(2.14f),p+vec3(-s*.56f,2.73f,0),.048f,dark,Wood,true);
             box(p+up(2.94f),{.24f,.095f,.24f},rgb(0xe4a24d),Gold);
             int motif=z<-14?LotusMark:z<14?PlumSpray:RiverWaves;
@@ -820,13 +929,13 @@ void World::details(){
                 panel(t+up(.831f),rim(j+1),rim(j),rim(j),oak,Wood);
             }
             beam(t,t+up(.75f),.14f,dark);
-            wall(t,1.41f,1.41f);
+            wall(t,1.41f,1.41f,0,.831f);
             teapot(*this,t+up(.835f)+dx(.359f*s),PI*.5f);
             for(int k=0;k<4;k++){
                 vec3 v=t+radial(k*PI*.5f)*1.12f;
                 beam(v,v+up(.44f),.175f,oak);
                 beam(v+up(.43f),v+up(.51f),.254f,dark);
-                wall(v,.45f,.45f);
+                wall(v,.45f,.45f,0,.51f);
                 vec3 cup=t+radial(k*PI*.5f)*.62f+up(.831f);
                 branch(cup,cup+up(.069f),.032f,.054f,rgb(0xf8f4ed),Lacquer,10);
                 beam(cup+up(.055f),cup+up(.062f),.05f,rgb(0xb16b31),Lacquer);
@@ -838,9 +947,12 @@ void World::details(){
     umbrellaStand(*this,{-5.916f,1,12.142f},PI*.5f,0);
     umbrellaStand(*this,{6.107f,1,-15.671f},-PI*.5f,1);
     boat({2.25f,.01f,15.05f},-.093f,true);
-    boat({-2.29f,.01f,5.26f},.08f,false);
+    // Centre the cargo boat in the bay. Keep both the stone arch and
+    // the first step at Taohua clear for a wader passing either end.
+    boat({-2.25f,.01f,4.94f},.08f,false);
     boat({2.19f,.01f,-9.2f},3.19f,true);
-    boat({-2.42f,.01f,-21.4f},.11f,true);
+    // Leave room for a swimmer between the outer gunwale and the quay.
+    boat({-2.17f,.01f,-21.4f},.11f,true);
     boat({-2.18f,.01f,39.92f},3.14f,true);
     boat({2.28f,.01f,-44.5f},.08f,false);
     // Small floating wish lights among water lilies.
@@ -885,7 +997,7 @@ void World::tree(vec3 p,float h,int variant){
     Frame local(*this,p);
     const bool willow=variant==1,flower=variant==0,far=variant==3;
     const bool waterside=std::abs(p.x)<6;
-    wall(vec3(0),.48f,.48f);
+    if(!far)wall(vec3(0),.48f,.48f,0,.68f*h);
     if(waterside)treePit(*this,p,h);
     vec3 bark=rgb(0x554237)*rnd(.87f,1.18f);
     const vec3 leaf=flower?rgb(0xf3b8b9):willow?rgb(0x85a358):rgb(0x598449);
@@ -899,6 +1011,8 @@ void World::tree(vec3 p,float h,int variant){
     vec3 a=up(.232f)+lean*.031f,b=up(.437f)+lean*.067f+bend;
     vec3 c=up(.681f)+lean*.055f-bend,e=up(.851f)+lean*.071f;
     if(far){
+        land::trunk(*this,vec3(0),b,.041f,.026f);
+        land::trunk(*this,b,c,.026f,.018f);
         branch(vec3(0),b,.041f,.026f,bark,Bark,6);
         branch(b,c,.026f,.018f,bark,Bark,5);
         for(int i=0;i<5;i++){
@@ -1011,12 +1125,22 @@ void World::garden(){
         for(int i=0;i<9;i++){
             float z=i*10.74f-42;
             bambooBed(*this,side,z);
-            tree({side*18.413f,1,z},rnd(5.6f,9.1f),i%3==0?0:2);
+            // A pair of clumps leaves a clear ring around the tree.
+            // Plant smaller varieties under the bowed upper balconies.
+            bool sheltered=std::any_of(decks.begin(),decks.end(),[&](const Deck& d){
+                return d.height>3.f&&d.height<5.8f&&d.area.contains({side*18.413f,z},.43f);
+            });
+            float h=rnd(5.6f,9.1f);
+            tree({side*18.413f,1,z},sheltered?2.25f+.053f*h:h,i%3==0?0:2);
             for(int k=0;k<10;k++){
-                vec3 p(side*rnd(18.038f,18.903f),1,z+rnd(-1.89f,1.89f));
-                vec3 stem=radial(rnd(0,6.28f))*.56f+up(rnd(3.f,6.63f));
+                float row=k<5?1.336f:-1.336f;
+                vec3 p(side*rnd(18.31f,18.66f),1,z+row+rnd(-.156f,.156f));
+                vec3 stem=radial(rnd(0,6.28f))*.284f+up(rnd(3.f,6.63f));
+                stem.x=side*glm::clamp(side*(p.x+stem.x),18.16f,18.79f)-p.x;
+                if(sheltered)stem.y*=.374f;
                 vec3 col=rgb(0x789656)*rnd(.76f,1.1f);
                 beam(p,p+stem,.047f,col,Bamboo);
+                land::trunk(*this,p,p+stem,.047f,.047f);
                 for(int j=0;j<4;j++){
                     float a=2.4f*j+k;
                     vec3 end=p+stem*(.542f+.148f*j);
@@ -1073,6 +1197,13 @@ void World::garden(){
         if(std::abs(p.x)<14.f)p.x+=p.x<0?-14.f:14.f;
         if(p.x< -26.f&&p.z> -32.f&&p.z<11.f){
             p.x=-38.75f+1.4f*sinf(p.z);
+            // The eastern face of Qiyun Peak occupies the old treeline.
+            // Preserve the procedural sequence and grow these three trees
+            // on either side of the cliff, away from the climbing holds.
+            if(std::abs(p.z-ridge::summitZ)<10.f){
+                p.x=-35.94f;
+                p.z=p.z<ridge::summitZ-5.f?-26.17f:p.z<ridge::summitZ?-21.87f:2.35f;
+            }
             p.y=west::slope(-p.x,p.z)-.61f;
         }
         tree(p,rnd(7.f,13.3f),3);
@@ -1116,9 +1247,14 @@ void World::hills(){
     for(int layer=0;layer<3;layer++){
         int segments=layer==0?416:320;
         int bands=layer==0?13:9;
+        // From the summit we can look down behind the two nearest ridges.
+        // Continue their contours down to the next range, using wider bands
+        // on the far slope. Keep the original uphill samples unchanged.
+        int extent=bands+(layer<2?5:0);
         auto point=[&](int i,int j){
             float a=2*PI*((i+segments)%segments)/segments;
-            float t=j/float(bands),s=sinf(a),c=cosf(a);
+            float t=j<=bands?j/float(bands):1.f+.12f*(j-bands);
+            float s=sinf(a),c=cosf(a);
             float shape=powf(sq(c*c*c)+sq(s*s*s),-1.f/6.f);
             float ca=c*shape,sa=s*shape;
             float phase=layer*2.073f;
@@ -1130,7 +1266,18 @@ void World::hills(){
             float profile=powf(std::max(.005f,sinf(1.967f*t)),1.49f);
             float valley=1-.681f*powf(std::abs(s),12.f);
             float h=height*profile*valley+(layer==0?.44f:-2.6f);
-            return vec3(ca*r,h,sa*(r+26.f));
+            vec3 p{ca*r,h,sa*(r+26.f)};
+            // Leave a cutting by the plinth. Without the clearance between
+            // contour rows a corner of the ridge grows through the south
+            // gallery, right at the outer corner of its lower balcony.
+            if(layer==0&&p.z>50.f){
+                const auto& plan=pagoda::south;
+                float skirt=std::max(std::abs(p.x-plan.center.x)-plan.width(0),
+                                     p.z-plan.center.y-plan.rear(0));
+                float cut=1.f-glm::smoothstep(.84f,4.76f,skirt);
+                p.y=glm::mix(h,std::min(h,plan.base-.42f),cut);
+            }
+            return p;
         };
         // Smooth vertex normals across adjacent triangles, including the
         // seam at the end of a ring and the renderer's culling-block edges.
@@ -1143,13 +1290,12 @@ void World::hills(){
             tint*=.921f+.079f*n.y+.027f*sinf(.153f*p.x+.136f*p.z);
             return Vertex{p,n,{p.x,p.z},vec4(tint,float(Hill))};
         };
-        std::vector<Vertex> previous(bands+1),next(bands+1);
-        for(int j=0;j<=bands;j++)previous[j]=sample(0,j);
+        std::vector<Vertex> previous(extent+1),next(extent+1);
+        for(int j=0;j<=extent;j++)previous[j]=sample(0,j);
         for(int i=0;i<segments;i++){
-            for(int j=0;j<=bands;j++)next[j]=sample(i+1,j);
-            for(int j=0;j<bands;j++){
-                Block& tile=block((previous[j].p+next[j+1].p)*.5f);
-                tile.mesh.quad(previous[j],next[j],next[j+1],previous[j+1]);
+            for(int j=0;j<=extent;j++)next[j]=sample(i+1,j);
+            for(int j=0;j<extent;j++){
+                land::patch(*this,previous[j],next[j],next[j+1],previous[j+1]);
             }
             float eddy=.813f*sinf(.212f*i)+.572f*cosf(.131f*i+layer);
             if(layer==0){

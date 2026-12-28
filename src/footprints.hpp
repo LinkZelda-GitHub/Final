@@ -20,9 +20,11 @@ public:
 
     void clear(){
         count=0;
+        suspended=false;
         lift[0]=lift[1]=0;
     }
-    int sample(Data& out,const std::array<Traveler::Boot,2>& boots,float dt,float wet,float snow){
+    int sample(Data& out,const std::array<Traveler::Boot,2>& boots,float dt,float wet,float snow,
+               bool offGround=false,float impact=0.f){
         if(dt<0||dt>.35f||(snow<.015f&&wet<.04f)){
             clear();
             return 0;
@@ -36,7 +38,13 @@ public:
             if(s.ripple>0||s.print>0)steps[kept++]=s;
         }
         count=kept;
-        for(int i=0;i<2;i++){
+        // Air time lets old rings and snow marks fade normally. Don't
+        // stamp a hanging boot on the wall. Each sole makes just one new
+        // mark after touchdown, scaled by the speed before floor contact.
+        if(offGround)lift[0]=lift[1]=0;
+        else if(suspended&&impact>0.f)lift[0]=lift[1]=glm::mix(.055f,.18f,impact);
+        suspended=offGround;
+        for(int i=0;!offGround&&i<2;i++){
             auto& boot=boots[i];
             if(!boot.planted){
                 lift[i]=std::max(lift[i],boot.clearance);
@@ -83,5 +91,6 @@ private:
     std::array<Step,capacity> steps;
     float lift[2]{};
     int count=0;
+    bool suspended=false;
 };
 } // namespace zh

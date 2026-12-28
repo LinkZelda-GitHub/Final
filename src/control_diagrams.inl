@@ -71,6 +71,7 @@ void inputDiagram(const Box& b,bool pad,bool point,bool drag){
             b.stroke(x-4,y-13,x+4,y-13,jade,1.75f);
         };
         stick(mid-86,90);stick(mid+44,123);
+        b.text("L3",mid-86,89,13,jade,.5f);
         float cross=mid-44;
         circle(cross,123,22,shadow,border);
         dl->AddRectFilled(b.at(cross-6.2f,105),b.at(cross+6.2f,141),muted,2.5f*u);
@@ -113,8 +114,8 @@ void inputDiagram(const Box& b,bool pad,bool point,bool drag){
         }
         legend(-1,113,90,97,"移动",jade);
         legend(-1,70,124,143,"方向键",muted);
-        legend(1,122,91,97,"停止",ivory);
-        legend(1,102,118,143,"互动",jade);
+        legend(1,122,91,97,"停止 / 松手",ivory);
+        legend(1,102,118,143,"互动 / 跳跃",jade);
         b.text("环视",mid,183,20,jade,.5f);
         lead(mid+58,146,mid+27,183);
     }else{
@@ -183,4 +184,30 @@ void inputDiagram(const Box& b,bool pad,bool point,bool drag){
         b.text(point?"轻点右键停止":"中键复位",mouse,203,19,muted,.5f);
     }
     dl->PopClipRect();
+}
+
+// Input labels follow the current device. The same jump key changes
+// function when the traveler releases a wall or leaves the ground.
+void movementDiagram(const Box& b,bool pad){
+    if(!IsRectVisible(b.p,b.end()))return;
+    auto dl=GetWindowDrawList();
+    dl->AddRectFilled(b.p,b.end(),IM_COL32(7,24,27,122),7*b.u);
+    for(int i=0;i<3;++i){
+        float x=b.w*(i+.5f)/3;
+        if(i){
+            float u=b.w*i/3;
+            b.stroke(u,11,u,32,lineInk);
+            diamond(dl,b.at(u,43),3.6f*b.u,brass);
+            b.stroke(u,54,u,75,lineInk);
+        }
+        const char* key=i?(pad?"A":"空格"):(pad?"L3":"Z");
+        const char* title=i==0?"抓墙攀爬":i==1?"蹬墙跳离":"空中开伞";
+        art::icon(dl,i==0?Motif::Climb:i==1?Motif::Leap:Motif::Glider,b.at(x,24),33*b.u,jade);
+        float half=i?23:18;
+        float left=x-37-half;
+        dl->AddRectFilled(b.at(left,47),b.at(left+2*half,75),IM_COL32(50,90,87,255),4*b.u);
+        dl->AddRect(b.at(left,47),b.at(left+2*half,75),IM_COL32(140,187,178,210),4*b.u);
+        b.text(key,x-37,61,17,ivory,.5f);
+        b.text(title,x-28+half,61,18,soft);
+    }
 }

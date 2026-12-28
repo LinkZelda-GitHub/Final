@@ -30,7 +30,7 @@ void clockPage(Journal& j){
             c.daysPerSeason=int(days);c.daysElapsed=0;
         }
     }
-    j.pairText("空格   暂停或继续","[   ]   调整时间");
+    j.pairText("K   暂停或继续","[   ]   调整时间");
 }
 void weatherPage(Journal& j){
     auto& o=j.a.options;
@@ -52,6 +52,52 @@ void weatherPage(Journal& j){
     j.slider("曝光",o.exposure,.55f,1.65f,.01f);
     j.toggles("实时阴影",o.shadow,"水面倒影",o.reflection);
 }
+void trailheads(Journal& j){
+    auto& a=j.a;
+    bool pad=a.padActive;
+    char record[96];
+    if(a.guide.bestGlide>0)
+        std::snprintf(record,sizeof(record),"上次滑翔 %.1f 米    最远 %.1f 米",a.guide.lastGlide,a.guide.bestGlide);
+    j.section("漫游起点",a.guide.bestGlide>0?record:"可以攀上墙壁和栏杆，也可以下河游泳");
+    j.beginRow(3);
+    for(int i=0;i<3;i++){
+        const char* title=i==0?"山脚出发":i==1?"山顶试飞":"桃花埠出发";
+        auto cell=j.item(title,i,3,80);
+        auto& b=cell.b;
+        j.ground(cell);
+        bool lit=cell.hovered||cell.aim;
+        auto wash=lit?IM_COL32(214,186,123,56):IM_COL32(96,188,165,32);
+        gradient(j.dl,b.at(2,2),b.w*.42f*j.u,76*j.u,wash);
+        auto symbol=i==0?Motif::Crag:i==1?Motif::Glider:Motif::Swim;
+        art::icon(j.dl,symbol,b.at(30,39),39*j.u,lit?ivory:jade);
+        b.stroke(55,15,55,65,lineInk,1.4f);
+        diamond(j.dl,b.at(55,40),3.3f*j.u,lit?brass:jade);
+        b.text(title,68,25,22,ivory,0,nullptr,b.w-93);
+        const char* key=i==0?(pad?"L3 抓住   X 上攀":"Z 抓住   X 上攀"):
+                        i==1?(pad?"A 起跳，再按开伞":"空格起跳，再按开伞"):
+                             (pad?"A 划水   L3 上岸":"空格划水   Z 上岸");
+        b.text(key,68,54,17,lit?ivory:soft,0,nullptr,b.w-77);
+        float x=b.w-17;
+        b.stroke(x-4,20,x+1,25,brass,1.6f);
+        b.stroke(x+1,25,x-4,30,brass,1.6f);
+        if(cell.click){
+            a.stopWalking();
+            if(i==2){
+                riverTrip(a.camera);
+                a.options.debug=0;a.menu=false;
+                if(a.travel.hints)a.notify("沿石阶走下河，浅水步行，深水游泳");
+                continue;
+            }
+            peakTrip(a.camera,i!=0);
+            a.options.debug=0;
+            a.menu=false;
+            if(a.travel.hints){
+                if(i)a.notify(pad?"按 A 起跳，跃到最高点再按一次开伞":"按空格起跳，跃到最高点再按一次开伞");
+                else a.notify(pad?"靠近岩壁，按下左摇杆抓住":"靠近岩壁，按 Z 抓住");
+            }
+        }
+    }
+}
 void journeyPage(Journal& j,const World& world){
     App& a=j.a;
     auto& t=a.travel;
@@ -63,9 +109,10 @@ void journeyPage(Journal& j,const World& world){
     if(t.clickWalk)j.note("左键点地行走，按住右键环视。轻点右键停止。",jade);
     else if(t.dragLook)j.note("WASD 行走，按住右键环视。按 X 持续前行。",jade);
     else j.note("按住鼠标左键或用 WASD 行走，松开即停。按 X 持续前行。",jade);
+    trailheads(j);
+    j.section("步速与视角","P   切换人称");
     j.slider("步行速度",t.walkSpeed,1.1f,3.4f,.05f,"%.2f 米/秒");
     j.toggles("转向缓冲",t.assist,"显示中心点",t.centerDot);
-    j.section("行走视角","P   切换人称");
     const char* const views[]={"第一人称","第三人称"};
     int v=j.choices(views,c.fly?-1:int(c.following()));
     if(v>=0)c.perspective(world,v==1);
@@ -75,7 +122,7 @@ void journeyPage(Journal& j,const World& world){
     j.slider("鼠标灵敏度",t.sensitivity,.25f,2.5f,.05f,"%.2f 倍");
     if(!c.following())j.toggle("第一人称显示身体和影子",a.options.firstBody);
     j.section("自在漫游","Shift   快走       Ctrl   慢走");
-    bool inspect=!c.fly&&!c.boat.active();
+    bool inspect=!c.fly&&!c.boat.active()&&!c.traverse.controlling();
     int n=inspect?3:2;
     j.beginRow(n);
     if(j.option(c.tour?"结束游览":"自动游览",0,n,c.tour))c.toggleTour(world);
@@ -137,27 +184,30 @@ void mapPage(Journal& j,const World& world){
     auto& guide=a.guide;
     // Order highlights by their screen X, from south to north on the plan.
     static const auto order=[]{
-        std::array<int,highlights.size()> ids{};
+        std::array<int,highlights.size()+peakMarks.size()> ids{};
         for(size_t i=0;i<ids.size();++i)ids[i]=int(i);
-        std::sort(ids.begin(),ids.end(),[](int l,int r){return highlights[l].point.z>highlights[r].point.z;});
+        std::sort(ids.begin(),ids.end(),[](int l,int r){
+            vec3 a=mapSite(l).point,b=mapSite(r).point;
+            return a.z!=b.z?a.z>b.z:a.x<b.x;
+        });
         return ids;
     }();
     int initial=0;
     for(size_t i=0;i<order.size();++i)
-        if(guide.pin.title==highlights[order[i]].title)initial=int(i);
+        if(guide.pin.title==mapSite(order[i]).title)initial=int(i);
     j.beginRow(int(order.size()),initial);
     int focus=j.selected&&j.nav.navigating?order[j.focus.column]:-1;
     j.section("枕河镇",focus>=0?"左右选择，确认标记":street(a.camera,world));
     if(focus>=0&&j.nav.confirm){
-        auto& site=highlights[focus];
+        auto& site=mapSite(focus);
         if(guide.pin.title==site.title)guide.clear();
         else guide.set(site);
     }
-    Box map=j.box(j.width*62/140);
+    Box map=j.box(j.width*planHeight/planWidth);
     townMap(a,world,false,j.u,j.width*j.u,focus);
     if(focus>=0){
         if(map.h*j.u>GetWindowHeight()-5*j.u){
-            float y=(38.f+highlights[focus].point.x)*map.w/140;
+            float y=(mapSite(focus).point.x-planWest)*map.w/planWidth;
             map.p.y+=std::clamp(y-52,0.f,map.h-104)*j.u;
             map.h=104;
         }
@@ -175,6 +225,17 @@ void mapPage(Journal& j,const World& world){
     b.text("右键清除标记",b.w,14,16,muted,1);
     j.space(b.h);
     char count[48];std::snprintf(count,sizeof(count),"已到访    %d / %d",guide.count(),int(highlights.size()));
+    j.section("栖云峰","标记登山路线");
+    j.beginRow(2);
+    for(int i=0;i<2;++i){
+        const auto& site=peakMarks[i];
+        bool active=guide.pin.title==site.title;
+        if(j.option(site.title,i,2,active,48,int(i==0?Motif::Climb:Motif::Crag))){
+            if(active)guide.clear();
+            else guide.set(site);
+        }
+        if(!j.nav.navigating&&IsItemHovered())SetTooltip("%s",site.way);
+    }
     j.section("漫游手记",count);
     for(int i=0;i<int(highlights.size());++i){
         if(i%4==0)j.beginRow(4);
@@ -187,7 +248,7 @@ void mapPage(Journal& j,const World& world){
         if(!j.nav.navigating&&IsItemHovered())SetTooltip("%s",site.way);
     }
     const char* tip="点选地图或手记标记目的地，在街上跟随指引。";
-    for(auto& site:highlights)if(guide.pin.title==site.title)tip=site.way;
+    for(int i:order)if(guide.pin.title==mapSite(i).title)tip=mapSite(i).way;
     j.note(tip,jade);
     j.beginRow(2);j.toggleAt("随身地图    M",a.minimap,0,2);
     if(j.option("清除标记",1,2,false))guide.clear();
@@ -232,7 +293,8 @@ void inputPage(Journal& j){
     j.section(pad?"手柄操作":"键盘与鼠标",pad?
               (a.padConnected?"手柄已连接":"等待连接"):(t.clickWalk?"点地模式":"键鼠模式"));
     Box drawing=j.box(224);
-    float fit=std::min(1.f,(GetWindowHeight()/j.u-8)/drawing.h);
+    // Leave a real scroll margin after rounding to whole framebuffer pixels.
+    float fit=std::min(1.f,(GetWindowHeight()/j.u-16)/drawing.h);
     drawing.p.x+=drawing.w*j.u*(1-fit)*.5f;
     drawing.u*=fit;
     j.beginRow();
@@ -242,6 +304,12 @@ void inputPage(Journal& j){
     }
     inputDiagram(drawing,pad,t.clickWalk,t.dragLook);
     j.space(drawing.h*fit);
+    j.section("攀爬与滑翔",pad?"按下左摇杆即 L3":t.clickWalk||t.dragLook?"左键拖动控制方向":"攀爬途中按 X 自动上攀");
+    Box steps=j.box(86);
+    j.beginRow();
+    movementDiagram(steps,pad);
+    if(j.nav.navigating&&j.selected){j.track(steps);focusCorners(steps,brass);}
+    j.space(steps.h);
     j.section("操作一览");
     auto guide=[&](const char* title,const char* keys,const char* gamepad){
         auto b=j.box(34);
@@ -261,6 +329,17 @@ void inputPage(Journal& j){
     guide("快走 / 慢走","Shift  /  Ctrl","RT  /  LT");
     guide("持续前行 / 停止","X   /   X 或 Esc","X   /   X 或 B");
     if(!pad)guide("点地行走 / 停步","Q   /   轻点右键","");
+    guide("抓住 / 松手","Z   /   Z","L3   /   L3 或 B");
+    guide("攀爬移动","W、S 上下    A、D 横移","左摇杆");
+    guide("自动上攀 / 停止","X","X");
+    guide("跳跃 / 蹬墙跳离","空格","A    地面优先互动");
+    guide("开伞 / 收伞","空中按空格","空中按 A    B 也可收伞");
+    guide("滑翔转向","A / D","左摇杆左右");
+    guide("俯冲 / 减速","W / S","左摇杆上下");
+    guide("涉水 / 游泳",t.clickWalk||t.dragLook?"左键拖动   或 WASD":"按住左键   或 WASD","左摇杆");
+    guide("快游 / 划水","Shift   /   空格","RT   /   A");
+    guide("踩水恢复耐力","松开方向键","松开左摇杆");
+    guide("攀上岸","靠近石岸按 Z","按下左摇杆");
     guide("开门 / 登船 / 靠岸","E","A");
     guide("切换视角","P","Y");
     guide("缩放 / 复位","滚轮  /  中键","LB、RB  /  右摇杆按下");
@@ -273,6 +352,7 @@ void inputPage(Journal& j){
     guide("面板翻页 / 确认","Q、E    /    Enter","LB、RB    /    A");
     guide("选择 / 调整","方向键    Home、End 跳转","方向键或左摇杆");
     if(!pad){
+        guide("时间暂停 / 继续","K","");
         guide("隐藏界面 / 截图","H   /   F12","");
         guide("自动游览 / 回到长街","C   /   R","");
         guide("全屏 / 退出游戏","F11   /   Esc","");

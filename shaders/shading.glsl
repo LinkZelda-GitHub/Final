@@ -37,8 +37,9 @@ float visibility(vec3 p,vec3 n,bool receives){
     return min(world,mix(1.,texture(actorShadow,q),playerInfo.w));
 #else
     const float size=768.;
-    vec2 slope=planeGradient(mat3(actorVP)*n,2.84,13.95,size);
-    float sh=filteredShadow(actorShadow,q,slope,area*(size/2.84)*(size/2.84),modes.w>0);
+    float span=lampWeights.z;
+    vec2 slope=planeGradient(mat3(actorVP)*n,span,13.95,size);
+    float sh=filteredShadow(actorShadow,q,slope,area*(size/span)*(size/span),modes.w>0);
     return min(world,mix(1.,sh,playerInfo.w));
 #endif
 }
@@ -86,7 +87,7 @@ float footContact(vec3 p,vec3 n){
     return 1.-playerInfo.w*sat(n.y)*(.31*body+.54*touch);
 }
 float localLight(vec3 p){
-    return texture(irradiance,probeUV(p)).r;
+    return lampField(p,probeUV(p)).r;
 }
 // Independent expanding wave fronts. Each cell has a different impact and phase.
 vec3 rainRings(vec2 p){

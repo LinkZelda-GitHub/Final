@@ -1,4 +1,7 @@
 #include "world.hpp"
+#include "canoe.hpp"
+#include "traversal.hpp"
+#include "waterway.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -47,26 +50,17 @@ vec2 outside(const Obstacle& o,vec2 p){
 bool clearStep(const World& w,vec2 p,float height,vec2* normal=nullptr){
     float x=std::abs(p.x),zAbs=std::abs(p.y);
     auto stop=[&](vec2 n){if(normal)*normal=n;return false;};
-    if(p.x>18.5f||p.x< -33.f)return stop({-glm::sign(p.x),0});
-    if(p.x< -18.5f){
-        bool path=false;
-        for(auto& d:w.nearDecks(p))
-            if(std::abs(d.height-height)<.23f&&d.area.contains(p,.0003f)){path=true;break;}
-        if(!path)if(auto r=w.stepAt(p,height)){
-            vec2 along=r->local(p);
-            path=std::abs(along.x)<=r->width*.5f+.0003f&&along.y>=-r->run*.5f-.001f&&
-                 along.y<=r->run*r->count+.001f;
-        }
-        if(!path)return stop({});
+    if(!sceneInside(p)){
+        auto d=sceneClamp(p)-p;
+        return stop(glm::dot(d,d)>0?glm::normalize(d):vec2{});
     }
-    if(zAbs>65.f)return stop({0,-glm::sign(p.y)});
-    // The river arches and the gate stairs have their own walking surfaces.
-    // Extending the playable envelope must not open an invisible floor
-    // beyond the town or a shortcut through the river.
+    // Outlying hills are playable where there is a real triangle. Never
+    // extend the nominal street height out over the valley.
+    if((x>18.5f||zAbs>46.8f)&&std::abs(w.floorAt(p,height)-height)>.23f)return stop({});
     bool raised=height>lane+.32f;
-    if(!raised&&zAbs>46.8f)return stop({0,-glm::sign(p.y)});
-    if(raised&&zAbs>50.8f&&std::abs(w.floorAt(p,height)-height)>.23f)return stop({});
-    if(!raised||zAbs<41.f){
+    if(inRiver(p)&&height<.15f)return stop({glm::sign(p.x),0});
+    if(inPond(p))return stop({});
+    if((!raised||zAbs<41.f)&&zAbs<50.5f){
         if(x<reach+.2f)for(float z:bridges){
             float d=std::abs(p.y-z),width=bridgeWidth(z);
             if(d<width+.22f){
@@ -84,14 +78,22 @@ bool clearStep(const World& w,vec2 p,float height,vec2* normal=nullptr){
         if(normal)*normal=outside(o,p);
         return true;
     };
-    if(height<lane+2.48f)
-        for(const auto& o:w.nearWalls(p))
-            if(touches(o,std::max(o.half.x,o.half.y)>.44f?shoulderRadius:shinRadius))return false;
+    // Leave shoulder clearance beside a raised flight. The step query
+    // excludes the tread supporting the walker and empty space below
+    // wooden stairs, so it does not block normal ascent or passage.
+    if(auto hit=w.stairBlock(p,height,walkHeight,shinRadius,.213f))
+        return stop(outside(hit->area,p));
+    for(const auto& o:w.nearWalls(p))
+        if(height<lane+o.height-.031f&&height+walkHeight>lane-.02f&&touches(o,std::max(o.half.x,o.half.y)>.44f?shoulderRadius:shinRadius))return false;
     for(const auto& b:w.nearBarriers(p)){
         if(b.top<=height+.031f||b.bottom>=height+walkHeight)continue;
         // A sloping rail gradually moves from hip to shoulder level.
         float room=glm::smoothstep(1.24f,1.67f,b.top-height);
         if(touches(b.area,glm::mix(shinRadius,shoulderRadius,room)))return false;
+    }
+    for(const auto& b:w.nearFaces(p)){
+        if(b.top<=height+.04f||b.bottom>=height+walkHeight)continue;
+        if(touches(b.area,shinRadius))return false;
     }
     for(const auto& d:w.doors){
         if(d.sill.y>=height+walkHeight||d.sill.y+d.height<=height)continue;
@@ -107,7 +109,7 @@ bool World::walkable(vec2 p) const{
     return canStand(p,floorAt(p,ground(p)));
 }
 vec3 World::landing(vec2 p,float referenceY) const{
-    p=glm::clamp(p,vec2(-33.f,-64.7f),vec2(18.5f,64.7f));
+    p=sceneClamp(p);
     auto floor=[&](vec2 q){return vec3(q.x,floorAt(q,referenceY),q.y);};
     auto safe=[&](vec3 q){return canStand({q.x,q.z},q.y);};
     vec3 here=floor(p);
@@ -141,7 +143,7 @@ vec3 Camera::forward() const {
     return {sinf(y)*cosf(p),sinf(p),-cosf(y)*cosf(p)};
 }
 void Camera::inspect(){
-    if(fly||tour||boat.active())return;
+    if(fly||tour||boat.active()||traverse.controlling())return;
     inspecting=!inspecting;
     if(!inspecting)return;
     if(!thirdPerson)bodyYaw=yaw;
@@ -150,6 +152,7 @@ void Camera::inspect(){
     inspectDistance=portraitDefault;
 }
 void Camera::jump(int i) {
+    traverse={};
     inspecting=false;
     boat.leave();
     auto v=views.at(i);
@@ -159,46 +162,66 @@ void Camera::jump(int i) {
 void Camera::perspective(const World& w,bool third){
     inspecting=false;
     if(fly)toggleFlight(w);
-    if(third&&!thirdPerson&&!boat.active())bodyYaw=yaw;
+    if(third&&!thirdPerson&&!boat.active()&&!traverse.controlling())bodyYaw=yaw;
+    if(traverse.active()){traverse.manualView=true;traverse.autoView=false;}
     thirdPerson=third;
 }
 void Camera::toggleTour(const World& w){
     if(tour)toggleFlight(w);
-    else {tour=true;cruise(0);}
+    else {traverse={};tour=true;cruise(0);}
 }
 void Camera::toggleFlight(const World& w) {
+    traverse={};
     inspecting=false;
     boat.leave();
     tour=false;
-    if(fly){
-        eye=w.landing({eye.x,eye.z},eye.y-eyeHeight)+up(eyeHeight);
-        ++relocation;
-        bodyYaw=yaw;
-    }
     fly=!fly;
+    if(!fly){
+        bodyYaw=yaw;
+        resumeFromFlight(*this,w);
+    }
 }
-void Camera::move(const World& w,vec3 input,float distance) {
-    if(boat.active()||glm::dot(input,input)<.0001f)return;
+void Camera::move(const World& w,vec3 input,float distance,bool allowDrop) {
+    if(boat.active()||traverse.controlling()||glm::dot(input,input)<.0001f)return;
     inspecting=false;
-    if(tour)toggleTour(w);
+    if(tour){
+        toggleTour(w);
+        if(traverse.controlling())return;
+    }
     vec3 f=forward(),r=glm::normalize(glm::cross(f,up(1)));
     if(!fly){f=glm::normalize(vec3(f.x,0,f.z));input.y=0;}
     vec3 d=f*input.z+r*input.x+up(input.y);
     d*=distance/std::max(1.f,glm::length(d));
     if(fly){
-        eye=glm::clamp(eye+d,vec3(-36,.42f,-67),vec3(26,33,67));
+        eye=glm::clamp(eye+d,vec3(sceneMin.x,.42f,sceneMin.y),vec3(sceneMax.x,63,sceneMax.y));
         return;
     }
+    if(traverse.perched){walkPerch(*this,w,d);return;}
     vec2 p(eye.x,eye.z);
     float height=eye.y-eyeHeight;
-    int n=std::max(1,int(ceilf(glm::length(d)/.069f)));
+    float stride=glm::length(d);
+    int n=std::max(1,int(ceilf(stride/.069f)));
+    // A sweep uses several short probes in a slow frame. Share the
+    // height budget across them, including the tangent after a contact.
+    // Otherwise the walker can take three steps down into a narrow
+    // trough before the camera sees the first one.
+    const float startHeight=height,maxRise=std::max(.224f,1.24f*stride);
     auto probe=[&](vec2 q,float& floor,vec2* contact=nullptr){
         floor=w.floorAt(q,height);
-        if(std::abs(floor-height)>.221f){
+        if(std::abs(floor-height)>.221f||(allowDrop&&std::abs(floor-startHeight)>maxRise)){
             // Approach a flight from a landing, not from the void beside it.
             auto run=w.stepAt(p,height);
             if(contact&&run)*contact=vec2(-run->forward.y,run->forward.x);
             return false;
+        }
+        if(floor>height+.00001f&&(std::abs(q.x)>18.f||std::abs(q.y)>46.f)){
+            vec2 slope{};
+            float dirt=w.terrainAt(q,&slope);
+            if(std::abs(floor-dirt)<.006f&&glm::dot(slope,slope)>sq(1.43f)&&
+               glm::dot(q-p,slope)>0&&!w.onSteps(q,floor)){
+                if(contact)*contact=-glm::normalize(slope);
+                return false;
+            }
         }
         return clearStep(w,q,floor,contact);
     };
@@ -207,7 +230,25 @@ void Camera::move(const World& w,vec3 input,float distance) {
         for(int slide=0;slide<3;slide++){
             vec2 normal{};
             float floor;
-            if(probe(p+step,floor,&normal)){p+=step;height=floor;break;}
+            if(probe(p+step,floor,&normal)){
+                if(allowDrop&&steepDrop(w,p,height,p+step,floor)){
+                    eye={p.x,height+eyeHeight,p.y};
+                    walkPerch(*this,w,vec3(step.x,0,step.y)*float(n-k));
+                    return;
+                }
+                p+=step;height=floor;break;
+            }
+            // Navigation previews intentionally avoid drops. A deliberate
+            // manual stride can pass a bare ledge, using the same swept
+            // collision and gravity as a step off a roof. Rails still stop it.
+            vec2 q=p+step;
+            bool quay=std::abs(q.x)<bank+.173f&&std::abs(q.y)<48.41f&&
+                      height<=lane+.008f&&std::abs(q.x)<std::abs(p.x);
+            if(allowDrop&&sceneInside(q)&&(quay||floor<height-.221f)){
+                eye={p.x,height+eyeHeight,p.y};
+                walkPerch(*this,w,vec3(step.x,0,step.y)*float(n-k));
+                return;
+            }
             // Reach the actual contact point before projecting the rest of
             // the step. Separate X/Z retries would produce a stair-step
             // trajectory and alternating foot targets on a diagonal wall.
@@ -239,7 +280,10 @@ void Camera::move(const World& w,vec3 input,float distance) {
     vec2 delta=p-vec2(eye.x,eye.z);
     // Approaching a fence almost head-on leaves a tiny tangential component.
     // Do not turn through 90 degrees or shuffle sideways because of it.
-    if(glm::dot(delta,delta)<sq(.048f*distance))return;
+    // At an inside corner a second tangent can point back along the
+    // first. Reject motion away from the requested direction so that
+    // the feet do not shuffle in and out of the same narrow seam.
+    if(glm::dot(delta,delta)<sq(.048f*distance)||glm::dot(delta,vec2(d.x,d.z))<=0.f)return;
     if(glm::dot(delta,delta)>1.e-10f)bodyYaw=glm::degrees(atan2f(delta.x,-delta.y));
     eye={p.x,height+eyeHeight,p.y};
 }
@@ -256,10 +300,23 @@ void Camera::cruise(float dt){
 }
 const char* Camera::location() const {
     if(boat.active())return "行舟";
+    if(traverse.spring)return eye.x< -35.32f?"栖云峰 · 石泉":"西山 · 溪涧";
+    if(traverse.inWater()&&inPond({eye.x,eye.z}))return "听风园 · 鱼池";
+    if(!fly&&!tour&&feet().y<=lane+.19f){
+        for(const auto& pier:piers){
+            float x=pier.side*eye.x;
+            if(x>=1.98f&&x<=4.92f&&std::abs(eye.z-pier.z)<1.21f)return pier.name;
+        }
+    }
+    if(traverse.inWater()){
+        for(float z:bridges)if(std::abs(eye.z-z)<bridgeWidth(z))
+            return z==0?"望月桥下":z>0?"听雨桥下":"风荷廊下";
+        return "枕河";
+    }
     if(tour)return "泛舟";
     if(!fly&&std::abs(eye.z)>50.f)return eye.z<0?"栖霞塔":"醉月阁";
+    if(eye.x< -33.5f)return "栖云峰";
     if(eye.y>10)return "云上枕河";
-    if(std::abs(eye.x)<bank&&atDock({eye.x,eye.z}))return "浣花埠";
     if(std::abs(eye.x)>8&&std::abs(eye.x)<12&&(std::abs(eye.z)<2||std::abs(eye.z-27)<2))return "月洞门";
     if(eye.x< -18.5f)return "西山";
     if(std::abs(eye.x)>12)return eye.x<0?"竹里巷":"听风园";
@@ -328,4 +385,3 @@ void Weather::tick(float dt){
     drift+=direction()*speed()*dt;
 }
 }
-

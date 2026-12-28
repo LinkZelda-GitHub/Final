@@ -1,4 +1,5 @@
 #include "controls.hpp"
+#include "traversal.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -22,7 +23,7 @@ bool walkingKeys(GLFWwindow* window){
 }
 }
 void Controls::reset(){
-    needOrigin=true;
+    needOrigin=true;awaitGrip=false;
     flySpeed=stalled=zoomLeft=0;
     repeating=0;repeatDelay=0;pendingPage=-1;
     stride.reset();
@@ -111,6 +112,8 @@ void Controls::syncCursor(GLFWwindow* win,App& a){
     bool mouse=holdingMouse(win);
     if(!mouse)blockMouse=false;
     if(menuCursor!=a.menu){
+        a.camera.traverse.autoUp=false;
+        awaitGrip=false;
         if(mouse)blockMouse=true;
         blockKeys=walkingKeys(win);
         blockLook=lookKeys(win);
@@ -162,6 +165,7 @@ void Controls::walk(GLFWwindow* win,App& a,const World& world,float dt){
     bool sprint=down(win,GLFW_KEY_LEFT_SHIFT)||down(win,GLFW_KEY_RIGHT_SHIFT)||
         (controller&&pad.rightTrigger>.26f);
     bool precise=ctrl(win)||(controller&&pad.leftTrigger>.26f);
+    if(cam.fly||cam.tour||cam.inspecting||cam.boat.active())awaitGrip=false;
     if(cam.boat.state!=Canoe::Moored){
         bool aboard=cam.boat.active();
         paddle(cam,world,precise?.45f*keys:keys,dt,sprint&&!precise);
@@ -182,7 +186,64 @@ void Controls::walk(GLFWwindow* win,App& a,const World& world,float dt){
         return;
     }
     flySpeed=0.f;
-    if(mouseWalk||a.cruiseWalk)keys={0,1};
+    bool gliding=cam.traverse.phase==Traverse::Glide;
+    if((mouseWalk&&!gliding)||a.cruiseWalk)keys={0,1};
+    // In pointer mode a press in the world becomes a floating stick.
+    // Its centre is where the press began. A HUD click, manual axis or
+    // right-drag cancels it, so neither a route nor a second action leaks.
+    bool dragging=!captured&&!manual&&left&&!blockKeys&&
+                  (a.pointing()||a.travel.dragLook)&&cam.traverse.controlling();
+    if(!dragging)a.drag={};
+    else{
+        if(clicked){
+            int width=0,height=0;
+            glfwGetWindowSize(win,&width,&height);
+            a.drag.origin={float(clickX),float(clickY)};
+            a.drag.radius=glm::clamp(float(std::min(width,height))*.093f,48.f,160.f);
+        }
+        if(a.drag.radius>0){
+            vec2 d=vec2(cursorX,cursorY)-a.drag.origin;
+            float radius=glm::length(d)/a.drag.radius;
+            float strength=glm::clamp((radius-.105f)/.895f,0.f,1.f);
+            a.drag.input=strength>0?glm::normalize(d)*strength:vec2(0);
+            keys=a.drag.input*vec2(1,-1);
+        }
+    }
+    TraverseInput action;
+    action.axis=keys;
+    action.leap=taps[GLFW_KEY_SPACE];
+    action.grip=taps[GLFW_KEY_Z]||(controller&&pad.pressed(GLFW_GAMEPAD_BUTTON_LEFT_THUMB));
+    // One hand can prepare the grip before running or jumping at a wall.
+    // The request is consumed once, so holding Z never drops a new grip
+    // or immediately reattaches after an intentional release.
+    bool held=down(win,GLFW_KEY_Z)||(controller&&pad.held(GLFW_GAMEPAD_BUTTON_LEFT_THUMB));
+    if(action.grip)awaitGrip=held&&!cam.traverse.climbing();
+    if(!held||cam.traverse.climbing())awaitGrip=false;
+    if(awaitGrip&&cam.traverse.nearby&&!action.leap)action.grip=true;
+    action.cruise=taps[GLFW_KEY_X]||(controller&&pad.pressed(GLFW_GAMEPAD_BUTTON_X));
+    action.sprint=sprint&&!precise;
+    action.precise=precise;
+    action.steerToView=mouseWalk;
+    if(action.grip||action.leap){a.stopWalking();stride.reset();}
+    TravelEvent event;
+    bool used=traverse(cam,world,a.options.air,action,dt,event);
+    if(cam.traverse.climbing()||event==TravelEvent::Tired)awaitGrip=false;
+    switch(event){
+        case TravelEvent::Miss:
+            if(!awaitGrip)a.notify("再靠近一些，面向墙壁或栏杆");
+            break;
+        case TravelEvent::Tired:
+            a.notify(cam.traverse.inWater()?"慢游或踩水恢复耐力":"耐力不足，在平地休息后再试");break;
+        case TravelEvent::Water:
+            if(a.travel.hints)a.notify(cam.traverse.swimming()?"进入深水，松开方向键踩水恢复耐力":"浅水可步行，靠近石岸可以攀上去");
+            break;
+        case TravelEvent::NoRoom:a.notify("空间不足，换个位置再试");break;
+        default:break;
+    }
+    if(used){
+        if(!cam.traverse.controlling())a.drag={};
+        a.stopWalking();stride.reset();return;
+    }
     bool route=a.route.active();
     if(route){
         vec2 step=a.route.direction(world,cam,dt);
@@ -195,7 +256,9 @@ void Controls::walk(GLFWwindow* win,App& a,const World& world,float dt){
         }
     }
     vec3 before=cam.eye;
-    stride.move(world,cam,keys,a.travel.walkSpeed,sprint,precise,dt,!route&&a.travel.assist);
+    stride.move(world,cam,keys,a.travel.walkSpeed,sprint,precise,dt,!route&&a.travel.assist,!route);
+    trackFoot(cam,world,before,dt);
+    if(cam.traverse.controlling()){a.stopWalking();stride.reset();}
     if(a.cruiseWalk){
         if(glm::distance(cam.eye,before)<dt*.055f)stalled+=dt;
         else stalled=0;
@@ -262,7 +325,7 @@ void Controls::look(GLFWwindow* win,App& a,float dt){
     }
 }
 void Controls::pick(GLFWwindow* win,App& a,const World& w,Renderer* renderer){
-    if(!a.pointing()||blockMouse)return;
+    if(!a.pointing()||blockMouse||a.camera.traverse.controlling())return;
     if(rightReleased&&!rightMoved){a.stopWalking();stride.reset();}
     if(!clicked||captured||rightPressed||!renderer)return;
     a.stopWalking();stride.reset();
@@ -277,7 +340,7 @@ void Controls::pick(GLFWwindow* win,App& a,const World& w,Renderer* renderer){
 }
 void Controls::interact(App& a,World& w){
     auto& cam=a.camera;
-    if(cam.fly||cam.tour||cam.inspecting)return;
+    if(cam.fly||cam.tour||cam.inspecting||cam.traverse.controlling())return;
     a.stopWalking();stride.reset();
     if(!cam.boat.active()&&w.nearbyDoor(cam.feet())>=0){
         if(!w.toggleDoor(cam.feet()))a.notify("请先离开门槛，再关门");
@@ -313,6 +376,8 @@ void Controls::shortcuts(GLFWwindow* win,App& a){
         case HudButtons::View: taps[GLFW_KEY_P]=true;break;
         case HudButtons::WalkMode: taps[GLFW_KEY_Q]=true;break;
         case HudButtons::Cruise: taps[GLFW_KEY_X]=true;break;
+        case HudButtons::Leap: taps[GLFW_KEY_SPACE]=true;break;
+        case HudButtons::Grip: taps[GLFW_KEY_Z]=true;break;
         case HudButtons::Stop: a.stopWalking();stride.reset();break;
         default:return;
     }
@@ -363,7 +428,7 @@ void Controls::menuInput(GLFWwindow* win,App& a,float dt){
 void Controls::update(GLFWwindow* win,App& a,World& w,float dt,Renderer* renderer){
     dt=glm::clamp(dt,0.f,.05f);
     pad.poll(focused,dt,readPad);
-    if(a.padConnected&&!pad.connected){a.cruiseWalk=false;stride.reset();}
+    if(a.padConnected&&!pad.connected){a.cruiseWalk=false;a.camera.traverse.autoUp=false;stride.reset();}
     a.padConnected=pad.connected;
     bool controller=pad.ready&&(a.travel.padEnabled||(a.menu&&menuPad));
     if(!pad.ready||!controller)a.padActive=false;
@@ -374,7 +439,8 @@ void Controls::update(GLFWwindow* win,App& a,World& w,float dt,Renderer* rendere
     if(!down(win,GLFW_KEY_Q)&&!down(win,GLFW_KEY_E))blockLift=false;
     if(!walkingKeys(win))blockKeys=false;
     if(!holdingMouse(win))blockMouse=false;
-    if(needOrigin){a.stopWalking();stride.reset();}
+    if(needOrigin||!focused||a.menu||!a.camera.traverse.controlling())a.drag={};
+    if(needOrigin){a.stopWalking();a.camera.traverse.autoUp=false;stride.reset();}
     a.panel.clear();
     if(!focused){
         reset();a.stopWalking();syncCursor(win,a);return;
@@ -401,10 +467,18 @@ void Controls::update(GLFWwindow* win,App& a,World& w,float dt,Renderer* rendere
     if(taps[GLFW_KEY_ESCAPE]||(!cam.fly&&press(GLFW_GAMEPAD_BUTTON_B))||(a.menu&&press(GLFW_GAMEPAD_BUTTON_B))){
         if(wasMenu||a.menu)a.menu=false;
         else if(cam.inspecting)cam.inspect();
+        else if(cam.traverse.controlling()){
+            if(press(GLFW_GAMEPAD_BUTTON_B)){
+                if(cam.traverse.inWater())cam.traverse.autoUp=false;
+                if(cam.traverse.phase==Traverse::Glide)taps[GLFW_KEY_SPACE]=true;
+                if(cam.traverse.phase==Traverse::Climb)taps[GLFW_KEY_Z]=true;
+            }else a.menu=true;
+        }
         else if(a.route.active()||a.cruiseWalk){a.stopWalking();stride.reset();}
         else if(taps[GLFW_KEY_ESCAPE])glfwSetWindowShouldClose(win,1);
     }
     if(a.menu||wasMenu){
+        a.drag={};
         // Don't leak a change of page, slider adjustment or close gesture
         // into the live camera, a door, the ship's rudder or the next frame.
         syncCursor(win,a);
@@ -415,7 +489,8 @@ void Controls::update(GLFWwindow* win,App& a,World& w,float dt,Renderer* rendere
     }
     if(taps[GLFW_KEY_M]||press(GLFW_GAMEPAD_BUTTON_BACK))a.minimap=!a.minimap;
     if(taps[GLFW_KEY_H])a.hud=!a.hud;
-    if(taps[GLFW_KEY_SPACE])a.clock.running=!a.clock.running;
+    if(taps[GLFW_KEY_K]||(taps[GLFW_KEY_SPACE]&&(cam.fly||cam.boat.active()||cam.inspecting)))
+        a.clock.running=!a.clock.running;
     if(taps[GLFW_KEY_C]){a.stopWalking();cam.toggleTour(w);}
     if(taps[GLFW_KEY_B]||press(GLFW_GAMEPAD_BUTTON_DPAD_RIGHT))a.options.air.choose(a.options.air.mode+1);
     if(taps[GLFW_KEY_F]||press(GLFW_GAMEPAD_BUTTON_DPAD_UP)){a.stopWalking();cam.toggleFlight(w);}
@@ -443,7 +518,8 @@ void Controls::update(GLFWwindow* win,App& a,World& w,float dt,Renderer* rendere
             a.stopWalking();stride.reset();
             a.notify(a.travel.clickWalk?"左键点地行走，右键拖动环视":"键鼠行走");
         }
-        if(taps[GLFW_KEY_X]||press(GLFW_GAMEPAD_BUTTON_X)){
+        if(!cam.traverse.controlling()&&!taps[GLFW_KEY_Z]&&!press(GLFW_GAMEPAD_BUTTON_LEFT_THUMB)&&
+           (taps[GLFW_KEY_X]||press(GLFW_GAMEPAD_BUTTON_X))){
             a.route.cancel();a.cruiseWalk=!a.cruiseWalk;stalled=0;
             if(!a.cruiseWalk)stride.reset();
         }
@@ -452,7 +528,11 @@ void Controls::update(GLFWwindow* win,App& a,World& w,float dt,Renderer* rendere
     look(win,a,dt);
     const auto& rect=a.actionRect;
     bool action=clicked&&!blockMouse&&!captured&&a.hud&&HudButtons::contains(rect,{clickX,clickY});
-    if(taps[GLFW_KEY_E]||press(GLFW_GAMEPAD_BUTTON_A)||action)interact(a,w);
+    bool contextual=cam.boat.active()||(!cam.traverse.controlling()&&
+        (w.nearbyDoor(cam.feet())>=0||nearBell(cam)||nearbyPier(cam)>=0));
+    bool accept=press(GLFW_GAMEPAD_BUTTON_A)&&!blockStick;
+    if(accept&&!contextual&&!cam.fly&&!cam.tour&&!cam.inspecting)taps[GLFW_KEY_SPACE]=true;
+    if(taps[GLFW_KEY_E]||(accept&&contextual)||action)interact(a,w);
     else pick(win,a,w,renderer);
     walk(win,a,w,dt);
     if(cam.tour)cam.cruise(dt);

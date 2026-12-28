@@ -30,7 +30,7 @@ public:
     // near-view offsets in traveler.vert. World-space contacts use metres.
     vec2 firstPersonFit() const;
     ~Traveler();
-    // A non-owning contact surface for raised decks and stair flights.
+    // A non-owning contact surface for decks, stairs, banks and riverbed.
     // Bind before reset(). A null world keeps the original terrain sampler.
     void setWorld(const World* world);
     // World-space air velocity in X/Z, shared with the vegetation and rain.
@@ -39,6 +39,11 @@ public:
     // In first person yaw is the viewing direction. Travel can then be
     // backwards or sideways relative to the torso, with the same foot locks.
     void update(vec3 feet,float yaw,float dt,bool firstPerson=false);
+    // Includes wall holds, glider, swimming and wading. Use this for
+    // water even when the character can stand on the riverbed.
+    void traversal(const Camera& camera,float dt);
+    // World-space cloth, spars and suspension lines. Empty when folded.
+    const Mesh& wing() const;
     // Seated pose and oar contacts in world metres.
     void row(vec3 seat,float yaw,vec3 gripL,vec3 gripR,float reach,float lean,float t,
              vec3 pier={},float weight=1.f,float shoreYaw=0.f);

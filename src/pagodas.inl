@@ -112,7 +112,7 @@ void approach(World& w,const Plan& plan){
             w.box(post+up(h),{.16f,.076f,.5f},brass,Gold);
         vec3 hook{door+k*.971f,5.887f,-1.335f};
         w.beam(hook,hook-dz(.459f),.036f,wood,Wood,true);
-        w.lantern(hook,.482f,true,PlumSpray);
+        land::hangingLamp(w,hook,.482f,true,PlumSpray);
     }
     w.box({door,5.81f,-1.882f},{1.72f,.532f,.385f},shadowRed,Wood);
     w.box({door,5.568f,-1.862f},{1.963f,.087f,.54f},vermilion,Lacquer);
@@ -131,6 +131,7 @@ void approach(World& w,const Plan& plan){
     w.stairs(a,b,1.76f,n,plan.entry(),Rock);
     float depth=back-z1;
     w.box({door,1.40f,back-.5f*depth},{1.748f,3.52f,depth},slate,Bricks);
+    w.barrier({door,1.40f,back-.5f*depth},{1.748f,3.52f,depth});
     w.box({door,3.14f,back-.5f*depth},{1.791f,.17f,depth},lightStone,Trim);
     for(float k:{-1.f,1.f}){
         vec3 s=dx(.88f*k);
@@ -202,7 +203,7 @@ void outerGallery(World& w,const Plan& plan,int i){
             }
             vec3 tip=p+up(topY-.067f)+vec3(s*.423f,0,v==z?-.423f:.423f);
             w.beam(p+up(topY-.281f),tip,.064f,wood,Wood,true);
-            w.lantern(tip,.831f,top&&s<0,plan.northward()?LotusMark:MoonMark);
+            land::hangingLamp(w,tip,.831f,top&&s<0,plan.northward()?LotusMark:MoonMark);
         }
         balustrade(w,{x*s,0,z},{x*s,0,x});
         vec3 low{x*s,topY-.074f,(x+z)*.5f};
@@ -321,8 +322,15 @@ void hall(World& w,const Plan& plan,int i){
     if(!top){
         // Carved transoms enclose the underside of the following flight
         // but stop above even the first raised step and a tall headpiece.
-        w.box({0,2.532f,edge},{2*bay+.19f,.111f,.192f},cinnabar,Lacquer);
-        for(float k:{-1.f,1.f})window(w,{.5f*k*bay,2.927f,edge},bay-.178f,.568f);
+        vec3 beam{0,2.532f,edge},size{2*bay+.19f,.111f,.192f};
+        w.box(beam,size,cinnabar,Lacquer);
+        w.faceBarrier(beam,size);
+        // Only these transoms stand clear of the timber screen walls.
+        for(float k:{-1.f,1.f}){
+            vec3 centre{.5f*k*bay,2.927f,edge};
+            window(w,centre,bay-.178f,.568f);
+            w.faceBarrier(centre,{bay-.063f,.682f,.11f});
+        }
     }
     if(!i){
         // A lit paper screen closes the dead space beneath the *return*
@@ -337,8 +345,11 @@ void hall(World& w,const Plan& plan,int i){
         // above the half landing would take away the visitor's headroom.
         balustrade(w,{-bay,0,edge},{0,0,edge});
         // Tie the top of the stair hall into the roof frame.
-        for(float z:{-well,edge})
-            w.box({0,2.806f,z},{2*bay+.38f,.203f,.195f},cinnabar,Lacquer);
+        for(float z:{-well,edge}){
+            vec3 tie{0,2.806f,z},size{2*bay+.38f,.203f,.195f};
+            w.box(tie,size,cinnabar,Lacquer);
+            w.faceBarrier(tie,size);
+        }
         return;
     }
     const char* label=plan.name(i+1);
@@ -374,11 +385,10 @@ void eaves(World& w,const Plan& p,int i){
         w.roof({0,3.084f,center},width+1.14f,depth+1.14f,2.299f,width+1.027f,.876f);
         vec3 peak{0,5.482f,center};
         w.beam(peak,peak+up(2.85f),.073f,brass,Gold);
-        for(int k=0;k<6;k++){
-            float radius=.494f-.057f*k;
-            w.oval(peak+up(.198f+k*.318f),{radius,.153f,radius},brass,Gold);
-        }
-        w.oval(peak+up(2.574f),{.186f,.349f,.186f},warm,Gold);
+        w.faceBarrier(peak+up(1.425f),{.146f,2.85f,.146f});
+        for(int k=0;k<6;k++)
+            land::finial(w,peak+up(.198f+k*.318f),.494f-.057f*k,.153f,brass);
+        land::finial(w,peak+up(2.574f),.186f,.349f,warm);
         return;
     }
     auto corner=[](int j,float width,float rear,float reach){
@@ -404,16 +414,16 @@ void eaves(World& w,const Plan& p,int i){
                 w.panel(point(k,j),point(k+1,j),point(k+1,j+1),point(k,j+1),
                         darkTile,Tile,uv,uv*vec2(k,j));
             }
-            w.beam(point(0,j),point(0,j+1),.079f,darkTile*1.12f,Trim,true);
+            w.roofBeam(point(0,j),point(0,j+1),.079f,darkTile*1.12f);
         }
         for(int k=0;k<cuts;k++){
             vec3 a=point(k,0),b=point(k+1,0);
             w.panel(a-up(.169f),b-up(.169f),b,a,shadowRed,Wood);
             w.beam(a-up(.153f),b-up(.153f),.024f,ochre,Wood,true);
-            w.beam(a,b,.051f,darkTile*1.19f,Trim,true);
+            w.roofBeam(a,b,.051f,darkTile*1.19f);
         }
         vec3 tip=point(0,0),outward=glm::sign(vec3(tip.x,0,tip.z));
-        w.beam(tip,tip+outward*.174f+up(.235f),.083f,darkTile,Trim,true);
+        w.roofBeam(tip,tip+outward*.174f+up(.235f),.083f,darkTile);
         w.oval(tip+outward*.17f+up(.26f),{.072f,.107f,.072f},brass,Gold);
     }
 }
@@ -507,6 +517,8 @@ void build(World& w,bool theatre){
     float depth=width+rear,mid=(width-rear)*.5f;
     w.box({0,-plan.base*.5f-.26f,mid},{2*width-.146f,plan.base+.20f,depth-.116f},slate,Bricks);
     w.box({0,-.279f,mid},{2*width+.093f,.225f,depth+.095f},lightStone,Rock);
+    w.barrier({0,-plan.base*.5f-.26f,mid},{2*width-.146f,plan.base+.20f,depth-.116f});
+    w.barrier({0,-.279f,mid},{2*width+.093f,.225f,depth+.095f});
     for(int i=0;i<plan.levels;i++){
         Frame tier(w,up(rise*i));
         outerGallery(w,plan,i);

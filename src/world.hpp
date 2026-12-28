@@ -7,6 +7,7 @@
 #include <string>
 #include <cstdint>
 #include <map>
+#include <optional>
 
 namespace zh {
 using glm::vec2;
@@ -15,6 +16,13 @@ using glm::vec4;
 using glm::mat4;
 constexpr float PI = 3.14159265f;
 constexpr float bank = 3.65f, lane = 1.0f;
+// Walk, fall and glide share the same limits. The rendered slopes continue
+// beyond the edge, including on the far side of both pagodas.
+inline constexpr vec2 sceneMin{-58.f,-65.f},sceneMax{30.f,65.f};
+inline vec2 sceneClamp(vec2 p){return glm::clamp(p,sceneMin,sceneMax);}
+inline bool sceneInside(vec2 p){
+    return p.x>=sceneMin.x&&p.x<=sceneMax.x&&p.y>=sceneMin.y&&p.y<=sceneMax.y;
+}
 constexpr std::array<float,3> bridges{-28,0,27};
 constexpr float reach = 5.5f;
 constexpr std::array<float,4> docks{-39.f,-16.f,9.8f,32.f};
@@ -67,6 +75,7 @@ struct Block {
 struct Obstacle {
     vec2 center, half;
     float c,s;
+    float height=2.48f; // Visible height for a legacy street obstacle.
     bool contains(vec2 p,float padding) const;
 };
 // Heights and distances are metres. All registered geometry is in world
@@ -75,10 +84,22 @@ struct Deck {
     Obstacle area;
     float height;
     const char* label;
+    bool passBelow=false;
 };
 struct Barrier {
     Obstacle area;
     float bottom,top;
+};
+// Barycentric height from a triangle of the roof or terrain mesh.
+struct RoofFacet {
+    vec2 a,u,v;
+    vec3 y;
+    float inverse;
+    float at(vec2 p,float tolerance=.00004f) const;
+};
+struct StairBlock {
+    Obstacle area;
+    float bottom,top,level; // Physical faces and the smooth standing height.
 };
 struct StairRun {
     vec3 lower;
@@ -86,6 +107,7 @@ struct StairRun {
     float width,run,rise;  // Full width, tread depth, height of one riser.
     int count;
     const char* label;
+    enum Construction { Dock, Solid, Timber } build=Dock;
     vec2 local(vec2 p) const;
     float height(float along,bool smooth) const;
 };
@@ -127,12 +149,12 @@ template<class T> struct Neighbors {
     Iterator end() const {return {*this,indices?indices->size():all.size()};}
 };
 struct WalkGrid {
-    static constexpr int columns=20,rows=48;
+    static constexpr int columns=42,rows=48;
     static int col(float x){return glm::clamp(int(floorf(x/3))+columns/2,0,columns-1);}
     static int row(float z){return glm::clamp(int(floorf(z/3))+rows/2,0,rows-1);}
-    struct Cell {std::vector<unsigned> walls,barriers,decks,steps;};
+    struct Cell {std::vector<unsigned> walls,barriers,decks,steps,faces,tiles,terrain,springs;};
     std::vector<Cell> cells;
-    size_t nWalls=0,nBarriers=0,nDecks=0,nSteps=0;
+    size_t nWalls=0,nBarriers=0,nDecks=0,nSteps=0,nFaces=0,nTiles=0,nTerrain=0,nSprings=0;
     const Cell& at(vec2 p) const {return cells[row(p.y)*columns+col(p.x)];}
 };
 
@@ -143,7 +165,9 @@ struct World {
     std::vector<Light> lights;
     std::vector<Obstacle> hulls;
     std::vector<Deck> decks,shelters;
-    std::vector<Barrier> barriers;
+    std::vector<Barrier> barriers,faces;
+    std::vector<RoofFacet> tiles;
+    std::vector<RoofFacet> terrain,springs;
     std::vector<StairRun> steps;
     std::vector<Door> doors;
     WalkGrid grid;
@@ -154,6 +178,18 @@ struct World {
     Neighbors<Barrier> nearBarriers(vec2 p) const {
         return {barriers,!grid.cells.empty()&&grid.nBarriers==barriers.size()?&grid.at(p).barriers:nullptr};
     }
+    Neighbors<Barrier> nearFaces(vec2 p) const {
+        return {faces,!grid.cells.empty()&&grid.nFaces==faces.size()?&grid.at(p).faces:nullptr};
+    }
+    Neighbors<RoofFacet> nearTiles(vec2 p) const {
+        return {tiles,!grid.cells.empty()&&grid.nTiles==tiles.size()?&grid.at(p).tiles:nullptr};
+    }
+    // Point query only. Slopes are dy/dx and dy/dz in world space.
+    Neighbors<RoofFacet> nearTerrain(vec2 p) const {
+        return {terrain,!grid.cells.empty()&&grid.nTerrain==terrain.size()?&grid.at(p).terrain:nullptr};
+    }
+    float terrainAt(vec2 p,vec2* incline=nullptr) const;
+    float springAt(vec2 p) const;
     Neighbors<StairRun> nearSteps(vec2 p) const {
         return {steps,!grid.cells.empty()&&grid.nSteps==steps.size()?&grid.at(p).steps:nullptr};
     }
@@ -172,8 +208,13 @@ struct World {
     void oval(vec3 center,vec3 radii,vec3 col,Surface surf=Solid,float angle=0,Shape shape=Ball);
     void beam(vec3 a,vec3 b,float r,vec3 col,Surface mat=Wood,bool square=false);
     void branch(vec3 a,vec3 b,float ra,float rb,vec3 col,Surface mat=Bark,int sides=7);
-    void panel(vec3 a,vec3 b,vec3 c,vec3 d,vec3 col,Surface mat,vec2 uv={1,1},vec2 offset={0,0});
-    void wall(vec3 p,float x,float z,float angle=0);
+    // Register the exposed portion of a roof in world coordinates.
+    void roofQuad(vec3 a,vec3 b,vec3 c,vec3 d);
+    void roofBeam(vec3 a,vec3 b,float r,vec3 colour,Surface material=Trim);
+    void panel(vec3 a,vec3 b,vec3 c,vec3 d,vec3 col,Surface mat,vec2 uv={1,1},vec2 offset={0,0},
+               bool support=true);
+    void wall(vec3 p,float x,float z,float angle=0,float height=2.48f);
+    void faceBarrier(vec3 center,vec3 size);
     void light(vec3 p,float size);
     void lantern(vec3 hook,float s=1,bool yellow=false,int print=FortuneMark);
     void sign(vec3 p,vec2 size,int id,vec3 col,float angle=0);
@@ -198,7 +239,7 @@ struct World {
     void makeShapes();
     void build(const std::string& model = {});
     void modelAt(const std::string& file,vec3 base,float height,float angle);
-    void deck(vec3 surfaceCenter,float width,float depth,const char* label);
+    void deck(vec3 surfaceCenter,float width,float depth,const char* label,bool passBelow=false);
     void barrier(vec3 center,vec3 size);
     void shelter(vec3 ceiling,float width,float depth);
     void stairs(vec3 lower,vec3 upper,float width,int count,const char* label,Surface finish=Wood);
@@ -207,9 +248,12 @@ struct World {
     int nearbyDoor(vec3 feet) const;
     bool toggleDoor(vec3 feet);
     void tickDoors(float dt,vec3 feet);
+    std::optional<StairBlock> stairBlock(vec2 p,float foot,float height,float radius=0,float curb=.05f) const;
     const StairRun* stepAt(vec2 p,float referenceY) const;
     bool onSteps(vec2 p,float y) const {return stepAt(p,y)!=nullptr;}
-    float footing(vec2 p,float referenceY) const;
+    // Only planted boots use supports such as narrow rails or beams.
+    // Picking a destination must find the physical tread on the route.
+    float footing(vec2 p,float referenceY,bool perched=false) const;
     float floorAt(vec2 p,float referenceY) const;
     const char* place(vec3 feet) const;
     bool walkable(vec2 p) const;
@@ -240,6 +284,7 @@ constexpr int startView=1;
 constexpr float travelerScale=.88f;
 constexpr float eyeHeight=1.82f*travelerScale;
 constexpr float walkHeight=1.97f*travelerScale;
+constexpr float soleMargin=.007f; // Allow a resting sole to straddle a narrow rim.
 constexpr float shoulderRadius=.248f*travelerScale, shinRadius=.205f*travelerScale;
 constexpr float defaultFov=74.f, minFov=55.f, maxFov=82.f;
 constexpr float followDefault=3.10f,followMin=1.8f,followMax=5.2f;
@@ -266,6 +311,39 @@ struct Canoe {
     }
     vec2 forward() const {return {sinf(glm::radians(yaw)),-cosf(glm::radians(yaw))};}
 };
+// World-space locomotion shared by navigation, the follow rig, the outfit
+// and the HUD. The camera eye remains the authoritative player anchor.
+struct Traverse {
+    enum Phase { Walk, Climb, Mantle, Air, Glide, Swim };
+    Phase phase=Walk;
+    float stamina=1,age=0,cycle=0,progress=0,wing=0,bank=0,impact=0;
+    float ledge=0,reach=0,altitude=0,glideMeters=0;
+    // Heights measured from the soles. Keep the camera anchor independent
+    // of breathing, stroke motion and the displacement of individual waves.
+    float immersion=0,swimBlend=0,waterLevel=0,waterDepth=0,stroke=0;
+    // Springs flow directly over sloping rock. Keep the walking
+    // controller and all of its ledge checks while wading there.
+    bool spring=false;
+    bool swimming() const {return phase==Swim;}
+    bool wading() const {return phase==Walk&&immersion>.001f;}
+    bool inWater() const {return swimming()||wading();}
+    vec3 velocity{},normal{},grip{};
+    bool nearby=false,exhausted=false,perched=false;
+    bool active() const {return phase!=Walk;}
+    bool controlling() const {return active()||(wading()&&!spring);}
+    bool landedGlide() const {return !active()&&!wading()&&glideMeters>=2.f;}
+    bool flying() const {return phase==Air||phase==Glide;}
+    bool climbing() const {return phase==Climb||phase==Mantle;}
+    vec3 start{},end{};
+    // A splash is anchored to the impact point even if the swimmer turns.
+    vec3 splash{};
+    float spray=0,burst=0;
+    bool autoUp=false,autoView=false,manualView=false;
+    int surface=-1;
+    float cooldown=0,rest=0,delay=0,turnRate=0,reroute=0;
+    float timer=0,launch=0;
+    vec2 takeoff{};
+};
 struct Camera {
     // The walking eye always belongs to the player. The render camera is derived
     // from this anchor, never used for collision, navigation or map coordinates.
@@ -277,16 +355,17 @@ struct Camera {
     float inspectYaw=0,inspectPitch=0,inspectDistance=portraitDefault;
     bool fly=false,tour=false;
     Canoe boat;
+    Traverse traverse;
     unsigned relocation=0; // Explicit cuts can return to a spot only a single step away.
     vec3 forward() const;
     vec3 feet()const{return eye-up(eyeHeight);}
-    bool following()const{return (thirdPerson||inspecting)&&!fly&&!tour;}
+    bool following()const{return (thirdPerson||inspecting||traverse.autoView)&&!fly&&!tour;}
     void inspect();
     void perspective(const World& w,bool third);
     void jump(int i);
     void toggleTour(const World& world);
     void toggleFlight(const World& world);
-    void move(const World& world,vec3 input,float distance);
+    void move(const World& world,vec3 input,float distance,bool allowDrop=false);
     void cruise(float dt);
     const char* location() const;
 };

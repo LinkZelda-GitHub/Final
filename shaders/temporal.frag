@@ -89,11 +89,22 @@ void main(){
     float disagreement=abs(history.x-bounded.x);
     float trust=valid*(1.-.91*smoothstep(.025,.205,disagreement));
     float limit=mix(.944,.725,smoothstep(.0,.73,speed))-.269*moving;
-    // Reject occlusions more readily on independently animated thin edges.
-    if(character)limit=min(limit,.891);
-    // The river and the crowns have no surface velocity in this pass.
-    if(material>.01&&material<.21)limit*=.61;
-    if(material>.21&&material<.37)limit*=.86;
+    // With a stationary lens, a subpixel ridge or a wire can vanish from
+    // the current neighbourhood for one phase of the eight samples. Ease
+    // the clamp only for small differences. A moving edge still rejects
+    // history, and the reprojected character keeps its shorter exposure.
+    bool river=material>.01&&material<.21;
+    bool crown=material>.21&&material<.37;
+    if(fixedCamera&&!character){
+        float react=smoothstep(.006,.126,length(history-bounded));
+        bounded=mix(history,bounded,.105+.895*react);
+        limit=river?.846:crown?.916:.977;
+    }else{
+        if(character)limit=min(limit,.891);
+        // Animated water and leaves have no independent velocity buffer.
+        if(river)limit*=.67;
+        if(crown)limit*=.86;
+    }
     limit*=1.-.19*rain;
     float blend=min(retained,limit)*trust;
     filtered.rgb=clamp(toRGB(mix(current,bounded,blend)),0.,1.);

@@ -1,6 +1,7 @@
 #pragma once
 #include "pagoda_layout.hpp"
 #include "ridge_layout.hpp"
+#include "peak.hpp"
 #include <algorithm>
 
 namespace zh {
@@ -23,6 +24,15 @@ inline const std::array<Landmark,8> highlights{{
     {{15.19f,lane,-2.76f},"听风园","沿望月桥向东，穿过月洞门看鱼",2.38f},
     {{0,0,0},"桥下泛舟","在石阶处按 E 乘船，划过望月桥",2.72f,true}
 }};
+// The two trailhead pins live on the same map but don't change the
+// walking and boating journal when the player uses a practice shortcut.
+inline constexpr std::array<Landmark,2> peakMarks{{
+    {peak::approach,"栖云峰麓","从观澜亭向西到岩壁，抓住后向上攀爬。",1.6f},
+    {peak::summit,"栖云峰","逐段攀登，在岩台恢复耐力。到顶后面朝河道起跳。",2.4f}
+}};
+inline const Landmark& mapSite(size_t i){
+    return i<highlights.size()?highlights[i]:peakMarks[i-highlights.size()];
+}
 struct FieldGuide {
     std::array<bool,highlights.size()> seen{};
     struct Pin {
@@ -32,8 +42,13 @@ struct FieldGuide {
     } pin;
     int newest=-1;
     float discoveredAt=-10.f;
+    float lastGlide=0,bestGlide=0;
     void visit(const Camera& c,float time=-10.f){
-        if(c.tour||c.fly||c.inspecting)return;
+        if(c.tour||c.fly||c.inspecting||c.traverse.controlling())return;
+        if(!c.boat.active()&&c.traverse.landedGlide()){
+            lastGlide=c.traverse.glideMeters;
+            bestGlide=std::max(bestGlide,lastGlide);
+        }
         for(size_t i=0;i<highlights.size();++i){
             auto& mark=highlights[i];
             if(seen[i]||mark.water!=c.boat.active())continue;

@@ -1,7 +1,10 @@
 #include "camera_rig.hpp"
+#include "canoe.hpp"
 #include "showcase.hpp"
 #include "movement.hpp"
 #include "reflection_bounds.hpp"
+#include "river_trip.hpp"
+#include "terrain.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -84,12 +87,21 @@ void blocked(){
     for(int i=0;i<90;i++){
         auto next=sample();
         require(next.arm>=old&&next.arm-old<.24f,"camera popped out after wall");
+        auto repeated=rig.evaluate(c,opt,t,16.f/9);
+        require(glm::distance(next.view.eye,repeated.view.eye)<.00002f&&near(next.arm,repeated.arm),
+                "two samples at one timestamp advanced the boom");
         old=next.arm;
     }
     require(near(old,c.followDistance),"camera remains against wall");
     c.yaw=0;
     require(near(sample().arm,held.arm),"rotated through wall");
-    for(int i=0;i<15;i++){c.eye.z+=.095f;sample();}
+    float opacity=held.actorOpacity;
+    for(int i=0;i<15;i++){
+        c.eye.z+=.095f;
+        auto frame=sample();
+        require(std::abs(opacity-frame.actorOpacity)<.53f,"actor popped out at the wall");
+        opacity=frame.actorOpacity;
+    }
     auto tight=sample();
     require(tight.actorOpacity<.001f&&tight.view.eye.y>c.eye.y-.08f,"camera inside face");
     require(tight.view.eye.z<1.68f,"close camera crossed wall");
@@ -102,9 +114,449 @@ void blocked(){
     c.eye=up(lane+eyeHeight);
     require(tightRig.evaluate(c,opt,0,1.6f).view.eye.z<1.68f,"triangle collision");
 }
+// Real obstructions which used to feed the clipped shoulder lift back
+// into the next frame: a deep window sill, a stair beam and a lintel.
+void still(const World& w,CameraRig& rig){
+    struct Spot{vec3 foot;float yaw,pitch;};
+    constexpr Spot spots[]={
+        {{12.0442f,1,-37.7862f},123.873f,16.9878f},
+        {{-10.361f,2.22049f,23.2184f},31.287f,-18.2901f},
+        {{11.8074f,1,9.68809f},102.34f,-20.476f}};
+    float worst=0;
+    int count=0;
+    for(auto& p:spots)for(int rate:{20,60,144})for(float aspect:{4.f/3,16.f/9,2.388f}){
+        Camera c;
+        Options opt;
+        c.eye=p.foot+up(eyeHeight);
+        c.yaw=p.yaw;c.pitch=p.pitch;
+        rig.evaluate(c,opt,0,aspect);
+        c.perspective(w,true);
+        auto prev=rig.evaluate(c,opt,1.f/rate,aspect);
+        require(prev.cut&&!prev.relocated,"unexpected cut type at sill");
+        for(int i=2;i<=rate*3;i++){
+            auto frame=rig.evaluate(c,opt,float(i)/rate,aspect);
+            if(i>2*rate){
+                worst=std::max(worst,glm::distance(prev.view.eye,frame.view.eye));
+                require(near(prev.actorOpacity,frame.actorOpacity)&&near(prev.view.fov,frame.view.fov),
+                        "stationary shoulder changed opacity or field of view");
+                ++count;
+            }
+            prev=frame;
+        }
+        c.perspective(w,false);
+        auto eye=rig.evaluate(c,opt,3.f+1.f/rate,aspect);
+        require(eye.cut&&eye.view.eye==c.eye,"sill moved first-person camera");
+    }
+    std::cout<<count<<" frames at rest, maximum jitter "<<worst<<" m\n";
+    require(worst<.00002f,"camera oscillated at a fixed angle");
+    // Alternate between adjacent sub-degree look samples, as a stick can
+    // do at rest. Keep the view responsive without pumping the camera arm.
+    for(auto& p:std::array<Spot,3>{{
+        {{11.4188f,1,28.1392f},31.5036f,.130791f},
+        {{-10.0917f,1.158f,-34.0799f},154.584f,17.7433f},
+        {{-8.03577f,1.158f,-33.1446f},76.5635f,-5.84957f}}}){
+        Camera c;
+        c.thirdPerson=true;
+        c.eye=p.foot+up(eyeHeight);
+        Options opt;
+        opt.style=2;
+        Lens prev;
+        for(int i=0;i<180;i++){
+            float s=i&1?1.f:-1.f;
+            c.yaw=p.yaw+s*.045f;c.pitch=p.pitch+s*.021f;
+            auto frame=rig.evaluate(c,opt,i/60.f,1.78f);
+            auto repeated=rig.evaluate(c,opt,i/60.f,1.78f);
+            require(near(frame.view.yaw,c.yaw),"orbit filtered the look control");
+            require(glm::distance(frame.view.eye,repeated.view.eye)<.00002f,
+                    "repeated orbit sample shifted the eye");
+            if(i>90)require(glm::distance(frame.view.eye,prev.view.eye)<.005f,
+                            "small look reversal pumped the boom");
+            prev=frame;
+        }
+    }
+    // At shallow approaches to narrow door frames, the protective
+    // margin can touch the trim before the near plane itself does.
+    for(auto& p:std::array<Spot,4>{{
+        {{7.98283f,1,-18.0114f},76.28f,3.50136f},
+        {{12.9548f,1.158f,-21.6399f},331.302f,-11.4867f},
+        {{-12.9838f,1.11853f,-41.3784f},126.06f,-14.6385f},
+        {{-8.04653f,1,37.2024f},-44.216f,20.24f}}}){
+        Camera c;
+        c.thirdPerson=true;
+        c.eye=p.foot+up(eyeHeight);
+        c.yaw=c.bodyYaw=p.yaw;c.pitch=p.pitch;
+        Options opt;
+        auto prev=rig.evaluate(c,opt,0,16.f/9).view.eye;
+        for(int i=1;i<=125;i++){
+            c.move(w,{0,0,1},.044f);
+            auto eye=rig.evaluate(c,opt,i/60.f,16.f/9).view.eye;
+            require(glm::distance(eye,prev)<.2f,"lens jumped at a door frame");
+            prev=eye;
+        }
+    }
+}
+
+void watchRiver(const World& w,CameraRig& rig){
+    Options opt;
+    float maxArm=0,maxRelative=0,lowest=10;
+    int count=0;
+    for(float aspect:{4.f/3,16.f/9,2.388f}){
+        Camera c;
+        RiverReel reel;
+        vec3 last{};
+        Lens prev;
+        int eyes=0,swim=0,ford=0;
+        for(int i=0;i<riverSeconds*60;i++){
+            float t=float(i)/60;
+            reel.seek(c,w,opt.air,t);
+            auto shot=rig.evaluate(c,opt,t,aspect);
+            require(shot.arm>=0&&std::isfinite(glm::length(shot.view.eye)),"invalid lens at waterline");
+            if(c.traverse.swimming()){
+                if(!c.following()){
+                    ++eyes;
+                    require(shot.view.eye==c.eye,"first-person swimming changed the navigation eye");
+                }else{
+                    ++swim;
+                    require(shot.arm>.74f,"water entry collapsed the boom");
+                }
+            }
+            if(c.traverse.wading())++ford;
+            lowest=std::min(lowest,shot.view.eye.y);
+            if(!shot.cut){
+                float step=glm::distance(shot.view.eye-c.eye,prev.view.eye-last);
+                maxRelative=std::max(maxRelative,step);
+                maxArm=std::max(maxArm,std::abs(shot.arm-prev.arm));
+                require(std::abs(shot.view.pitch-prev.view.pitch)<2.7f,"pitch popped at waterline");
+                ++count;
+            }
+            prev=shot;last=c.eye;
+        }
+        require(eyes>100&&swim>600&&ford>12,"river take missed a locomotion phase");
+    }
+    std::cout<<count<<" continuous river frames, max boom step "<<maxArm
+             <<" m, relative motion "<<maxRelative<<" m, minimum eye height "<<lowest<<" m\n";
+    require(lowest>.265f&&maxArm<.16f&&maxRelative<.19f,"camera snapped or submerged on river take");
+
+    // Follow both directions under all three bridges, looking up and
+    // down. Test the real rendered lens position against each soffit.
+    for(float side:{-1.f,1.f})for(float pitch:{-32.f,28.f})for(int rate:{30,120}){
+        Camera c;
+        c.thirdPerson=true;c.pitch=pitch;c.yaw=side>0?180.f:0.f;
+        c.traverse.phase=Traverse::Swim;
+        c.traverse.immersion=floatDepth;
+        vec3 prev{};
+        for(int i=0;i<=rate*26;i++){
+            float t=float(i)/rate;
+            c.eye={0,eyeHeight-floatDepth,side*(t-13.f)*2.8f};
+            auto shot=rig.evaluate(c,opt,t,16.f/9);
+            auto p=shot.view.eye;
+            require(p.y>.28f&&p.y+.068f<underpass({p.x,p.z}),"swimming camera crossed bridge or water");
+            require(shot.arm>2.3f,"boom pulled through swimmer at a low bridge");
+            if(i)require(glm::distance(p,prev)*rate<7.4f,"boom snapped under a bridge");
+            prev=p;
+        }
+    }
+    // Skim alongside the hull with a low camera at all seven landings.
+    // Follow the exposed shelf even where it rises above swimming depth.
+    int skim=0;
+    for(auto pier:piers)for(float sign:{-1.f,1.f}){
+        Camera c;
+        c.thirdPerson=true;c.pitch=28;c.yaw=(sign>0?180.f:0)+pier.side*sign*19.f;
+        c.boat.center=pier.berth();
+        c.traverse.phase=Traverse::Swim;
+        c.traverse.immersion=floatDepth;
+        vec3 prev{};
+        for(int i=0;i<=240;i++){
+            vec2 pos{pier.side*1.11f,pier.z+sign*(i-120)*.047f};
+            if(!waterClear(w,c.boat,pos,.185f)){++c.relocation;continue;}
+            float d=std::min(floatDepth,-waterBed(pos));
+            c.eye={pos.x,eyeHeight-d,pos.y};
+            c.traverse.immersion=d;c.traverse.phase=d>=swimStart?Traverse::Swim:Traverse::Walk;
+            auto shot=rig.evaluate(c,opt,i/60.f,16.f/9);
+            auto p=shot.view.eye;
+            require(p.y>canoeTop(c.boat,{p.x,p.z},.074f)+.074f,"swimmer lens entered a moored hull");
+            if(!shot.cut){
+                ++skim;
+                require(glm::distance(p,prev)<.14f,"lens snapped on a shallow shelf by a skiff");
+            }
+            prev=p;
+        }
+    }
+    require(skim>3000,"insufficient camera coverage beside the moored skiff");
+}
+void stepHeight(){
+    World w;
+    CameraRig rig(w);
+    Options opt;
+    int moving=0;
+    float peak=0;
+    for(bool third:{false,true})for(float rise:{.22f,-.22f})for(int hz:{20,60,144}){
+        Camera c;
+        c.thirdPerson=third;
+        c.eye={0,lane+eyeHeight,0};
+        float dt=1.f/hz;
+        auto prev=rig.evaluate(c,opt,0,16.f/9);
+        float y=prev.view.eye.y;
+        c.eye.y+=rise;
+        float anchor=c.eye.y;
+        for(int k=1;k<=hz/2;k++){
+            c.eye.z-=2.15f*dt;
+            auto frame=rig.evaluate(c,opt,dt*k,16.f/9);
+            float d=frame.view.eye.y-prev.view.eye.y;
+            require(d*rise>=-.00001f&&std::abs(d)<3.67f*dt,"step snapped the lens");
+            require(c.eye.y==anchor&&frame.view.eye.x==prev.view.eye.x,"step changed navigation");
+            peak=std::max(peak,std::abs(d));
+            prev=frame;
+            ++moving;
+        }
+        require(near(prev.view.eye.y,y+rise),"step delay did not settle");
+        c.eye.y-=rise;
+        auto reverse=rig.evaluate(c,opt,.5f+dt,16.f/9);
+        require(std::abs(reverse.view.eye.y-y)>.03f,"missed opposite step");
+        c.perspective(w,!third);
+        auto cut=rig.evaluate(c,opt,.5f+dt*2,16.f/9);
+        require(cut.cut&&(!third||cut.view.eye==c.eye),"step leaked through a cut");
+    }
+    // The landing can pass under a beam. Do not carry the previous eye
+    // height through the timber, even when the entire drop is one frame.
+    World door;
+    door.box({0,lane+eyeHeight+.162f,0},{2,.11f,.18f},vec3(1),Wood);
+    CameraRig low(door);
+    Camera c;
+    c.eye={0,lane+eyeHeight+.2f,.32f};
+    low.evaluate(c,opt,0,1.78f);
+    c.eye={0,lane+eyeHeight,0};
+    auto frame=low.evaluate(c,opt,1.f/60,1.78f);
+    require(frame.view.eye.y<=c.eye.y+.04f,"step delay hit a beam");
+    std::cout<<moving<<" tread frames, largest vertical step "<<peak<<" m\n";
+}
+
+void passages(const World& w,CameraRig& rig){
+    // Walk past a lintel, cross the bridge facing its post, turn through
+    // an alley, then let go of the quay while looking down the river.
+    enum Exit { Street, Release, ClimbDown, ClimbOver };
+    struct Route {vec3 start;float yaw,direction,turn;Exit exit=Street;};
+    Options opt;
+    int count=0;
+    float peak=0;
+    auto advance=[&](Camera& c,WalkInput& stride,TraverseInput in,float dt){
+        if(in.grip)stride.reset();
+        vec3 before=c.eye;
+        TravelEvent event{};
+        if(traverse(c,w,opt.air,in,dt,event))stride.reset();
+        else{
+            stride.move(w,c,in.axis,2.15f,in.sprint,false,dt,true,true);
+            trackFoot(c,w,before,dt);
+            if(c.traverse.controlling())stride.reset();
+        }
+    };
+    for(int hz:{20,24,30,60,120,144})for(auto r:std::array<Route,6>{{
+        {{-4.024080f,3.36f,47.476223f},-90.f,0.f,-1.f},
+        {{3.128333f,1.392359f,-27.025524f},0.f,-90.f,1.f},
+        {{-13.334750f,1,18.595547f},90.f,180.f,-1.f},
+        {{-1.987450f,-floatDepth,-32.008286f},-53.2711f,-90.f,1.f,Release},
+        {{-1.987450f,-floatDepth,-32.008286f},-53.2711f,-90.f,1.f,ClimbDown},
+        {{-1.987450f,-floatDepth,-32.008286f},-53.2711f,-90.f,1.f,ClimbOver}}}){
+        Camera c;
+        WalkInput stride;
+        c.eye=r.start+up(eyeHeight);
+        c.yaw=r.yaw;c.bodyYaw=r.direction;c.pitch=-4.f;
+        c.thirdPerson=true;
+        bool wet=r.start.y<0;
+        if(wet){
+            c.traverse.phase=Traverse::Swim;
+            c.traverse.immersion=floatDepth;
+            c.traverse.waterDepth=-waterBed({r.start.x,r.start.z});
+        }
+        float dt=1.f/hz;
+        Lens last=rig.evaluate(c,opt,0,16.f/9);
+        bool grip=false,held=false,released=false,above=false;
+        for(int k=0;k<7*hz;k++){
+            float t=k*dt;
+            c.yaw=r.yaw+r.turn*(82.f*glm::smoothstep(1.13f,2.24f,t)-125.f*glm::smoothstep(3.13f,4.85f,t));
+            TraverseInput in;
+            float angle=glm::radians(r.direction-c.yaw+(t>(wet?4.2f:3.29f)?180.f:0.f));
+            if(t<=6)in.axis={sinf(angle),cosf(angle)};
+            in.sprint=true;
+            if(wet&&!grip&&c.traverse.inWater()&&c.traverse.nearby)in.grip=grip=true;
+            // A climber can brace against the lower quay and go all
+            // the way up the post. Exercise letting go early, climbing
+            // down and crossing the cap to drop into the street.
+            if(c.traverse.climbing()&&t<=4.2f){
+                in.axis={0,1};
+                if(r.exit==Release&&t>.93f){in.grip=true;in.axis={};}
+                if(r.exit==ClimbDown&&t>1.13f)in.axis={0,-1};
+            }
+            held|=c.traverse.climbing();
+            advance(c,stride,in,dt);
+            released|=held&&c.traverse.inWater();
+            above|=held&&c.feet().y>5.7f;
+            auto frame=rig.evaluate(c,opt,(k+1)*dt,16.f/9);
+            float speed=glm::distance(frame.view.eye,last.view.eye)*hz;
+            peak=std::max(peak,speed);
+            require(!frame.cut&&speed<12.f,"continuous camera jumped at a post or quay");
+            for(float blend:{.5f,1.f}){
+                vec3 p=glm::mix(last.view.eye,frame.view.eye,blend);
+                require(std::abs(p.x-2.64f)>.106f||std::abs(p.z+26.28f)>.106f||
+                        p.y<1.33f||p.y>4.94f,"lens passed through bridge post");
+            }
+            ++count;
+            last=frame;
+        }
+        if(r.exit==Release||r.exit==ClimbDown)require(released,"missed the drop from the quay");
+        if(r.exit==ClimbOver)require(above&&c.feet().y<1.3f,"missed the climb from the quay");
+    }
+    // The boom can pass through the vertical sheet of a waterfall,
+    // but looking back upstream should never put it inside a pool.
+    for(int hz:{20,60,144})for(float yaw:{90.f,-90.f,45.f}){
+        vec2 start{-33.18f,-17.97f};
+        Camera c;
+        c.eye={start.x,w.terrainAt(start)+eyeHeight,start.y};
+        c.yaw=yaw;c.pitch=-11;c.bodyYaw=90;c.thirdPerson=true;
+        WalkInput stride;
+        auto last=rig.evaluate(c,opt,0,16.f/9);
+        float dt=1.f/hz;
+        for(int i=0;i<12*hz;++i){
+            float angle=glm::radians(90.f-yaw+(i>5*hz?180.f:0.f));
+            TraverseInput in;in.axis={sinf(angle),cosf(angle)};
+            advance(c,stride,in,dt);
+            auto frame=rig.evaluate(c,opt,(i+1)*dt,16.f/9);
+            vec3 q=frame.view.eye;
+            float pool=w.springAt({q.x,q.z});
+            require(pool<0||q.y>=pool-.01f||q.y<=pool-swimStop,"lens inside upstream pool");
+            require(!frame.cut&&glm::distance(q,last.view.eye)*hz<10.5f,"lens jumped under timber bridge");
+            last=frame;
+            if(i==5*hz)require(c.eye.x> -27.2f,"did not reach lower pool");
+        }
+        require(c.eye.x< -33.17f,"did not return upstream");
+    }
+    // Climb behind two projecting flights of the pagoda stairs. The
+    // reverse side of each tread passes close to the shoulder.
+    Camera c;
+    c.eye={-5.017314f,14.128972f+eyeHeight,-58.859730f};
+    c.thirdPerson=true;c.pitch=-4;c.yaw=c.bodyYaw=197.54686f;
+    WalkInput stride;
+    constexpr float dt=1.f/60;
+    auto prev=rig.evaluate(c,opt,0,16.f/9);
+    bool gripping=false;
+    float maxMove=0;
+    int ticks=0;
+    for(int k=0;k<300;k++){
+        TraverseInput in;
+        in.axis={0,1};
+        if(!gripping&&c.traverse.nearby&&k>5)gripping=in.grip=true;
+        advance(c,stride,in,dt);
+        if(c.traverse.climbing())++ticks;
+        auto frame=rig.evaluate(c,opt,(k+1)*dt,16.f/9);
+        maxMove=std::max(maxMove,glm::distance(frame.view.eye,prev.view.eye));
+        prev=frame;
+    }
+    std::cout<<count<<" passage frames, peak "<<peak<<" m/s, "<<ticks<<" tower climbing frames, max step "
+             <<maxMove<<" m\n";
+    require(ticks>200&&maxMove<.155f,"lens snapped under a pagoda stair");
+}
+
+void facets(){
+    // The unused corner of a slanted gable's bounding rectangle extends
+    // into a lane. Only the triangle itself should block the camera.
+    World gable;
+    gable.panel({-5,1.1f,1.8f},{1,1.1f,1.8f},{-5,4,1.8f},{-5,4,1.8f},vec3(1),BlueBrick);
+    CameraRig wall(gable);
+    Camera c;
+    c.thirdPerson=true;c.eye=up(lane+eyeHeight);c.pitch=9;
+    Options opt;
+    require(near(wall.evaluate(c,opt,0,1.78f).arm,followDefault),"empty gable corner blocked sightline");
+    c.eye.x=-3;
+    require(wall.evaluate(c,opt,.02f,1.78f).arm<1.7f,"missed solid gable face");
+
+    // At the mountain spring the actor may jump across the falling
+    // water. Keep the rock behind it and the pool below it solid.
+    World falls;
+    falls.panel({-2,1,1},{2,1,1},{2,4,1},{-2,4,1},vec3(1),Spring);
+    falls.box({0,2,2.65f},{4,4,.2f},vec3(1),Rock);
+    CameraRig curtain(falls);
+    c.eye.x=0;
+    auto wet=curtain.evaluate(c,opt,0,1.78f);
+    require(wet.arm>2.25f&&wet.arm<2.5f,"waterfall pinned the lens or hid the cliff");
+    World pool;
+    pool.panel({-3,1.8f,-3},{-3,1.8f,3},{3,1.8f,3},{3,1.8f,-3},vec3(1),Spring);
+    CameraRig basin(pool);
+    c.pitch=39.f;
+    require(basin.evaluate(c,opt,0,1.78f).view.eye.y>1.88f,"camera entered the spring pool");
+
+    World slope;
+    land::quad(slope,{12,-1,0},{18,-1,0},{18,4,4},{12,4,4});
+    CameraRig bank(slope);
+    c.eye.x=15;
+    c.pitch=9.f;
+    auto shot=bank.evaluate(c,opt,0,1.78f);
+    auto p=shot.view.eye;
+    require(shot.arm>2&&shot.arm<2.62f&&p.y>slope.terrainAt({p.x,p.z})+.095f,
+            "camera entered a grassy bank");
+    // At a steep cut the shoulder starts inside the radius needed by
+    // the lens. It may retreat from the bank but must not pass through.
+    World cut;
+    land::quad(cut,{15,0,-.03f},{19,0,-.03f},{19,5,.37f},{15,5,.37f});
+    CameraRig bluff(cut);
+    c.eye={17,eyeHeight+.375f,0};
+    auto into=bluff.evaluate(c,opt,0,1.78f);
+    auto lens=into.view.eye;
+    require(lens.z<.07f&&lens.y>cut.terrainAt({lens.x,lens.z})+.064f,
+            "near-vertical bank swallowed the camera");
+    c.yaw=180;++c.relocation;
+    require(bluff.evaluate(c,opt,.02f,1.78f).arm>3.f,"bank trapped an outward camera");
+
+    // Approach and clear a square post from both sides of the orbit.
+    World post;
+    post.box({1.14f,2.5f,1.45f},{.28f,4,.28f},vec3(1),Wood);
+    CameraRig orbit(post);
+    for(int hz:{20,60,144}){
+        c.eye=up(lane+eyeHeight);++c.relocation;
+        vec3 prev{};
+        float low=c.followDistance;
+        for(int i=0;i<hz*3;i++){
+            c.yaw=-42.f+48.f*cosf(2.35f*i/hz);
+            auto frame=orbit.evaluate(c,opt,float(i)/hz,16.f/9);
+            auto q=frame.view.eye;
+            if(i)require(glm::distance(q,prev)*hz<8.1f,"camera jumped while turning past a post");
+            require(std::abs(q.x-1.14f)>.208f||std::abs(q.z-1.45f)>.208f,"lens cut into a post");
+            low=std::min(low,frame.arm);
+            prev=q;
+        }
+        require(low<1.88f,"orbit missed the post");
+    }
+}
+
+void ridges(const World& w,CameraRig& rig){
+    // Start at playable ground heights and look uphill in all directions,
+    // including across the seams between the lane, terraces and grass.
+    Options opt;
+    int count=0;
+    for(float x=-57.75f;x<30.f;x+=3.625f)for(float z=-64.75f;z<65.f;z+=3.625f){
+        float y=w.terrainAt({x,z});
+        if(y<.1f||!w.canStand({x,z},y))continue;
+        Camera c;
+        c.thirdPerson=true;
+        c.eye={x,y+eyeHeight,z};
+        c.pitch=39.f;
+        for(int i=0;i<24;i++){
+            c.yaw=i*15.f;
+            auto p=rig.evaluate(c,opt,i/30.f,16.f/9).view.eye;
+            require(p.y>w.terrainAt({p.x,p.z})+.075f,"look uphill clipped through terrain");
+            ++count;
+        }
+    }
+    require(count>6200,"insufficient hill camera coverage");
+}
 void inTown(){
     World w;w.build();
     CameraRig rig(w);
+    stepHeight();
+    passages(w,rig);
+    facets();
+    still(w,rig);
+    watchRiver(w,rig);
+    ridges(w,rig);
     Camera c;c.jump(startView);
     Options opt;
     float t=0;
@@ -119,24 +571,34 @@ void inTown(){
         if(c.fly){
             require(!c.following()&&ref.view.eye==pos&&ref.actorOpacity==0,"flying player");
             c.perspective(w,true);
-            require(!c.fly&&c.following()&&w.walkable({c.eye.x,c.eye.z}),"invalid landing");
+            require(!c.fly&&c.following()&&c.eye.x==pos.x&&c.eye.z==pos.z,"changed flight coordinates");
+            TravelEvent event{};
+            for(int k=0;k<360&&c.traverse.flying();k++)traverse(c,w,opt.air,{},1.f/60,event);
+            require(!c.traverse.flying()&&
+                    (c.traverse.inWater()||c.traverse.perched||w.canStand({c.eye.x,c.eye.z},c.feet().y)),
+                    "no landing under the flight camera");
             pos=c.eye;
         }
-        ref=rig.evaluate(c,opt,t+=.02f,1.78f);
-        c.inspect();
-        for(float range:{portraitDefault,portraitMin,portraitMax}){
-            c.inspectDistance=range;
-            for(int j=0;j<360;j+=5){
-                c.inspectYaw+=5;
-                c.inspectPitch=12.f*cosf(glm::radians(j*2.f))-7.f;
-                auto preview=rig.evaluate(c,opt,t+=1.f/60,1.78f);
-                require(preview.actorOpacity==1&&preview.arm>.55f&&preview.arm<=portraitMax+.001f&&
-                        preview.view.fov<=72.001f&&c.eye==pos,"obstructed inspection");
+        if(!c.traverse.inWater()){
+            ref=rig.evaluate(c,opt,t+=.02f,1.78f);
+            c.inspect();
+            for(float range:{portraitDefault,portraitMin,portraitMax}){
+                c.inspectDistance=range;
+                for(int j=0;j<360;j+=5){
+                    c.inspectYaw+=5;
+                    c.inspectPitch=12.f*cosf(glm::radians(j*2.f))-7.f;
+                    auto preview=rig.evaluate(c,opt,t+=1.f/60,1.78f);
+                    require(preview.actorOpacity==1&&preview.arm>.55f&&preview.arm<=portraitMax+.001f&&
+                            preview.view.fov<=72.001f&&c.eye==pos,"obstructed inspection");
+                }
             }
+            c.inspect();
+            auto resume=rig.evaluate(c,opt,t+=1.f/60,1.78f);
+            require(resume.cut&&!resume.relocated&&near(resume.arm,ref.arm),"inspection changed follow camera");
+        }else{
+            c.inspect();
+            require(!c.inspecting&&c.eye==pos,"inspection displaced swimmer");
         }
-        c.inspect();
-        auto resume=rig.evaluate(c,opt,t+=1.f/60,1.78f);
-        require(resume.cut&&!resume.relocated&&near(resume.arm,ref.arm),"inspection changed follow camera");
         for(int j=0;j<360;j+=2){
             c.yaw=float(j);
             c.pitch=23*sinf(glm::radians(j*2.f));

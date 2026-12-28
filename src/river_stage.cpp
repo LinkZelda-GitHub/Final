@@ -1,4 +1,5 @@
 #include "world.hpp"
+#include "terrain.hpp"
 #include "pagoda_layout.hpp"
 #include <algorithm>
 #include <cmath>
@@ -258,7 +259,8 @@ void World::riverLanding(bool theatre){
         for(float x:{3.04f,4.19f}){
             vec3 base{s*x,0,front-.195f};
             beam(base,base+up(level-.22f),.138f,wood,Wood);
-            beam(base+up(1.976f),base+up(3.079f)-dz(1.13f),.073f,wood,Wood,true);
+            faceBarrier(base+up((level-.22f)*.5f),{.276f,level-.22f,.276f});
+            land::brace(*this,base+up(1.976f),base+up(3.079f)-dz(1.13f),.073f,wood);
             box(base+up(2.891f),{.426f,.322f,.424f},slate,Rock);
         }
         if(!theatre){

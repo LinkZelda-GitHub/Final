@@ -2,6 +2,7 @@
 #include "frame.glsl"
 #include "shading.glsl"
 #include "skiff.glsl"
+#include "swimmer.glsl"
 #include "photo_environment.glsl"
 in vec3 p;
 layout(location=0)out vec4 outColor;
@@ -29,6 +30,10 @@ void main(){
         slope+=rings.xy*.094;
     }
     vec2 wake=skiffWater(p.xz,crossWave.y+windWave.x*.35,slope);
+    vec2 wakeBody=swimmerWater(p,crossWave.x+windWave.y,slope);
+    vec2 bedSample=texture(groundMap,p.xz/vec2(70.4,134.4)+.5).gb;
+    wake.x=max(wake.x,wakeBody.x*.87);
+    wake.y+=wakeBody.y;
     vec3 n=normalize(vec3(slope.x,1.,slope.y));
     vec3 bounce=reflect(-v,n);
     // Trace above the plane from this pixel, then mirror the resulting ray
@@ -44,11 +49,12 @@ void main(){
     float shade=visibility(p,vec3(0.,1.,0.));
     float bed=texture(surface,p.xz*.056).r;
     float bank=1.-smoothstep(2.8,3.613,abs(p.x)+swell.r*.19);
-    float hull=max(wake.x,texture(groundMap,p.xz/vec2(70.4,134.4)+.5).g);
+    float hull=max(wake.x,bedSample.x);
     vec3 scatter=mix(vec3(.061,.086,.052),vec3(.094,.121,.083),bed);
     scatter=mix(scatter,vec3(.074,.106,.112),season.w);
     vec3 light=skyLight()*.95+directLight()*shade*.56;
     vec3 water=scatter*light*(.56+.44*bank);
+    water+=gravelLight(p,slope,bedSample.y*2.5,swell.r,dist)*light*(.39+.49*shade);
     water+=vec3(.084,.121,.085)*rings.z*daylight;
     vec3 color=mix(water,reflection*vec3(.94,.988,.973),.113+.854*fresnel);
     // Broad highlights include forward scattering. The fallback moon image

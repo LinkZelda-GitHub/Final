@@ -166,7 +166,7 @@
             g.beam({k*1.146f,1.832f,.184f},{k*1.146f,2.046f,.458f},.027f,wood,Wood,true);
         }
         for(int i=-4;i<=4;i++){
-            bar(i*.311f,2.313f,.172f,.103f,.09f,1.19f,wood);
+            ledge(i*.311f,2.313f,.172f,.103f,.09f,1.19f,wood,Wood);
             if(i%2==0){
                 g.oval({i*.283f,.577f,.025f},{.284f,.316f,.218f},rgb(0x6b974b),Leaves,i,Sprigs);
                 g.oval({i*.289f,2.351f,.227f},{.405f,.187f,.583f},rgb(0x578343),Leaves,i,Sprigs);

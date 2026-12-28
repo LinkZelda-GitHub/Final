@@ -9,6 +9,11 @@ layout(std140) uniform FrameData {
     vec4 lampInfo[2],lampWeights;
     vec4 trackBounds,tracks[24]; // XZ bounds then two vec4 per sole impression
     vec4 vessel,stroke,chime;
+    vec4 mountainLamps[8];
+    vec4 sight; // actor centre in pixels, meters/pixel, depth
+    vec4 wingSight; // projected paper canopy, opening fraction, depth
+    vec4 swimMotion,swimWater,waterImpact,swimState;
+    vec4 ripples[8];
 };
 const float tau=6.28318530718;
 #define eye camera.xyz
@@ -33,9 +38,27 @@ uniform sampler2D groundMap;
 #include "probe.glsl"
 uniform sampler2D coverMap,puddleMap,pondMap;
 float topAt(vec2 xz){
-    return 42.-50.*textureLod(coverMap,(xz+vec2(4,0))/vec2(64,-133)+.5,0.).r;
+    return 64.-72.*textureLod(coverMap,(xz+vec2(20,0))/vec2(96,-133)+.5,0.).r;
 }
 uniform sampler3D irradiance;
+vec4 lampField(vec3 p,vec3 texel){
+    vec4 energy=textureLod(irradiance,texel,0.);
+    if(p.x< -28.&&p.y>4.){
+        // Same falloff and vector encoding as bakeLights, limited to
+        // the outlying lanterns on the western cliffs.
+        for(int i=0;i<8;i++){
+            vec4 source=mountainLamps[i];
+            if(source.w<=0.)break;
+            vec3 d=source.xyz-p;
+            float r2=dot(d,d)*source.w;
+            if(r2>=34.)continue;
+            float fade=1.-r2/34.;
+            float power=1.69*fade*fade/(1.+1.05*r2);
+            energy+=power*vec4(1.,d*inversesqrt(dot(d,d)+.04));
+        }
+    }
+    return energy;
+}
 uniform sampler2DShadow shadowMap;
 uniform sampler2DShadow actorShadow;
 uniform sampler2D reflectionMap,colorMap,normalMap,depthMap,bloomMap,rawShadow;

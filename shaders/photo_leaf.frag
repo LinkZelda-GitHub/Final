@@ -9,6 +9,7 @@ in float leafLOD;
 flat in int isTwig;
 layout(location=0)out vec4 outColor;
 layout(location=1)out vec4 outNormal;
+#include "sightline.glsl"
 void main(){
     vec3 tissue=vec3(1.);
     if(isTwig==0){
@@ -22,7 +23,7 @@ void main(){
             tissue*=1.+.83*dot(veins,key.xz);
         }
     }
-    if(viewParams.z>.5&&gl_FragCoord.w>1.333)discard;
+    if(viewParams.z>.5&&(gl_FragCoord.w>1.333||veilForeground()))discard;
     vec3 q=lightCoord.xyz*.5+.5;
     float visibility=1.;
     if(settings.w>.5&&abs(q.x-.5)<.499&&abs(q.y-.5)<.499){

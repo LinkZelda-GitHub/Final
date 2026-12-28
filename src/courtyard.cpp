@@ -1,4 +1,5 @@
 #include "world.hpp"
+#include "terrain.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -10,6 +11,7 @@ const vec3 slate=rgb(0x465463), rock=rgb(0x949c9d), dark=rgb(0x56302b),
 void gardenLight(World& w,vec3 point){
     Frame local(w,point);
     w.box(up(.089f),{.263f,.187f,.266f},rock,Rock);
+    w.barrier(up(.493f),{.289f,.986f,.289f});
     w.box(up(.357f),{.154f,.531f,.154f},dark,Wood);
     w.box(up(.561f),{.285f,.069f,.285f},dark,Wood);
     w.box(up(.726f),{.245f,.264f,.245f},rgb(0xffbc68),Glow);
@@ -32,6 +34,7 @@ void gardenLight(World& w,vec3 point){
 // The planting sits on the stones above the water, clear of the koi.
 void rockGarden(World& w){
     auto rockery=[&](vec3 center,float width,float height,float tilt){
+        w.barrier(center+up(height*.5f),{1.69f*width,height,1.72f*width});
         auto vertex=[&](int i,int j){
             const float radius[]={.937f,1,.782f,.817f,.476f,.093f};
             float a=i*2*PI/9,h=j*.2f;
@@ -78,12 +81,20 @@ void World::waterGate(float z){
     }
     box({0,.91f,-2.14f},{5.55f,2.34f,.25f},rgb(0x101f21),Rock);
     box({0,3.19f,-.99f},{16.5f,.22f,2.18f},rock,Rock);
+    // The projecting cornice continues beyond the stage on both sides.
+    faceBarrier({0,3.19f,-.99f},{16.5f,.22f,2.18f});
     box({0,3.015f,.02f},{16.5f,.106f,.105f},slate,Rock);
     for(float s:{-1.f,1.f}){
         box({s*5.39f,1.39f,-1},{5.44f,3.58f,2},granite,Bricks);
         for(int k=0;k<4;k++){
-            vec3 p(s*(3.64f+k*1.47f),1,.5f);
-            oval(p,vec3(.76f,.64f,1.06f),granite*rnd(.71f,1.2f),Rock,k,Crown);
+            vec3 p(s*(3.64f+k*1.47f),lane-.208f,.5f);
+            land::crown(*this,p,{.76f,.64f,1.06f},granite*rnd(.71f,1.2f),Rock,k);
+            if(!k){
+                // The first stone projects over the water. Keep the
+                // narrower approach through the arch clear for swimmers.
+                faceBarrier(p-up(.264f),{1.424f,.826f,1.16f});
+                faceBarrier(p-up(.264f),{1.018f,.826f,1.917f});
+            }
             oval(p+up(.57f),vec3(.93f,.5f,.83f),rgb(0x649357),Leaves,k,Sprigs);
         }
         for(int i=0;i<8;i++){
@@ -102,6 +113,7 @@ void World::waterGate(float z){
         // the column rhythm along the front of the water gate unchanged.
         if(i!=-3){
             box({x,4.76f,-1.91f},{1.72f,3.01f,.26f},whitewash,Plaster);
+            faceBarrier({x,4.76f,-1.91f},{1.72f,3.01f,.26f});
             if(z>0&&std::abs(i)<2)continue; // The painted silk screen fills these bays.
             box({x,4.78f,-1.76f},{1.32f,1.82f,.084f},dark,Wood);
             box({x,4.78f,-1.71f},{1.16f,1.67f,.06f},rgb(0xffce81),Window);
@@ -117,6 +129,7 @@ void World::waterGate(float z){
         if(std::abs(i)==2)lantern({std::copysign(3.98f,x),5.98f,.18f},.702f);
     }
     box({0,6.034f,-.73f},{15.91f,.269f,2.1f},dark,Wood);
+    faceBarrier({0,6.034f,-.73f},{15.91f,.269f,2.1f});
     roof({0,6.12f,-1.21f},8.68f,2.11f,1.7f,1.8f,.78f);
     const auto sequence=gen;
     riverLanding(z>0);
@@ -157,7 +170,7 @@ void World::moonGate(vec3 p,float yaw){
         }
         box({side*1.98f,1.63f,0},{.896f,3.26f,.28f},whitewash,Plaster);
         box({side*1.98f,.31f,0},{.915f,.62f,.34f},rock,Bricks);
-        wall({side*1.88f,0,0},1.16f,.4f);
+        wall({side*1.88f,0,0},1.16f,.4f,0,3.33f);
         for(float s:{-1.f,1.f}){
             vec3 p{s*1.93f,3.126f,z*3.65f};
             beam({p.x,p.y,0},p+dz(.093f*side),.041f,dark,Wood,true);
@@ -170,8 +183,13 @@ void World::moonGate(vec3 p,float yaw){
 void World::courtyard(){
     // A recessed koi pond on the east back lane. Distinct landmarks guide a loop walk.
     Frame garden(*this,{15.33f,1,-6.45f});
-    wall({0,0,0},3.37f,5.36f);
-    box({0,.124f,0},{3.26f,.26f,5.24f},slate,Bricks);
+    // Leave the interior open to a landing. The rim carries its own
+    // collision and the floor is below the surface of the koi pond.
+    box({0,.003f,0},{3.26f,.026f,5.24f},slate,Bricks);
+    for(float s:{-1.f,1.f}){
+        barrier({s*1.59f,.204f,0},{.252f,.405f,5.29f});
+        barrier({0,.204f,s*2.55f},{2.85f,.405f,.256f});
+    }
     box({0,.262f,0},{3.23f,.03f,5.22f},rgb(0x247873),Pool);
     rockGarden(*this);
     for(float s:{-1.f,1.f}){

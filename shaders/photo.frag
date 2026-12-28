@@ -24,9 +24,11 @@ layout(location=1)out vec4 outNormal;
 // eyes and metal finish out of the town and reflection material branches.
 #ifdef TRAVELER
 #include "traveler.glsl"
+#include "submerged.glsl"
 in vec4 priorClip;
 uniform vec2 samplePhase;
 layout(location=2)out vec2 motion;
+#include "sightline.glsl"
 void main(){
     if(playerInfo.w<1.&&hash(floor(gl_FragCoord.xy))>playerInfo.w)discard;
     vec3 p=worldPos,face=normalize(N),v=normalize(eye-p);
@@ -35,6 +37,7 @@ void main(){
     travelerFinish(f,mat,tex,color,length(eye-p));
     vec3 lit=lightFinish(f,p,face,v,1.,false,false);
     outColor=vec4(photoFog(lit,p),1.);
+    submerged(p,outColor);
     // Keep both tags inside the moving-figure range consumed by temporal.frag.
     // The low leather tag also lets offscreen tests see the displayed boots.
     float tag=mat==ActorBoot&&p.y-playerInfo.y<.169*ACTOR_SCALE?199./255.:.72;
@@ -48,6 +51,7 @@ void main(){
 #include "footprints.glsl"
 #include "glass.glsl"
 #include "koi.glsl"
+#include "swimmer.glsl"
 #include "spring.glsl"
 #include "photo_valley.glsl"
 #include "woodland.glsl"
@@ -127,6 +131,7 @@ vec3 lampCloth(inout Finish f,vec3 v,vec3 grain,float dist){
     float wick=max(lampPower,.34*smoothstep(.04,.44,roomLight(worldPos,f.normal)));
     return transmit*(.027+wick*2.14)*source*grainFactor*(1.-rib);
 }
+#include "sightline.glsl"
 void main(){
     vec3 p=worldPos,face=normalize(N),v=normalize(eye-p);
     float dist=length(eye-p);
@@ -138,8 +143,12 @@ void main(){
     bool plant=mat==Blossom||mat==Leaves||mat==Willow||mat==Foliage||mat==Grass;
     // The small solid canopy cores are shadow proxies. Near scans have a
     // porous silhouette and should not expose a solid ball between shoots.
-    if(plant&&kind==Crown&&passID==0)discard;
-    if(plant&&viewParams.z>.5&&passID==0&&dist<.75)discard;
+    if(!smallMirror&&plant&&kind==Crown&&passID==0)discard;
+    if(!smallMirror&&passID==0&&viewParams.z>.5){
+        if(plant&&dist<.75)discard;
+        bool fallingWater=mat==Spring&&veilCurtain(face.y,p.y);
+        if((plant||mat==Bark||fallingWater)&&veilForeground())discard;
+    }
     if(!plant&&dot(face,v)<0.)face=-face;
     if(mat==Grass&&kind!=Tuft&&face.y<0.)face=-face;
     Board b=projectBoard(p,face);
@@ -271,10 +280,19 @@ void main(){
         }
     }else if(mat==Hill||mat==Pine){
         if(face.y<0.)face=-face;
-        vec2 field=p.xz*.055+vec2(.031,-.039)*p.y;
+        // The hills rise outwards in concentric ranges. Let height expand
+        // their ground coordinates radially. A fixed sideways Y projection
+        // can cancel the whole UV gradient on one steep face of a ridge.
+        vec2 ground=p.xz;
+        float rise=p.y;
+        if(mat==Hill){
+            ground*=1.+.0034*rise;
+            rise=0.;
+        }
+        vec2 field=ground*.055+vec2(.031,-.039)*rise;
         vec2 fold=texture(surface,field*.449).gb-.5;
         vec3 canopy=texture(surface,field+.26*fold).rgb;
-        vec3 mossGrain=texture(surface,p.xz*mat2(.147,.123,-.123,.147)+vec2(.143,.216)*p.y).rgb-.5;
+        vec3 mossGrain=texture(surface,ground*mat2(.147,.123,-.123,.147)+vec2(.143,.216)*rise).rgb-.5;
         float cover=clamp(.261+canopy.g*.83+.43*mossGrain.r+.43*fold.x,.19,1.);
         vec3 dark=vec3(.185,.279,.162)*(.67+.82*luma(color));
         vec3 moss=mix(dark,vec3(.35,.44,.219),cover);
@@ -302,6 +320,7 @@ void main(){
         valley(f,p,face,color,mat==Crag);
     }else if(mat==Spring){
         vec3 stream=springFlow(tex,1.-abs(face.y),color.r);
+        if(tex.y<2.)disturbSpring(p,abs(face.y),stream);
         if(rain>.001)stream.xy+=rainRings(p.xz*2.36).xy*.08*abs(face.y);
         f.normal=normalize(face+vec3(stream.x*face.y,-stream.x*face.x,stream.y));
         f.albedo=mix(vec3(.052,.222,.184),vec3(.765,.882,.861),stream.z);
@@ -312,10 +331,14 @@ void main(){
         vec2 wave=texture(surface,pond*.219+seconds*.006).rg-.5;
         wave+=.61*(texture(surface,pond.yx*.471-seconds*.017).rg-.5);
         if(rain>.001)wave+=rainRings(p.xz*2.36).xy*.7;
+        vec2 wakeSlope=vec2(0.);
+        vec2 koiWake=swimmerWater(p,wave.y,wakeSlope);
+        wave+=4.73*wakeSlope;
         vec2 refractUV=pond+.055*wave-.085*v.xz;
         f.albedo=vec3(.095,.241,.206)+.061*wave.y;
         if(!smallMirror)for(int i=0;i<4;i++)koi(refractUV,float(i),f.albedo);
-        f.albedo*=vec3(.86,.94,.98);
+        f.albedo*=vec3(.86,.94,.98)*(1.-.4*koiWake.x);
+        f.albedo+=vec3(.46,.63,.58)*koiWake.y;
         f.normal=normalize(face+vec3(wave.x,0.,wave.y)*.14);
         f.rough=.154;
     }

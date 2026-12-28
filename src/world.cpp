@@ -1,4 +1,7 @@
 #include "world.hpp"
+#include "terrain.hpp"
+#include "waterway.hpp"
+#include "peak.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -188,13 +191,29 @@ void World::box(vec3 p,vec3 size,vec3 col,Surface s,float angle){
 void World::oval(vec3 p,vec3 r,vec3 col,Surface s,float angle,Shape shape){
     add(shape,glm::scale(translate(p)*turn(angle),r),col,s);
 }
-void World::beam(vec3 a,vec3 b,float r,vec3 col,Surface s,bool square){
-    vec3 d=b-a;
-    if(glm::dot(d,d)<.0000001f)return;
-    vec3 n=glm::normalize(d),u=glm::normalize(glm::cross(std::abs(n.z)<.98f?dz(1):dx(1),n));
+static mat4 beamModel(vec3 a,vec3 b,float width){
+    vec3 d=b-a,n=glm::normalize(d);
+    vec3 u=glm::normalize(glm::cross(std::abs(n.z)<.98f?dz(1):dx(1),n));
     vec3 v=glm::cross(u,n);
-    if(square)r*=2;
-    add(square?Box:Rod,mat4(vec4(u*r,0),vec4(d,0),vec4(v*r,0),vec4((a+b)*.5f,1)),col,s);
+    return mat4(vec4(u*width,0),vec4(d,0),vec4(v*width,0),vec4((a+b)*.5f,1));
+}
+void World::beam(vec3 a,vec3 b,float r,vec3 col,Surface s,bool square){
+    if(glm::dot(b-a,b-a)<.0000001f)return;
+    add(square?Box:Rod,beamModel(a,b,square?2*r:r),col,s);
+}
+// An inclined square beam can expose two upper faces and an end.
+// Project the actual box after both roof and pavilion rotations.
+void World::roofBeam(vec3 a,vec3 b,float r,vec3 colour,Surface material){
+    if(glm::dot(b-a,b-a)<.0000001f)return;
+    mat4 m=beamModel(a,b,2*r);
+    add(Box,m,colour,material);
+    m=frame*m;
+    for(int i=0;i<3;i++){
+        if(std::abs(m[i].y)<.00001f)continue;
+        vec3 p=vec3(m[3])+vec3(m[i])*std::copysign(.5f,m[i].y);
+        vec3 u=vec3(m[(i+1)%3])*.5f,v=vec3(m[(i+2)%3])*.5f;
+        roofQuad(p-u-v,p+u-v,p+u+v,p-u+v);
+    }
 }
 void World::branch(vec3 a,vec3 b,float ra,float rb,vec3 col,Surface s,int sides){
     if(glm::length(b-a)<.0001f)return;
@@ -205,7 +224,18 @@ void World::branch(vec3 a,vec3 b,float ra,float rb,vec3 col,Surface s,int sides)
         panel(a+x*ra,b+x*rb,b+y*rb,a+y*ra,col,s);
     }
 }
-void World::panel(vec3 a,vec3 b,vec3 c,vec3 d,vec3 col,Surface s,vec2 uv,vec2 offset){
+void World::roofQuad(vec3 a,vec3 b,vec3 c,vec3 d){
+    // Keep the same diagonal as Mesh::quad. Vertical fascias do not
+    // provide support, steep hip roofs and curled corners do.
+    auto facet=[&](vec3 i,vec3 j,vec3 k){
+        vec2 u{j.x-i.x,j.z-i.z},v{k.x-i.x,k.z-i.z};
+        float det=u.x*v.y-u.y*v.x;
+        if(std::abs(det)>.00001f)
+            tiles.push_back({{i.x,i.z},u,v,{i.y,j.y-i.y,k.y-i.y},1.f/det});
+    };
+    facet(a,b,c);facet(a,c,d);
+}
+void World::panel(vec3 a,vec3 b,vec3 c,vec3 d,vec3 col,Surface s,vec2 uv,vec2 offset,bool support){
     a=pos(a);b=pos(b);c=pos(c);d=pos(d);
     vec3 n=glm::cross(c-a,d-b);
     if(glm::dot(n,n)<1.e-14f)return;
@@ -213,6 +243,11 @@ void World::panel(vec3 a,vec3 b,vec3 c,vec3 d,vec3 col,Surface s,vec2 uv,vec2 of
     vec4 k(col,float(s+motion));
     Vertex x{a,n,offset,k,hook},y{b,n,offset+vec2(uv.x,0),k,hook};
     Vertex z{c,n,uv+offset,k,hook},q{d,n,offset+vec2(0,uv.y),k,hook};
+    if(s==Tile&&support)roofQuad(a,b,c,d);
+    if(s==Spring&&support&&std::abs(n.y)>.55f){
+        land::store(springs,a,b,c);
+        land::store(springs,a,c,d);
+    }
     auto& mesh=block((a+c)*.5f).mesh;
     // Petals, awning tips and triangular gables repeat an end point.
     // Do not upload the zero-area half of these panels.
@@ -220,13 +255,13 @@ void World::panel(vec3 a,vec3 b,vec3 c,vec3 d,vec3 col,Surface s,vec2 uv,vec2 of
     else if(a==b||b==c)mesh.tri(x,z,q);
     else mesh.quad(x,y,z,q);
 }
-void World::wall(vec3 p,float x,float z,float angle){
+void World::wall(vec3 p,float x,float z,float angle,float height){
     p=pos(p);
     vec3 n=vec3(frame*vec4(radial(-angle),0));
     // Wall dimensions are already in metres. A scaled drawing frame must
     // not change the rotation or the distance to the collision face.
     vec2 axis=glm::normalize(vec2(n.x,n.z));
-    walls.push_back({{p.x,p.z},{x*.5f,z*.5f},axis.x,-axis.y});
+    walls.push_back({{p.x,p.z},{x*.5f,z*.5f},axis.x,-axis.y,height});
 }
 void World::light(vec3 p,float size){ lights.push_back({pos(p),size,hook}); }
 
@@ -238,14 +273,12 @@ void World::lantern(vec3 hook,float s,bool yellow,int print){
     Frame local(*this,hook);
     frame=glm::scale(frame,vec3(s));
     vec3 p=up(-.55f);
-    float h=yellow?.347f:.304f,r=yellow?.202f:.273f;
+    vec2 radii=land::shadeRadii(yellow,print);
+    float r=radii.x,h=radii.y;
     beam(up(0),p+up(h+.029f),.011f,dark);
     float seed=std::sin(glm::dot(this->hook,vec3(1.63f,7.85f,-1.34f)));
     vec3 red=yellow?rgb(0xffbb55):rgb(0xef4027);
     vec3 cord=yellow?rgb(0xac3421):rgb(0xb22116);
-    // A wider waist on the boat lamps, taller shopfront and gallery lamps.
-    if(print==RiverWaves){r*=1.054f;h*=.918f;}
-    if(print>=16&&!yellow){r*=.944f;h*=1.063f;}
     add(Shade,glm::scale(translate(p)*turn(seed*.23f),vec3(r,h,r)),
         red*(.979f+.041f*seed),Lantern,print);
     for(float sign:{-1.f,1.f}){
@@ -321,17 +354,18 @@ void World::roof(vec3 base,float w,float d,float h,float hip,float curl){
             vec3 p=pt(i,0),q=pt(i+1,0);
             panel(p-up(.18f),q-up(.18f),q,p,beamRed,Wood);
             beam(p-up(.14f),q-up(.14f),.035f,oak,Wood,true);
-            beam(p,q,.056f,slate*1.3f,Trim,true);
-            if(!ends)beam(pt(i,ny),pt(i+1,ny),.088f,slate*1.18f,Trim,true);
+            roofBeam(p,q,.056f,slate*1.3f);
+            // The opposite side ends at this same ridge.
+            if(side==0)roofBeam(pt(i,ny),pt(i+1,ny),.088f,slate*1.18f);
         }
-        for(int j=0;j<ny;j++)beam(pt(0,j),pt(0,j+1),.084f,slate*1.23f,Trim,true);
+        for(int j=0;j<ny;j++)roofBeam(pt(0,j),pt(0,j+1),.084f,slate*1.23f);
         vec3 tip=pt(0,0);
-        beam(tip,tip+vec3(-.14f,.17f,.14f),.074f,slate*1.25f,Trim,true);
+        roofBeam(tip,tip+vec3(-.14f,.17f,.14f),.074f,slate*1.25f);
         oval(tip+vec3(-.14f,.21f,.14f),vec3(.068f,.1f,.068f),slate*1.36f,Trim);
     }
     for(float x:{w-hip,hip-w}){
         vec3 p(x,h+curl*.26f,0);
-        beam(p,p+vec3(x>0?.2f:-.2f,.24f,0),.11f,ceramic,Trim,true);
+        roofBeam(p,p+vec3(x>0?.2f:-.2f,.24f,0),.11f,ceramic);
     }
 }
 
@@ -357,17 +391,19 @@ void World::pavilion(vec3 origin){
     for(int j=0;j<4;j++){
         Frame face(*this,vec3(0),j*PI*.5f);
         beam({-w,0,w},{-w,2.82f,w},.105f,beamRed,Lacquer);
-        box({0,2.69f,w},{w*2+.3f,.23f,.23f},beamRed,Lacquer);
+        vec3 lintel{0,2.69f,w},size{w*2+.3f,.23f,.23f};
+        box(lintel,size,beamRed,Lacquer);
+        faceBarrier(lintel,size);
         box({0,2.65f,w+.14f},{w*2+.3f,.04f,.052f},gold,Gold);
-        wall({-w,0,w},.26f,.26f);
-        lantern({-w-.14f,2.8f,w+.19f},.79f);
+        wall({-w,0,w},.26f,.26f,0,2.76f);
+        land::hangingLamp(*this,{-w-.14f,2.8f,w+.19f},.79f);
     }
     roof({0,2.76f,0},w+1,w+1,2.04f,w+.89f,.83f);
     constexpr float h=3.02f+1.92f;
     beam(up(h),up(h+2.34f),.063f,gold,Gold);
-    for(int i=0;i<6;i++)
-        oval(up(h+.26f*i),vec3(.39f-.045f*i,.135f,.39f-.045f*i),gold,Gold);
-    oval(up(h+2.09f),vec3(.14f,.31f,.14f),gold,Gold);
+    faceBarrier(up(h+1.17f),{.126f,2.34f,.126f});
+    for(int i=0;i<6;i++)land::finial(*this,up(h+.26f*i),.39f-.045f*i,.135f,gold);
+    land::finial(*this,up(h+2.09f),.14f,.31f,gold);
 }
 // A carved stone bud or a turned hardwood finial. Lay out the grooves along
 // the meridians and connect the rings with a continuous normal field.
@@ -499,7 +535,8 @@ void World::bridge(float z){
             // Leave a navigable bay between the two outer trestles.
             if(!stone&&i%5==3&&std::abs(x.x)>1.f){
                 beam(x-up(.053f),{x.x,-.4f,x.z},.12f,dark,Wood,true);
-                beam(x-up(.14f),x+vec3(std::copysign(.73f,x.x),-.97f,0),.057f,dark,Wood,true);
+                faceBarrier({x.x,(x.y-.53f)*.5f,x.z},{.24f,x.y+.27f,.24f});
+                land::brace(*this,x-up(.14f),x+vec3(std::copysign(.73f,x.x),-.97f,0),.057f,dark);
             }
         }
     }
@@ -511,9 +548,14 @@ void World::bridge(float z){
         box(p+up(1.18f),{.39f,.1f,.39f},stone?side*1.14f:dark,mat);
         if(z>=0){
             beam(p+up(1.22f),p+up(3.41f),.074f,dark,Wood,true);
+            // A landing on the bridge end post must also sweep the taller
+            // lamp pole, its projecting arm, and the brass finial.
+            faceBarrier(p+up(2.315f),{.148f,2.19f,.148f});
+            faceBarrier(p+up(3.12f),{.122f,.12f,1.32f});
+            faceBarrier(p+up(3.39f),{.24f,.105f,.24f});
             box(p+up(3.12f),{.122f,.12f,1.32f},dark,Wood);
             box(p+up(3.39f),{.24f,.105f,.24f},gold,Gold);
-            lantern(p+up(3.1f)+dz(s*.52f),1.06f,false,stone?MoonMark:17);
+            land::hangingLamp(*this,p+up(3.1f)+dz(s*.52f),1.06f,false,stone?MoonMark:17);
         }
     }
     if(z<0){
@@ -528,9 +570,13 @@ void World::bridge(float z){
             beam(crook-dz(.423f*s),crook+dz(.107f*s),.043f,oak,Wood,true);
             beam(p+up(4.384f),crook-dz(.125f*s),.035f,dark,Wood,true);
             beam(crook-up(.067f),crook,.026f,gold,Gold);
-            lantern(p+vec3(.18f,4.7f,.37f*s),.85f,false,LotusMark);
+            land::hangingLamp(*this,p+vec3(.18f,4.7f,.37f*s),.85f,false,LotusMark);
         }
-        for(float s:{-1.f,1.f})box({0,4.81f,s*w},{11.38f,.22f,.19f},beamRed,Wood);
+        for(float s:{-1.f,1.f}){
+            vec3 p{0,4.81f,s*w},size{11.38f,.22f,.19f};
+            box(p,size,beamRed,Wood);
+            faceBarrier(p,size);
+        }
         roof({0,4.95f,0},6.13f,w+.85f,1.43f,1.56f,.52f);
         roof({0,5.83f,0},2.19f,2.18f,1.56f,2.04f,.69f);
     }
@@ -603,7 +649,7 @@ void World::build(const std::string& model){
                     float end=center-w*.5f;
                     vec3 link{10.15f,lane,(end+2.68f)*.5f};
                     float length=end-2.68f+.058f;
-                    wall(link,.301f,length);
+                    wall(link,.301f,length,0,2.24f);
                     box(link+up(1.084f),{.267f,2.168f,length},rgb(0xe6e1d2),Plaster);
                     box(link+up(.338f),{.304f,.684f,length},rgb(0x919699),Bricks);
                     box(link+up(2.173f),{.414f,.135f,length},ceramic,Trim);
@@ -633,13 +679,15 @@ void World::build(const std::string& model){
         modelAt("assets/stone_lamp.obj",site,1.53f,PI*.25f);
         light(site+up(1.028f),.6f);
         box(site+up(1.02f),vec3(.237f,.32f,.237f),rgb(0xffbe55),Glow,PI*.25f);
-        wall(site,.52f,.52f);
+        wall(site,.52f,.52f,0,1.53f);
     }
 #endif
     if(!model.empty()){
         modelAt(model,{14.87f,lane,1.5f},2.55f,-PI*.5f);
         wall({14.87f,0,1.5f},1.67f,1.67f);
     }
+    buildPeak(*this);
+    buildWaterway(*this);
     indexPaths();
 }
 }

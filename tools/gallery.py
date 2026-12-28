@@ -99,6 +99,28 @@ VIEWS = {
     "92-gamepad": "--bindings 2 --third --hour 18.45 --season 2",
     "93-point": "--third --walk 4.9 18.8 -1 -14 --target 5.29 14.7 --time 2.6 --hour 17.2 --steps .32",
     "94-large": "--page 2 --pointer --third --ui-zoom 3 --quality 1",
+    "95-crag": "--eye -15 32 -26 -117 0 --hour 14",
+    "96-waterfall": "--eye -33.4 29 -18.14 -90 -31 --hour 13",
+    "97-cliff": "--ascent --time 12.16 --hour 15.85 --ui",
+    "98-pull": "--ascent --time 21.81 --hour 15.85 --ui",
+    "99-dial": "--eye -41 48.3 -9 -90 -13 --hour 12",
+    "100-glider": "--ascent --time 37.91 --hour 15.85 --ui",
+    "101-tiles": "--ascent --time 45.3 --hour 15.85 --ui",
+    "102-railwalk": "--ascent --time 50.45 --hour 16.65 --ui",
+    "103-kite": "--ascent --time 40.15 --hour 16.62 --style 2",
+    "104-dusk": "--ascent --time 39.52 --hour 20.4 --season 1",
+    "105-peak": "--summit --hour 8.25 --season 2 --ui --map",
+    "106-quay": "--quay --hour 15.7 --ui",
+    "107-shallows": "--river --time 2.89 --hour 15.75 --ui",
+    "108-swim": "--river --time 8.88 --hour 16.05 --ui",
+    "109-eye": "--river --time 12.93 --hour 16 --ui",
+    "110-return": "--river --time 19.24 --hour 16.35 --ui",
+    "111-splash": "--river --time 26.69 --hour 16.5 --ui",
+    "112-wash": "--river --time 31.45 --style 2 --hour 15.35",
+    "113-stroke": "--river --time 8.22 --style 3 --hour 19.82 --season 1",
+    "114-current": "--river --time 26.68 --style 1 --hour 15.84",
+    "115-spring": "--walk -42.22 -17.04 83 -22 --floor 32.76 --third --hour 10.7 --time 2.1",
+    "116-creek": "--walk -32.17 -17.961 90 -5 --floor 5.77 --third --hour 13.1 --ui",
 }
 
 
@@ -143,11 +165,10 @@ def main():
                 render(exe, "before-" + name, VIEWS[view])
         if all((args.out / f"before-{name}.png").is_file() for name in pairs):
             page = page.replace(f'data-{switch}="0"', f'data-{switch}="1"')
-    if (args.out / "Controls.mp4").is_file():
-        page = page.replace('<section id="controls" hidden>', '<section id="controls">')
-        page = page.replace('<a href="#controls" hidden>', '<a href="#controls">')
-    if (args.out / "Stability.mp4").is_file():
-        page = page.replace('<section id="stability" hidden>', '<section id="stability">')
+    for chapter in ("river", "camera", "ascent", "controls", "stability"):
+        if (args.out / f"{chapter.title()}.mp4").is_file():
+            page = page.replace(f'<section id="{chapter}" hidden>', f'<section id="{chapter}">')
+            page = page.replace(f'<a href="#{chapter}" hidden>', f'<a href="#{chapter}">')
     (args.out / "index.html").write_text(page, encoding="utf-8")
 
 

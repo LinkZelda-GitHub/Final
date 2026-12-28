@@ -12,7 +12,8 @@ enum class Motif {
     Spring, Summer, Autumn, Winter,
     Sun, Cloud, Drizzle, Rain, Fog, Mist,
     Dawn, Noon, Dusk, Night,
-    Keys, Pointer, Pad
+    Keys, Pointer, Pad,
+    Crag, Climb, Leap, Glider, Swim, Wade
 };
 
 namespace detail {
@@ -277,6 +278,61 @@ inline void icon(ImDrawList* dl,Motif kind,ImVec2 center,float size,ImU32 color)
                 {20.7f,28.8f},{14,20.9f},{10.5f,27.1f}},1.85f,1,true);
         p.line({{16,7},{17.8f,3.3f}},1.8f);
         p.line({{21.7f,9.8f},{25.4f,6.7f}},1.8f);
+        break;
+    case Motif::Crag:
+        // Broken outlines leave a seam of mist between the two rock faces.
+        p.line({{2,25},{8,13.5f},{11.4f,18.5f}},1.85f,.85f);
+        p.line({{7.5f,25},{17.7f,5},{28.5f,25}},2.f);
+        p.line({{13.9f,12.6f},{16.5f,14.1f},{18.1f,11.9f},{20.6f,14.4f},{21.8f,12.8f}},1.55f);
+        p.line({{12,25},{24,25}},1.58f,.87f);
+        p.dot(6.8f,6.9f,2.8f,.87f);
+        break;
+    case Motif::Climb:
+        p.line({{29,3},{23,3},{22,12.5f},{26,13},{24,20},{20,20.9f},{19,29}},1.8f,.78f);
+        p.dot(11.9f,7.8f,2.9f);
+        p.line({{5,15},{11.8f,12.1f},{16,11},{18.7f,4.5f}},2.32f);
+        p.line({{12.2f,12},{9.5f,19},{7.9f,23.2f},{3.5f,26}},2.64f);
+        p.line({{9.6f,19},{16.8f,17.2f},{18.6f,21.4f}},2.5f);
+        break;
+    case Motif::Leap:
+        p.dot(18.5f,6.4f,2.8f);
+        p.line({{4,10},{10,11.5f},{15,10.5f},{19.3f,12.7f},{24.5f,9.6f}},2.22f);
+        p.line({{15,10.5f},{11,16},{8.3f,20.75f},{3.6f,19}},2.64f);
+        p.line({{11,16},{18.8f,16.8f},{21.6f,23.6f}},2.5f);
+        p.line({{2.4f,25.1f},{9.7f,25},{11.2f,29}},1.8f,.83f);
+        p.line({{24.2f,29},{25.6f,25.2f},{30,25.2f}},1.8f,.83f);
+        break;
+    case Motif::Wade:
+    case Motif::Swim:
+        if(kind==Motif::Swim){
+            p.dot(22.1f,11.f,3.34f);
+            p.line({{4.4f,17.9f},{13.4f,13.3f},{19.8f,16.2f}},2.9f);
+            p.line({{14.8f,14.f},{10.f,7.7f},{16.1f,4.4f}},2.6f);
+        }else{
+            p.dot(17.9f,5.6f,2.98f);
+            p.line({{16.5f,10.1f},{13.7f,16.6f},{10.1f,20.4f}},2.8f);
+            p.line({{14.1f,15.7f},{19.4f,15.7f},{20.6f,20.8f}},2.1f);
+            p.line({{7.f,15.2f},{10.6f,10.3f},{16.f,10.1f},{20.9f,12.f},{25.8f,10.6f}},1.92f);
+        }
+        for(float y:{20.6f,26.3f}){
+            p.start(2,y);p.bend(5.5f,y+3.6f,9,y);
+            p.bend(12.5f,y+3.6f,16,y);p.bend(19.5f,y+3.6f,23,y);
+            p.bend(26.5f,y+3.6f,30,y);p.stroke(1.96f);
+        }
+        break;
+    case Motif::Glider:
+        // Swallow wings, two suspension lines and a seated pilot.
+        p.start(1.4f,12.4f);p.bend(7.6f,4.25f,16,4.25f,6);
+        p.bend(24.4f,4.25f,30.6f,12.4f,6);
+        p.bend(21,9.5f,16,13.3f);p.bend(10,9.5f,1.4f,12.4f);
+        p.stroke(1.8f);
+        for(float s:{-1.f,1.f}){
+            p.line({{16+s*10.1f,12.2f},{16+s*3.13f,21.9f}},1.68f);
+            p.start(16,4.5f);p.bend(16+s*4,6,16+s*5.45f,10.74f);p.stroke(1.47f,.86f);
+        }
+        p.dot(16,18.2f,2.15f);
+        p.line({{12.5f,21.2f},{16,22.2f},{19.5f,21.2f}},2.2f);
+        p.line({{16,22.2f},{16,25.6f},{19.7f,26.2f},{20.9f,29}},2.2f);
         break;
     case Motif::Pad:
         p.gamepad();

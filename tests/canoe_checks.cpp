@@ -100,7 +100,8 @@ void piersAndRecall(const World& w){
     setOut(c,{0,2},0);c.toggleFlight(w);
     require(!b.active()&&c.fly,"flight retains boat");
     c.toggleFlight(w);
-    require(w.canStand(flat(c.eye),c.feet().y),"failed to find landing after flight");
+    require(c.traverse.swimming()&&flat(c.eye)==vec2(0,2)&&!b.active(),
+            "flying off the canoe did not restore swimming at the current position");
 }
 void passage(const World& w){
     Camera c;auto& b=c.boat;

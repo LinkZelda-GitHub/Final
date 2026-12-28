@@ -92,7 +92,9 @@ void checkWalkAndWeather(const World& w){
     c.fov=70.f;c.jump(0);
     require(c.fov==70.f,"landmark changed field of view");
     c.toggleTour(w);c.move(w,{0,0,1},.12f);
-    require(!c.tour&&!c.fly,"W did not restore walking");
+    require(!c.tour&&!c.fly&&c.traverse.flying()&&std::abs(c.eye.x)<.001f,
+            "leaving tour did not restore gravity over the river");
+    c.jump(startView);
     for(float s:{-1.f,1.f})for(float z:docks){
         if(z==9.8f&&s>0)continue;
         c.eye={s*4.45f,lane+eyeHeight,z};c.yaw=-90*s;
@@ -196,7 +198,7 @@ void checkPanels(const World& w){
 }
 void checkPaths(const World& w){
     // Flood-fill a 20 cm grid. Bridge rails and shop corners are solid even at sprint speed.
-    constexpr int nx=345,nz=665; // Include both tower galleries and the two gate stairs.
+    constexpr int nx=605,nz=665; // Include the western mountain and both tower galleries.
     std::vector<int> grid(nx*nz);
     auto xy=[](int index){return vec2((index%nx-nx/2)*.2f,(index/nx-nz/2)*.2f);};
     auto index=[](vec2 p){return (nz/2+int(roundf(p.y*5)))*nx+nx/2+int(roundf(p.x*5));};
@@ -264,7 +266,7 @@ void checkPaths(const World& w){
     c.move(w,{0,0,1},12.f);
     require(c.eye.z>25.8f,"tunneling");
     c.toggleFlight(w);c.move(w,{0,1,0},67);
-    require(c.eye.y<=33,"flight bounds");
+    require(std::abs(c.eye.y-63)<.001f,"flight bounds");
     c.toggleFlight(w);
     require(!c.fly&&w.walkable({c.eye.x,c.eye.z}),"flight to walk");
     for(int k=0;k<720;k++){

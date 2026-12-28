@@ -469,6 +469,27 @@ void checkShortCuts(Traveler& actor,const Landmarks& marks){
     }
     require(std::min(high[0],high[1])>.085f,"normal sprint mistaken for a cut");
 }
+void checkLandingMarks(){
+    Footprints trail;
+    Footprints::Data data{};
+    std::array<Traveler::Boot,2> feet{{
+        {{-.08f,lane,0},{0,-1},0,true},{{.08f,lane,0},{0,-1},0,true}
+    }};
+    auto sample=[&](bool flying,float impact,float dt=.016f){
+        return trail.sample(data,feet,dt,.8f,.64f,flying,impact);
+    };
+    require(sample(false,0)==0,"initial pose created prints");
+    require(sample(true,0)==0,"airborne footprints");
+    require(sample(false,.85f)==2,"hard landing needs both heels");
+    float pressure=data.marks[0].shape.z;
+    require(pressure>.9f&&data.marks[0].shape.w*data.marks[1].shape.w<0,"bad landing force");
+    require(sample(false,.75f)==2,"landing stamped twice");
+    for(int i=0;i<4;++i)require(sample(true,0,.16f)==2,"jump erased marks early");
+    require(data.marks[0].shape.z==0,"a wet ripple outlasted the snow mark");
+    require(sample(false,.1f)==4&&data.marks[0].shape.z<pressure,"lighter landing");
+    for(int i=0;i<16;++i)sample(true,0,.2f);
+    require(sample(false,0)==0,"stale mark after a climb");
+}
 void checkFootprints(){
     Traveler actor(Traveler::Output::Palette);
     for(float speed:{.38f,2.15f,5.84f}){
@@ -647,6 +668,7 @@ int main(){
         checkShortCuts(actor,marks);
         checkOrientation(actor);
         checkFootprints();
+        checkLandingMarks();
         require(actor.mesh().idx==triangles&&size==actor.mesh().v.size(),"topology changed");
         checkMesh(actor.mesh());
         std::cout<<"Traveler geometry, locomotion and contact checks passed\n";

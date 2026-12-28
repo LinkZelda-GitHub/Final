@@ -73,7 +73,7 @@ vec3 riverMist(vec3 scene,vec2 coords,float z){
         float uncovered=mix(smoothstep(.006,.24,openSky.w),1.,outside);
         float sunlit=mix(sat(.6*openSky.w+dot(openSky.xyz,key.xyz)),1.,outside);
         float local=0.;
-        if(lampPower>.001)local=textureLod(irradiance,volume,0.).r;
+        if(lampPower>.001)local=lampField(p,volume).r;
         float shelter=mix(.092,1.,uncovered);
         float extinction=concentration*width*density*shelter;
         float transmit=exp(-extinction);

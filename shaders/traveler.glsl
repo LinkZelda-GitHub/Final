@@ -22,6 +22,10 @@ void travelerFinish(inout Finish f,int material,vec2 uv,vec3 tint,float dist){
     vec3 n=f.normal;
     float spray=max(0.,-dot(n.xz,flow.xy))*rain;
     float damp=wetness*(.29+.53*sat(n.y+.19)+.18*spray);
+    // Broad darkening along the actual waterline survives leaving the
+    // canal. The same wet hem appears in direct light and reflections.
+    float hem=worldPos.y-playerInfo.y-swimState.x;
+    damp=max(damp,swimState.w*(1.-smoothstep(-.11,.12,hem)));
     if(material==Gold){
         f.metallic=.79;
         f.rough=.343-.062*damp;
@@ -62,6 +66,13 @@ void travelerFinish(inout Finish f,int material,vec2 uv,vec3 tint,float dist){
         return;
     }
     vec3 grain=texture(surface,uv*4.79).rgb-.5;
+    if(material==Wood||material==Metal||material==Lacquer){
+        // Small bamboo ribs, polished grip and brass ferrules of the kite.
+        f.rough=(material==Wood?.59:.36)+.062*grain.r-.13*damp;
+        f.metallic=material==Metal?.61:.01;
+        f.albedo*=1.+.09*grain.g-.08*damp;
+        return;
+    }
     if(material==ActorPlate){
         // Beaten blue steel: scattered nicks cross the long brushed grain.
         vec3 polish=texture(surface,uv*vec2(.74,5.83)+.054*grain.rg).rgb-.5;

@@ -1,4 +1,5 @@
 #include "canoe.hpp"
+#include "waterway.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -115,7 +116,7 @@ void recall(Canoe& b,float dt){
 }
 }
 int nearbyPier(const Camera& c){
-    if(c.fly||c.tour||c.inspecting)return -1;
+    if(c.fly||c.tour||c.inspecting||c.traverse.controlling())return -1;
     int closest=-1;
     float nearest=2.13f;
     for(int i=0;i<int(piers.size());i++){
@@ -177,7 +178,20 @@ void paddle(Camera& c,const World& w,vec2 keys,float dt,bool sprint){
     if(b.state==Canoe::Moored||dt<=0)return;
     if(b.state==Canoe::Calling){
         float z=b.center.y;
-        recall(b,dt);
+        // Break the approach into short segments. A swimmer may have
+        // entered the fairway since the player called the boat.
+        float left=dt;
+        while(left>0){
+            Canoe next=b;
+            float part=std::min(left,1.f/60);
+            recall(next,part);
+            if(!c.fly&&c.feet().y<.54f&&canoeTop(next,flat(c.eye),.21f)>-1.f){
+                b.speed=0;
+                return;
+            }
+            b=next;
+            left-=part;
+        }
         if(b.state==Canoe::Calling)b.speed=(z-b.center.y)*cosf(glm::radians(b.yaw))/dt;
         return;
     }

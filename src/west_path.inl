@@ -6,6 +6,8 @@ const vec3 pinewood=rgb(0x825638),railWood=rgb(0x6b4029),brass=rgb(0xb6874b);
 const vec3 granite=rgb(0x9f9d8c),slate=rgb(0x676c62);
 constexpr const char *trail="西山茶径",*poolBridge="听泉桥",*lookout="观澜亭";
 constexpr float dryingX=-30.19f,dryingZ=-4.14f,dryingHalf=1.39f;
+// Leave the rear doorway steps and their stone sills clear of the bank.
+constexpr float wallFront=26.06f,wallBack=26.22f;
 
 // A graded bank meets the two staircases and disappears into the existing
 // hills behind them. Cut a shallow ravine beneath both bridges.
@@ -23,21 +25,120 @@ float slope(float x,float z){
     y=glm::mix(y,11.65f+1.52f*sinf(.31f*z)+1.08f*cosf(.54f*x+.127f*z),
                glm::smoothstep(32.75f,38.5f,x));
     float ends=glm::smoothstep(0.f,6.4f,std::min(z+34.f,13.2f-z));
-    return .18f+ends*y*glm::smoothstep(25.75f,26.21f,x)*(1.f-glm::smoothstep(39.f,48.f,x));
+    float bank=.18f+ends*y*glm::smoothstep(wallFront,wallBack,x)*(1.f-glm::smoothstep(39.f,48.f,x));
+    // A shallow cutting between tea bushes leads out of the pavilion.
+    // Keep the sampled bank below the paving, including the triangles
+    // interpolated across either edge of the cut.
+    float trail=glm::smoothstep(32.42f,33.45f,x)*(1.f-glm::smoothstep(38.55f,40.f,x));
+    trail*=1.f-glm::smoothstep(2.01f,3.15f,std::abs(z-summitZ));
+    return glm::mix(bank,std::min(bank,top-.27f),trail);
+}
+// Render the bed of the ravine from the same cross-sections as its
+// water. The profile reaches both lips, then falls away beneath the spray.
+struct Section {float x,y,radius,speed;};
+constexpr Section profile[]={
+    {-35.32f,9.88f,.392f,.35f},{-34.79f,9.788f,.525f,.51f},{-34.44f,9.695f,.522f,.72f},
+    {-34.26f,9.512f,.481f,1.07f},{-34.071f,9.095f,.453f,1.46f},{-33.88f,8.331f,.405f,2.20f},
+    {-33.705f,7.426f,.357f,2.76f},{-33.59f,6.816f,.482f,3.17f},{-33.416f,6.809f,.681f,.98f},
+    {-32.88f,6.772f,.85f,.561f},{-30.53f,6.722f,.756f,.46f},{-29.87f,6.68f,.592f,.563f},
+    {-29.65f,6.603f,.523f,.79f},{-29.52f,6.426f,.494f,1.136f},{-29.35f,6.014f,.456f,1.68f},
+    {-29.184f,5.322f,.402f,2.25f},{-28.981f,5.275f,.654f,.898f},{-28.39f,5.24f,.812f,.564f},
+    {-27.14f,5.174f,.851f,.478f},{-26.61f,5.098f,.576f,.362f}
+};
+vec3 point(Section q){
+    return {q.x,q.y,stream+.089f*sinf(1.73f*q.x)};
+}
+float bedHeight(float x,float z,float soil){
+    unsigned i=1;
+    while(i+1<std::size(profile)&&x>profile[i].x)++i;
+    auto a=profile[i-1],b=profile[i];
+    float t=glm::clamp((x-a.x)/(b.x-a.x),0.f,1.f);
+    vec3 center=glm::mix(point(a),point(b),t);
+    float width=glm::mix(a.radius,b.radius,t);
+    float lateral=std::abs(z-center.z);
+    float depth=.105f+.232f*glm::smoothstep(.43f,.78f,width);
+    // The current scours a deeper groove through the two timber bays.
+    // Include the cross-beams in the clearance and ease down before the
+    // first shoulder reaches them. Both channels remain shallow enough
+    // to keep a foot planted.
+    constexpr float headroom=.334f+walkHeight+.121f;
+    float bottom=glm::mix(center.y-depth,bridge-headroom,glm::smoothstep(-33.59f,brow-.27f,x));
+    // A shallow ramp of gravel joins the two channels below the little
+    // cascade. Keep its grade traversable in both directions.
+    float high=upper+.84f,low=inside-.15f;
+    bottom=glm::mix(bottom,tea-headroom,glm::clamp((x-high)/(low-high),0.f,1.f));
+    float bed=glm::mix(bottom,center.y+.026f,glm::smoothstep(.52f,1.07f,lateral/width));
+    float fade=std::max(glm::smoothstep(width+.05f,width+.53f,lateral),
+                        glm::smoothstep(.02f,.32f,std::abs(x-center.x)));
+    return glm::mix(bed,soil,fade);
+}
+// Subdivide only the gully. The outer edges still interpolate the original
+// bank vertices so there is no lip where the grassy hillside resumes.
+void bedPatch(World& w,const Vertex& a,const Vertex& b,const Vertex& c,const Vertex& d){
+    auto sample=[&](float x,float z){
+        float u=(x-a.p.x)/(b.p.x-a.p.x),v=(z-a.p.z)/(d.p.z-a.p.z);
+        vec3 n=glm::mix(glm::mix(a.n,b.n,u),glm::mix(d.n,c.n,u),v);
+        float y=glm::mix(glm::mix(a.p.y,b.p.y,u),glm::mix(d.p.y,c.p.y,u),v);
+        constexpr float e=.046f;
+        float dx=e*n.x/n.y,dz=e*n.z/n.y;
+        vec3 normal{bedHeight(x-e,z,y+dx)-bedHeight(x+e,z,y-dx),2*e,
+                    bedHeight(x,z-e,y+dz)-bedHeight(x,z+e,y-dz)};
+        return Vertex{{x,bedHeight(x,z,y),z},glm::normalize(normal),{-x,z},a.tint};
+    };
+    auto strip=[&](float left,float right){
+        int steps=std::max(1,int(std::ceil((left-right)/.26f)));
+        for(int i=0;i<steps;i++){
+            float x0=glm::mix(left,right,float(i)/steps),x1=glm::mix(left,right,float(i+1)/steps);
+            for(int j=0;j<6;j++){
+                float z0=glm::mix(a.p.z,d.p.z,j/6.f),z1=glm::mix(a.p.z,d.p.z,(j+1)/6.f);
+                land::patch(w,sample(x0,z0),sample(x1,z0),sample(x1,z1),sample(x0,z1));
+            }
+        }
+    };
+    float x=a.p.x;
+    for(int i=int(std::size(profile))-1;i>=0;i--){
+        if(profile[i].x>=x||profile[i].x<=b.p.x)continue;
+        strip(x,profile[i].x);
+        x=profile[i].x;
+    }
+    strip(x,b.p.x);
 }
 void bank(World& w){
-    constexpr float stations[]={25.75f,26.22f,28.41f,29.21f,30.57f,32.7f,34.1f,36.1f,38.5f,42.5f,48.f};
+    constexpr float stations[]={wallFront,wallBack,28.41f,29.21f,30.57f,32.7f,34.1f,36.1f,38.5f,42.5f,48.f};
     auto pt=[](float x,float z){
         constexpr float k=.29f;
-        vec3 n{slope(x+k,z)-slope(x-k,z),2*k,slope(x,z-k)-slope(x,z+k)};
+        float left=x==wallBack?x:x-k;
+        vec3 n{(slope(x+k,z)-slope(left,z))*(2*k/(x+k-left)),2*k,slope(x,z-k)-slope(x,z+k)};
         return Vertex{{-x,slope(x,z),z},glm::normalize(n),{x,z},vec4(rgb(0x516a42),float(Hillside))};
     };
-    for(int iz=0;iz<61;iz++){
-        float z=-34.f+.795f*iz;
+    // The grading changes abruptly behind the drying terrace. Include
+    // both cuts as sample rows so the long triangle diagonal cannot fill
+    // the corner of the terrace with a wedge of soil.
+    std::vector<float> rows{dryingZ-dryingHalf-.02f,dryingZ+dryingHalf+.02f};
+    for(int iz=0;iz<=61;iz++)rows.push_back(-34.f+.795f*iz);
+    std::sort(rows.begin(),rows.end());
+    for(size_t iz=1;iz<rows.size();iz++){
+        float z=rows[iz-1],end=rows[iz];
         for(unsigned i=1;i<std::size(stations);i++){
-            float x0=stations[i-1],x1=stations[i],end=z+.795f;
+            float x0=stations[i-1],x1=stations[i];
             auto a=pt(x0,z),b=pt(x1,z),c=pt(x1,end),d=pt(x0,end);
-            w.block((a.p+c.p)*.5f).mesh.quad(a,b,c,d);
+            if(i==1&&std::max(b.p.y,c.p.y)>lane+.06f){
+                // At the outer edge the grass used to gain over six
+                // metres in less than a step. Continue the staircase masonry down
+                // to the soil, with a level coping at each change of grade.
+                int count=std::max(1,int(ceilf(std::abs(b.p.y-c.p.y)/.145f)));
+                float span=(end-z)/count;
+                for(int k=0;k<count;k++){
+                    float h=glm::mix(b.p.y,c.p.y,(k+.5f)/count);
+                    vec3 pos{-.5f*(x0+x1),.5f*h,z+(k+.5f)*span};
+                    vec3 size{x1-x0,h,span};
+                    w.box(pos-up(.053f),size-up(.106f),slate,BlueBrick);
+                    land::box(w,pos+up(.5f*h-.053f),{size.x,.106f,span},granite,Trim);
+                    w.barrier(pos,size);
+                }
+            }else if(i>1&&x0<36.f&&z<stream+1.5f&&end>stream-1.5f){
+                bedPatch(w,a,b,c,d);
+            }else land::patch(w,a,b,c,d);
         }
     }
 }
@@ -83,6 +184,7 @@ void steps(World& w,vec3 start,vec3 end,float width,int count){
         center.y=.5f*(start.y+bottom);
         size.y=start.y-bottom;
         w.box(center,size,slate,BlueBrick);
+        w.barrier(center,size);
         w.box({center.x,start.y-.098f,center.z},size*vec3(1,0,1)+vec3(.067f,.193f,.069f),
               granite*.892f,Trim);
     }
@@ -95,19 +197,26 @@ void slab(World& w,float left,float right,float from,float to,float y,const char
     w.deck(p,width,depth,label);
     w.box(p-up(.116f),{width,.232f,depth},granite,Paving);
     if(y==top)return;
-    w.box(p-up(.637f),{width-.064f,.861f,depth-.064f},slate,BlueBrick);
+    // Both first landings cantilever over the narrow footpath beside
+    // the lower flight. Keep standing room below the projecting bricks.
+    float masonry=y==first?.683f:.861f;
+    vec3 center=p-up(.2065f+.5f*masonry),size(width-.064f,masonry,depth-.064f);
+    w.box(center,size,slate,BlueBrick);
+    w.barrier(center,size);
 }
 
 void bridgeWalk(World& w,float left,float right,float y){
     float x=(left+right)*.5f,width=right-left,depth=north.upperFoot()-north.exit();
-    w.deck({x,y,stream},width,depth,poolBridge);
+    w.deck({x,y,stream},width,depth,poolBridge,true);
     for(int k=0;k<12;k++)
         w.box({x,y-.057f,north.exit()+depth*(k+.5f)/12.f},
               {width,.114f,depth/12.f-.005f},pinewood*(1.13f+.057f*sinf(2.45f*k)),Wood);
     for(float u:{left+.116f,right-.116f}){
-        w.box({u,y-.21f,stream},{.16f,.247f,depth+.182f},dark,Wood);
+        vec3 beam{u,y-.21f,stream},size{.16f,.247f,depth+.182f};
+        w.box(beam,size,dark,Wood);
+        w.faceBarrier(beam,size);
         for(float s:{-1.f,1.f})
-            w.beam({u,y-.33f,stream+s*.536f},{u,y-1.24f,stream+s*1.61f},.073f,railWood,Wood,true);
+            land::brace(w,{u,y-.33f,stream+s*.536f},{u,y-1.24f,stream+s*1.61f},.073f,railWood);
     }
 }
 
@@ -171,7 +280,8 @@ void teaWalk(World& w){
 void pavilion(World& w){
     slab(w,brow,outside,north.summit(),south.summit(),top,lookout);
     guard(w,{outside,top,north.summit()+.103f},{outside,top,south.summit()-.103f});
-    guard(w,{brow,top,north.summit()+.113f},{brow,top,south.summit()-.113f});
+    guard(w,{brow,top,north.summit()+.113f},{brow,top,summitZ-1.12f});
+    guard(w,{brow,top,summitZ+1.12f},{brow,top,south.summit()-.113f});
     Frame center(w,{-30.49f,top,summitZ});
     constexpr float span=1.876f,eave=3.138f;
     const vec3 umber=rgb(0x772e20),bronze=rgb(0xd99a51),teal=rgb(0x376559);
@@ -266,30 +376,29 @@ void boulder(World& w,vec3 p,vec3 scale,float phase){
         for(int k=0;k<2;k++){
             vec3 n=glm::normalize(glm::cross(point(i+1,k+1)-point(i,k),point(i+1,k)-point(i,k+1)));
             mesh.quad(vertex(i,k,n),vertex(i,k+1,n),vertex(i+1,k+1,n),vertex(i+1,k,n));
+            land::quad(w,point(i,k),point(i,k+1),point(i+1,k+1),point(i+1,k));
         }
         vec3 tip=p+up(.986f*scale.y);
         vec3 n=glm::normalize(glm::cross(tip-point(i,2),point(i+1,2)-point(i,2)));
         mesh.tri(vertex(i,2,n),{tip,up(1),{0,0},tint},vertex(i+1,2,n));
+        land::face(w,point(i,2),tip,point(i+1,2));
     }
 }
 
 void cascade(World& w){
+    // Inset each hold by the shin clearance. Hands catch the exposed
+    // rock on ascent, but the rear heel can clear it on the way down.
+    float base=bridge-walkHeight-.455f;
+    for(int i=7;i>=3;--i){
+        auto lip=point(profile[i]);
+        float top=bedHeight(lip.x,lip.z,lip.y)-.017f;
+        w.faceBarrier({lip.x-shinRadius-.244f,.5f*(base+top),lip.z},
+                      {.488f,top-base,1.42f*profile[i].radius});
+        base=top-.021f;
+    }
     // Distance in UV space is integrated travel time. The stream widens
     // and slows in its two pools, then narrows and gathers speed again.
-    struct Section {float x,y,radius,speed;};
-    constexpr Section profile[]={
-        {-35.32f,9.88f,.392f,.35f},{-34.79f,9.788f,.525f,.51f},{-34.44f,9.695f,.522f,.72f},
-        {-34.26f,9.512f,.481f,1.07f},{-34.071f,9.095f,.453f,1.46f},{-33.88f,8.331f,.405f,2.20f},
-        {-33.705f,7.426f,.357f,2.76f},{-33.59f,6.816f,.482f,3.17f},{-33.416f,6.809f,.681f,.98f},
-        {-32.88f,6.772f,.85f,.561f},{-30.53f,6.722f,.756f,.46f},{-29.87f,6.68f,.592f,.563f},
-        {-29.65f,6.603f,.523f,.79f},{-29.52f,6.426f,.494f,1.136f},{-29.35f,6.014f,.456f,1.68f},
-        {-29.184f,5.322f,.402f,2.25f},{-28.981f,5.275f,.654f,.898f},{-28.39f,5.24f,.812f,.564f},
-        {-27.14f,5.174f,.851f,.478f},{-26.61f,5.098f,.576f,.362f}
-    };
     float time=0;
-    auto point=[](Section q){
-        return vec3{q.x,q.y,stream+.089f*sinf(1.73f*q.x)};
-    };
     // Three rails of whitewater break around the lip. Smooth normals
     // between sample stations prevent a fixed crease in the falling water.
     auto drop=[&](int i,float a,float clock){
@@ -314,8 +423,8 @@ void cascade(World& w){
         auto& sheet=w.block((a+b)*.5f).mesh;
         for(int k=-8;k<8;++k){
             float u=k*.125f,v=u+.125f;
-            sheet.quad(drop(i-1,u,time),drop(i,u,time+interval),
-                       drop(i,v,time+interval),drop(i-1,v,time));
+            land::spring(w,sheet,drop(i-1,u,time),drop(i,u,time+interval),
+                         drop(i,v,time+interval),drop(i-1,v,time),p.x>=upper||p.y-q.y<.6f*(q.x-p.x));
         }
         time+=interval;
         for(float side:{-1.f,1.f}){
@@ -432,12 +541,25 @@ void hedge(World& w,float x,float start,float end,float phase){
         }
         if(i){
             vec3 a=previous+dx(.415f),b=p+dx(.415f);
+            // Join the high planting bed to the back of the tea path
+            // rail wherever less than a boot's width separates the two.
+            // Draw the same closure that supports a stride across it.
+            if(x<29.2f){
+                for(auto* front:{&a,&b}){
+                    constexpr float rail=inside-.061f;
+                    if(std::abs(front->x-rail)<.127f)front->x=rail;
+                }
+            }
             float wall=x>32.f?.31f:1.26f;
             w.panel(a-up(wall),a+up(.072f),b+up(.072f),b-up(wall),slate*.76f,Crag);
             w.panel(a+up(.071f),a-dx(.94f),b-dx(.94f),b+up(.071f),rgb(0x644b38),Rock);
+            // Near the tapered ends of a hedge the stone bed projects
+            // past the leaves. It supports a boot along the entire row.
+            land::quad(w,a+up(.071f),a-dx(.94f),b-dx(.94f),b+up(.071f));
             for(int k=0;k<6;k++){
                 vec3 c=rgb(0x44662f)*w.rnd(.711f,1.043f);
                 w.panel(prior[k],prior[k+1],rim[k+1],rim[k],c,Grass);
+                land::quad(w,prior[k],prior[k+1],rim[k+1],rim[k]);
             }
             for(int j=0;j<3;j++){
                 int k=j+1;
@@ -487,8 +609,8 @@ void teaGardens(World& w){
     }
     for(int k=0;k<2;k++){
         float x=33.579f+1.533f*k;
-        hedge(w,x,-15.79f+.119f*k,-9.35f-.42f*k,3.4f+k);
-        hedge(w,x,-8.79f+.13f*k,.768f+.26f*k,.87f-k);
+        hedge(w,x,-15.79f+.119f*k,summitZ-1.79f-.16f*k,3.4f+k);
+        hedge(w,x,summitZ+1.82f+.09f*k,.768f+.26f*k,.87f-k);
     }
     hedge(w,29.127f,-15.774f,-11.973f,2.01f);
     for(int i=0;i<7;i++){

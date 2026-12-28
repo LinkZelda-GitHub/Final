@@ -1,4 +1,5 @@
 #include "walk_input.hpp"
+#include "traversal.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -41,7 +42,7 @@ float pace(const World& world,const Camera& c,vec2 dir,float base,bool sprint){
     return goal;
 }
 void brakeForImpact(const World& w,const Camera& c,vec2 axis,vec2 dir,
-                    float base,float dt,vec2& velocity,vec2& travel){
+                    float base,float dt,vec2& velocity,vec2& travel,bool allowDrop){
     // Preview the same capsule as navigation uses, including low obstacles
     // and the current positions of the sliding doors. Brake for a head-on
     // approach only. A diagonal slide must still carry us along the wall.
@@ -53,7 +54,8 @@ void brakeForImpact(const World& w,const Camera& c,vec2 axis,vec2 dir,
     float stopping=.5f*(sq(peak)-sq(minimum))/brake;
     float lead=peak*dt+stopping;
     Camera preview=c;
-    preview.move(w,{axis.x,0,axis.y},lead);
+    preview.move(w,{axis.x,0,axis.y},lead,allowDrop);
+    if(preview.traverse.flying()||preview.traverse.inWater())return;
     vec2 d(preview.eye.x-c.eye.x,preview.eye.z-c.eye.z);
     float free=glm::dot(dir,d);
     if(free>lead-.0001f||glm::length(d-dir*free)>.11f*(lead-free))return;
@@ -94,7 +96,7 @@ vec2 steer(vec2& velocity,vec2 dir,float target,float base,float dt){
 }
 }
 void WalkInput::move(const World& world,Camera& camera,vec2 axis,float baseSpeed,
-                     bool sprint,bool precise,float dt,bool assist){
+                     bool sprint,bool precise,float dt,bool assist,bool allowDrop){
     float amount=glm::length(axis);
     if(!(amount>1.e-5f)||!std::isfinite(amount)||!(baseSpeed>0)||!std::isfinite(baseSpeed)||!(dt>0)||
        camera.fly||camera.tour||camera.boat.active()){
@@ -106,12 +108,17 @@ void WalkInput::move(const World& world,Camera& camera,vec2 axis,float baseSpeed
     float yaw=glm::radians(camera.yaw);
     vec2 right(cosf(yaw),sinf(yaw)),front(right.y,-right.x);
     vec2 dir=right*axis.x+front*axis.y;
+    bool balanced=assist&&camera.traverse.perched&&balanceOnRail(world,camera.feet(),dir);
+    if(balanced)axis={glm::dot(dir,right),glm::dot(dir,front)};
     float goal=pace(world,camera,dir,baseSpeed,sprint&&!precise);
+    if(balanced)goal=std::min(goal,sprint&&!precise?2.44f:1.58f);
+    if(camera.traverse.spring)
+        goal*=1.f-.31f*glm::smoothstep(.025f,.35f,camera.traverse.waterDepth);
     goal*=std::min(1.f,amount)*(precise?.45f:1.f);
     vec2 travel;
     if(assist){
         travel=steer(velocity,axis,goal,baseSpeed,dt);
-        brakeForImpact(world,camera,axis,dir,baseSpeed,dt,velocity,travel);
+        brakeForImpact(world,camera,axis,dir,baseSpeed,dt,velocity,travel,allowDrop);
     }else{
         // Classic direct steering also serves pointer routes. Respect the
         // controller's requested slowdown immediately near a destination.
@@ -124,12 +131,54 @@ void WalkInput::move(const World& world,Camera& camera,vec2 axis,float baseSpeed
     float distance=glm::length(travel);
     if(distance<1.e-7f)return;
     vec3 start=camera.eye;
-    camera.move(world,{travel.x/distance,0,travel.y/distance},distance);
+    float prior=camera.bodyYaw;
+    camera.move(world,{travel.x/distance,0,travel.y/distance},distance,allowDrop);
     vec2 moved(camera.eye.x-start.x,camera.eye.z-start.z);
     // Never store a full sprint against a wall. A sideways move after a
     // blocked push must start from rest, just as a fresh key press does.
     // A reversal can integrate to less than a position ULP. That one
     // frame of negligible displacement is not a collision.
-    if(distance>.00001f&&glm::dot(moved,moved)<sq(distance*.065f))reset();
+    float actual=glm::length(moved);
+    vec2 requested=right*travel.x+front*travel.y;
+    bool same=glm::dot(lastIntent,dir)>.86f;
+    if(lastIntent==vec2{}){
+        // Starting from rest already facing the requested direction is
+        // also a continuous heading, even against a post on frame one.
+        float a=glm::radians(prior);
+        same=glm::dot(dir,vec2(sinf(a),-cosf(a)))>.999f;
+    }
+    lastIntent=dir;
+    if(distance>.00001f&&actual<distance*.065f){
+        // Contact at the seam between two posts can alternate between
+        // tiny displacements with opposite signs. Stop the run without
+        // discarding the last stable heading or the player's held input.
+        velocity={};
+        camera.bodyYaw=prior;
+        contact=.186f;
+        return;
+    }
+    // Clip the capsule immediately, but spread a deflection of the torso
+    // over a short part of one stride. Between balusters the collision
+    // normal can change several times within the same planted footstep.
+    // A deliberate turn, a release or a camera cut supersedes the filter.
+    if(!same||camera.traverse.active()){contact=0;return;}
+    // At high refresh rates even a 4-degree contact change can look
+    // like a flick. Scale the activation angle down with frame time.
+    if(glm::length(moved-requested)>std::min(.047f,3.6f*dt)*distance){
+        contact=.186f;
+        if(actual<dt*.055f||glm::dot(moved,requested)<=0.f){
+            camera.bodyYaw=prior;
+            return;
+        }
+    }else contact=std::max(0.f,contact-dt);
+    if(contact<=0)return;
+    float angle=std::remainder(camera.bodyYaw-prior,360.f);
+    float speed=glm::clamp(actual/dt/baseSpeed,.14f,1.25f);
+    float limit=(136.f+124.f*speed)*dt;
+    float weight=glm::smoothstep(0.f,.095f,contact);
+    float eased=angle*(1.f-expf(-dt*14.5f));
+    float turn=glm::clamp(glm::mix(angle,eased,weight),-limit,limit);
+    camera.bodyYaw=std::remainder(prior+turn,360.f);
+    if(std::abs(angle-turn)>.05f)contact=std::max(contact,dt+.001f);
 }
 } // namespace zh

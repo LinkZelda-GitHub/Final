@@ -10,6 +10,7 @@ void main(){gl_Position=vp*vec4(position,1.);}
 layout(location=1) in vec3 normal;
 layout(location=2) in vec2 uv;
 layout(location=3) in vec4 vertexColor;
+layout(location=8) in vec4 modelTint;
 layout(location=9) in vec3 vertexHook;
 out vec3 worldPos,N,color;
 out vec2 tex;
@@ -39,10 +40,10 @@ void main(){
     worldPos=p;
 #ifdef TRAVELER
     vec3 earlier=lastPosition;
-    if(viewParams.w>.5&&stroke.y<.001)earlier.xz+=priorLean.xy*ACTOR_SCALE*viewLean((earlier.y-priorLean.z)/ACTOR_SCALE,priorSleeves,priorLean.w);
+    if(viewParams.w>.5&&stroke.y<.001&&modelTint.w>=0.)earlier.xz+=priorLean.xy*ACTOR_SCALE*viewLean((earlier.y-priorLean.z)/ACTOR_SCALE,priorSleeves,priorLean.w);
     priorClip=priorCamera*vec4(earlier,1.);
 #endif
-    if(passID==0&&viewParams.w>.5&&stroke.y<.001){
+    if(passID==0&&viewParams.w>.5&&stroke.y<.001&&modelTint.w>=0.){
         // The stable walking anchor is over the feet. Set the shoulders
         // back relative to the eyes for the near view only. Both sole
         // contacts and all world-space shadows stay at the true pose.

@@ -4,6 +4,8 @@
 #include "exploration.hpp"
 #include "movement.hpp"
 #include "journey.hpp"
+#include "ascent.hpp"
+#include "river_trip.hpp"
 #include "bell.hpp"
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
@@ -46,6 +48,8 @@ struct Args {
     glm::vec2 target{};
     bool pick=false;
     bool smoke=false,showUI=false,benchmark=false,route=false,hidden=false;
+    bool ascent=false,river=false,quay=false;
+    int peak=0;
     bool profile=false,travelerFilm=false,paintingFilm=false,exploreFilm=false,movementFilm=false,journeyFilm=false;
     std::string path,model,gallery;
 };
@@ -77,6 +81,11 @@ Args arguments(int argc,char** argv,App& app){
         else if(arg=="--explore")a.exploreFilm=true;
         else if(arg=="--motion")a.movementFilm=true;
         else if(arg=="--journey")a.journeyFilm=true;
+        else if(arg=="--ascent")a.ascent=true;
+        else if(arg=="--river")a.river=true;
+        else if(arg=="--quay")a.quay=true;
+        else if(arg=="--foothill")a.peak=1;
+        else if(arg=="--summit")a.peak=2;
         else if(arg=="--detail"){
             app.options.detailHeight=glm::clamp(decimal(next()),.1f,1.85f)*travelerScale;
             app.options.detailDistance=glm::clamp(decimal(next()),.42f,5.2f);
@@ -138,7 +147,7 @@ Args arguments(int argc,char** argv,App& app){
         else if(arg=="--map")a.showUI=app.minimap=true;
         else if(arg=="--pin"){
             a.showUI=true;
-            app.guide.set(highlights[number(next(),1,int(highlights.size()))-1]);
+            app.guide.set(mapSite(number(next(),1,int(highlights.size()+peakMarks.size()))-1));
         }
         else if(arg=="--page"){a.showUI=app.menu=true;app.page=number(next(),0,menuPages-1);}
         else if(arg=="--panel")a.showUI=app.menu=true;
@@ -158,11 +167,16 @@ Args arguments(int argc,char** argv,App& app){
         throw std::runtime_error("--target needs a walking still without menu or debug buffers");
     if(a.powerStroke&&!a.sailing)throw std::runtime_error("--stroke requires --canoe");
     if(a.sailing&&(a.inspect||a.walkSeconds>0))throw std::runtime_error("Cannot walk or inspect equipment in --canoe");
-    int selected=int(a.travelerFilm)+int(a.paintingFilm)+int(a.exploreFilm)+int(a.movementFilm)+int(a.journeyFilm);
-    bool walk=a.exploreFilm||a.movementFilm||a.journeyFilm;
-    if(selected&&!a.filmRate&&!(walk&&a.benchmark))
+    int selected=int(a.travelerFilm)+int(a.paintingFilm)+int(a.exploreFilm)+int(a.movementFilm)+int(a.journeyFilm)+int(a.ascent)+int(a.river);
+    bool walk=a.exploreFilm||a.movementFilm||a.journeyFilm||a.ascent||a.river;
+    if((a.peak||a.ascent||a.quay||a.river)&&(a.customPosition||a.sailing||app.camera.tour||
+       int(a.peak!=0)+int(a.ascent)+int(a.river)+int(a.quay)>1))
+        throw std::runtime_error("Choose a single starting position");
+    if((a.ascent||a.river)&&!a.filmRate&&!a.benchmark&&a.path.empty())
+        throw std::runtime_error("--ascent or --river needs --shot FILE, --stream FPS or --benchmark N");
+    if(selected&&!a.filmRate&&!(walk&&a.benchmark)&&!((a.ascent||a.river)&&!a.path.empty()))
         throw std::runtime_error("Use --stream FPS, or --benchmark N for --explore, --motion and --journey");
-    if(walk&&a.route)throw std::runtime_error("Choose one of --explore, --motion, --journey and --route");
+    if(walk&&a.route)throw std::runtime_error("Choose one of --explore, --motion, --journey, --ascent, --river and --route");
     if(selected>1)throw std::runtime_error("Choose one film per stream");
     if(app.options.detailDistance>0&&(a.path.empty()||!app.camera.thirdPerson))
         throw std::runtime_error("--detail needs --shot PATH --third");
@@ -184,6 +198,18 @@ void placePlayer(const Args& a,App& app,World& world){
         app.camera.bodyYaw=app.camera.yaw=a.pose.z;
         app.camera.pitch=glm::clamp(a.pose.w,-pitchLimit,pitchLimit);
         app.camera.fly=a.airborne;app.camera.tour=false;
+        if(!a.airborne&&!a.sailing&&world.springAt(glm::vec2(a.pose))>0.f)
+            trackFoot(app.camera,world,app.camera.eye,1.f/60);
+    }
+    if(a.quay)riverTrip(app.camera);
+    if(a.river&&!a.path.empty()&&!a.benchmark){
+        RiverReel sequence;
+        sequence.seek(app.camera,world,app.options.air,app.time);
+    }
+    if(a.peak)peakTrip(app.camera,a.peak==2);
+    if(a.ascent&&!a.path.empty()&&!a.benchmark){
+        AscentReel sequence;
+        sequence.seek(app.camera,world,app.options.air,app.time);
     }
     if(a.facing)app.camera.bodyYaw=a.heading;
     if(a.sailing){
@@ -245,7 +271,7 @@ double difference(const std::vector<unsigned char>& a,const std::vector<unsigned
 }
 // Freeze the entire world for one eight-phase cycle. An uncentred resolve
 // makes a stationary view oscillate, even with a perfectly still camera.
-void checkStability(Renderer& renderer,int w,int h){
+void checkStability(Renderer& renderer,const World& world,int w,int h){
     Camera c;
     c.jump(startView);
     Clock day;
@@ -254,7 +280,7 @@ void checkStability(Renderer& renderer,int w,int h){
     settings.air.wind=0;
     settings.particles=false;
     auto draw=[&]{renderer.draw(c,day,settings,9.f,w,h);};
-    for(Quality quality:{Quality::Balanced,Quality::Native}){
+    auto measure=[&](Quality quality,const char* name){
         settings.quality=quality;
         ++c.relocation;
         for(int i=0;i<20;i++)draw();
@@ -272,10 +298,42 @@ void checkStability(Renderer& renderer,int w,int h){
             last.swap(pixels);
         }
         double samples=double(w)*h*8.;
-        std::cout<<"Static "<<(quality==Quality::Balanced?"balanced":"native")
+        std::cout<<"Static "<<(quality==Quality::Balanced?"balanced ":"native ")<<name
                  <<" mean delta "<<sum/samples<<", above 8: "<<100.*high/samples<<"%\n";
-        if(sum>samples*1.55||high>samples*.035)
+        if(sum>samples*.95||high>samples*.016)
             throw std::runtime_error("Temporal jitter in a stationary frame");
+    };
+    for(auto quality:{Quality::Balanced,Quality::Native})measure(quality,"street");
+    // A third-person wall orbit that used to pump the boom even while
+    // idle. Include the actual depth, history and post-processing passes.
+    c.eye={12.0442f,lane+eyeHeight,-37.7862f};
+    c.yaw=c.bodyYaw=123.873f;c.pitch=16.9878f;c.perspective(world,true);
+    measure(Quality::Balanced,"courtyard");
+
+    RiverReel reel;
+    reel.seek(c,world,settings.air,9.67f);
+    measure(Quality::Balanced,"swimming");
+    reel.seek(c,world,settings.air,12.76f);
+    measure(Quality::Native,"waterline");
+
+    // At the low swimming lens the wrist and eye are close to the same
+    // plane. A bad occlusion mask can hide both hands at once.
+    settings.temporal=settings.shadow=false;
+    for(int style=0;style<4;style++){
+        settings.style=style;
+        settings.firstBody=false;draw();
+        auto bare=validateFrame(w,h);
+        settings.firstBody=true;draw();
+        auto hands=validateFrame(w,h);
+        size_t lower=0,upper=0;
+        for(size_t i=0;i<hands.size();i+=4){
+            int delta=0;
+            for(int k=0;k<3;k++)delta+=std::abs(hands[i+k]-bare[i+k]);
+            if(delta>40)(i<hands.size()/2?lower:upper)++;
+        }
+        std::cout<<"Swim style "<<style<<" changed pixels below / above centre "<<lower<<" / "<<upper<<"\n";
+        if(lower<size_t(w)*h/650||upper>lower/2)
+            throw std::runtime_error("Missing hands or obstructed view at waterline");
     }
 }
 // Include the real mesh, per-step pose and depth test. An invisible foot
@@ -410,8 +468,26 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,Worl
         }
         if(a.showUI)drawUI(app,w,renderer.triangles());
     };
-    auto path=a.journeyFilm?journeyReel:a.movementFilm?movementReel:a.exploreFilm?explorationReel:nullptr;
-    int pathSeconds=a.journeyFilm?journeySeconds:a.movementFilm?movementSeconds:explorationSeconds;
+    AscentReel ascent;
+    RiverReel river;
+    auto replay=a.journeyFilm?journeyReel:a.movementFilm?movementReel:a.exploreFilm?explorationReel:nullptr;
+    bool path=replay||a.ascent||a.river;
+    const float initialHour=app.clock.hour;
+    auto runPath=[&](float t,float dt){
+        if(replay)return replay(app,w,t,dt);
+        app.time=t;
+        const auto& wind=app.options.air;
+        app.options.air.drift=wind.direction()*wind.speed()*t;
+        // Pass from afternoon into lamplight only in the film. Still
+        // frames and benchmarks use the selected hour without a time lapse.
+        if(a.filmRate)app.clock.hour=fmodf(initialHour+1.1f*glm::smoothstep(0.f,35.f,t)+
+            1.1f*glm::smoothstep(40.f,60.f,t)+2.5f*glm::smoothstep(62.f,71.f,t),24.f);
+        if(a.river)river.seek(app.camera,w,wind,t);
+        else ascent.seek(app.camera,w,wind,t);
+        app.guide.visit(app.camera,t);
+        return 0.f;
+    };
+    int pathSeconds=a.river?riverSeconds:a.ascent?ascentSeconds:a.journeyFilm?journeySeconds:a.movementFilm?movementSeconds:explorationSeconds;
     if(a.filmRate){
         app.travel.centerDot=false;
 #ifdef _WIN32
@@ -421,17 +497,19 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,Worl
         glBindFramebuffer(GL_FRAMEBUFFER,0);
         glReadBuffer(GL_BACK);
         std::vector<unsigned char> rgb(size_t(width)*height*3);
-        app.recording=true;
+        // The ascent demonstration also teaches the contextual controls.
+        // Keep its stamina ring, wind gauge and button legends visible.
+        app.recording=!a.ascent&&!a.river;
         int duration=path?pathSeconds:a.paintingFilm?paintingSeconds:
                      a.travelerFilm?travelerSeconds:showcaseSeconds;
         auto sequence=a.paintingFilm?paintingReel:a.travelerFilm?travelerReel:showcase;
         for(int i=0;i<duration*a.filmRate;i++){
             float t=float(i)/a.filmRate;
             float dt=1.f/a.filmRate;
-            float delta=path?path(app,w,t,dt):sequence(app,w,t,dt);
+            float delta=path?runPath(t,dt):sequence(app,w,t,dt);
             if(delta>.14f)
                 throw std::runtime_error("Blocked path at "+std::to_string(t));
-            if(!a.movementFilm&&!a.journeyFilm)app.hud=t<37.f||t>=44.f;
+            if(!a.movementFilm&&!a.journeyFilm&&!a.ascent&&!a.river)app.hud=t<37.f||t>=44.f;
             frame();
             glReadPixels(0,0,width,height,GL_RGB,GL_UNSIGNED_BYTE,rgb.data());
             checkGL();
@@ -569,7 +647,7 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,Worl
             }
         }
         if(!a.showUI){
-            checkStability(renderer,width,height);
+            checkStability(renderer,w,width,height);
             checkLandings(renderer,w,width,height);
             checkPaint(renderer,width,height);
         }
@@ -596,7 +674,7 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,Worl
                 int target=i*rate*pathSeconds/a.frames;
                 while(simulationStep<=target){
                     float t=float(simulationStep++)/rate;
-                    if(path(app,w,t,1.f/rate)>.14f)
+                    if(runPath(t,1.f/rate)>.14f)
                         throw std::runtime_error("Blocked benchmark route at "+std::to_string(t));
                 }
                 return;

@@ -1,4 +1,5 @@
 #include "world.hpp"
+#include "terrain.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -73,6 +74,10 @@ struct Frontage {
     }
     void bar(float x,float y,float z,float width,float tall,float relief,vec3 color,Surface s=Wood){
         g.box({x,y,z},{width,tall,relief},color,s);
+    }
+    void ledge(float x,float y,float z,float width,float tall,float depth,vec3 colour,Surface material){
+        bar(x,y,z,width,tall,depth,colour,material);
+        g.faceBarrier({x,y,z},{width,tall,depth});
     }
     void frame(float x,float y,float z,float width,float tall,float t,float relief,vec3 color,Surface s=Wood){
         float v=width*.5f-t*.5f,h=tall*.5f-t*.5f;
@@ -151,13 +156,14 @@ struct Frontage {
     void sash(float x,float y,float z,float width,float tall,bool lit,bool shutter,bool flush=false){
         face(x,y,z,width,tall,lit?rgb(0xd2ab7b):rgb(0x756954),Window);
         frame(x,y,z+.028f,width+.11f,tall+.12f,.074f,.086f,wood);
-        bar(x,y-tall*.5f-.1f,z+(flush?-.062f:.045f),width+.32f,.102f,flush?.226f:.31f,granite,Rock);
-        bar(x,y+tall*.5f+.107f,z+(flush?-.062f:.06f),width+.26f,.139f,flush?.226f:.27f,slate,Trim);
+        ledge(x,y-tall*.5f-.1f,z+(flush?-.062f:.045f),width+.32f,.102f,flush?.226f:.31f,granite,Rock);
+        ledge(x,y+tall*.5f+.107f,z+(flush?-.062f:.06f),width+.26f,.139f,flush?.226f:.27f,slate,Trim);
         if(shutter){
             float u=x+width*.253f;
-            bar(u,y,z+.095f,width*.49f,tall,.061f,wood*1.38f,Blind);
-            frame(u,y,z+.14f,width*.495f,tall,.053f,.061f,wood);
-            face(u,y,z+.175f,width*.49f,.061f,wood);
+            float relief=flush?.049f:.095f;
+            bar(u,y,z+relief,width*.49f,tall,.061f,wood*1.38f,Blind);
+            frame(u,y,z+relief+.045f,width*.495f,tall,.053f,.061f,wood);
+            face(u,y,z+relief+.08f,width*.49f,.061f,wood);
         }else bar(x,y,z+.051f,.063f,tall,.051f,wood);
     }
     void loadingDoor(){
@@ -253,7 +259,7 @@ struct Frontage {
             bar(0,.274f,(-d-.61f)*.5f,2*w+.035f,.548f,d-.57f,granite*.78f,Bricks);
         }
         float lintelTop=rear?level:level-.222f;
-        bar(0,2.55f+(lintelTop-2.55f)*.5f,-.33f,2*w,lintelTop-2.55f,.6f,finish,masonry);
+        ledge(0,2.55f+(lintelTop-2.55f)*.5f,-.33f,2*w,lintelTop-2.55f,.6f,finish,masonry);
         for(int k:{-1,1}){
             float x=k*xcenter;
             bar(k*(w-pier*.5f),1.28f,-.302f,pier,2.56f,.638f,finish,masonry);
@@ -297,7 +303,7 @@ struct Frontage {
         // hollow profile and individual spokes so light passes through them.
         Frame local(g,{x,0,.397f});
         const vec3 rubber=rgb(0x323331),spoke=rgb(0x979992),paint=design==2?jade:iron;
-        g.wall(vec3(0),1.836f,.377f);
+        g.wall(vec3(0),1.836f,.377f,0,1.06f);
         g.frame=glm::rotate(g.frame,-.067f,dx(1));
         for(float s:{-1.f,1.f}){
             vec3 hub{s*.542f,.341f,0};
@@ -393,12 +399,15 @@ struct Frontage {
                     face(k*.362f,1.695f,.106f,.566f,.864f,rgb(0xae9e84),Window);
                     fillet(k*.362f,.67f,.109f,.568f,.908f,.021f,wood*1.64f);
                 }
-                if(!shop)bar(0,.075f,.21f,1.85f,.15f,.447f,granite,Rock);
+                if(!shop){
+                    bar(0,.075f,.21f,1.85f,.15f,.447f,granite,Rock);
+                    g.deck({0,.15f,.21f},1.85f,.447f,nullptr);
+                }
                 bar(0,1.19f,.137f,.068f,2.219f,.067f,wood*1.26f);
             }
             for(float k:{-1.f,1.f})
                 sash(k*w*.61f,1.649f,.033f,throughHouse()?1.037f:1.156f,1.226f,k<0,design==3);
-            bar(0,2.47f,.19f,2.14f,.149f,.402f,slate,Trim);
+            ledge(0,2.47f,.19f,2.14f,.149f,.402f,slate,Trim);
             if(!rear){
                 if((design==2||design==3||design==6)&&std::abs(g.pos(vec3(0)).x)<12.91f)
                     bicycle(-w*.624f);
@@ -413,15 +422,18 @@ struct Frontage {
         }
         for(float k:{-1.f,1.f}){
             Frame end(g,{k*w,0,-d*.5f},k*PI*.5f);
-            if(!rear||design%2)sash(k*d*.208f,1.824f,.012f,1.139f,1.122f,false,design%3==0);
+            // Two opposing stone sills need to leave a shoulder-width
+            // passage through the narrow alleys between adjoining houses.
+            if(!rear||design%2)sash(k*d*.208f,1.824f,.012f,1.139f,1.122f,false,design%3==0,true);
             if(upper)for(float j:{-1.f,1.f}){
                 if(k==passageSide&&std::abs(-d*(.5f+k*j*.215f)-passageZ)<1.56f)continue;
-                sash(j*d*.215f,level+1.5f,.012f,1.174f,1.188f,k*j>0,false);
+                sash(j*d*.215f,level+1.5f,.012f,1.174f,1.188f,k*j>0,false,true);
             }
             // Round drainpipe bends into the downspout and is clamped to the wall.
             float a=k*(d*.5f-.375f);
             vec3 pipe=iron*1.26f;
             g.beam({a,.249f,.096f},{a,height,.096f},.065f,pipe,Metal);
+            g.faceBarrier({a,(height+.249f)*.5f,.096f},{.13f,height-.249f,.13f});
             g.beam({a,.257f,.096f},{a,.11f,.239f},.063f,pipe,Metal);
             for(float y=.71f;y<height;y+=1.917f)bar(a,y,.085f,.164f,.056f,.182f,iron,Metal);
         }
@@ -440,11 +452,11 @@ struct Frontage {
             g.beam(a-up(.155f),b-up(.155f),.047f,granite,Rock,true);
             g.beam(a+up(.929f),b+up(.929f),.043f,iron,Metal,true);
             g.beam(a+up(.175f),b+up(.175f),.024f,iron,Metal,true);
-            if(shop){
-                // The plan has a bowed outline. Follow each actual rail segment
-                // so the curved tip is usable without letting feet overhang.
-                float extent=std::max(a.z,b.z)-z;
-                g.deck({(a.x+b.x)*.5f,level,z+.5f*extent},b.x-a.x,extent,balconyName());
+            {
+                // Upper balconies without shop entrances are reachable
+                // from the roof too. Only shop balconies are map stops.
+                float extent=std::max(a.z,b.z)-joint;
+                g.deck({(a.x+b.x)*.5f,level,joint+.5f*extent},b.x-a.x,extent,shop?balconyName():nullptr);
                 Frame edgeFrame(g,(a+b)*.5f,atan2f(a.z-b.z,b.x-a.x));
                 g.barrier(up(.485f),{glm::length(b-a)+.012f,.97f,.087f});
             }
@@ -473,10 +485,8 @@ struct Frontage {
             float x=(w-1.24f)*k;
             bar(x,level+.285f,z+.33f,.918f,.371f,.416f,rgb(0x935e47),Rock);
             bar(x,level+.438f,z+.33f,.995f,.099f,.472f,rgb(0xb9755c),Rock);
-            if(shop){
-                g.barrier({a.x,level+.498f,z+.286f},{.125f,.996f,.625f});
-                g.barrier({x,level+.267f,z+.33f},{1.01f,.534f,.49f});
-            }
+            g.barrier({a.x,level+.498f,z+.286f},{.125f,.996f,.625f});
+            g.barrier({x,level+.267f,z+.33f},{1.01f,.534f,.49f});
             for(int j=-1;j<=1;j++){
                 vec3 p{x+j*.312f,level+.617f,z+.353f};
                 g.oval(p,{.383f,.311f,.467f},rgb(0x619048),Leaves,g.rnd(0,3),Sprigs);
@@ -495,7 +505,7 @@ struct Frontage {
             bar(x,2.72f,z-.141f,.529f,.127f,.53f,molding,Plaster);
             fillet(x,1.587f,z+.065f,.233f,1.567f,.017f,granite,Rock);
             bar(x,h-.305f,z*.462f,.345f,.579f,z,molding,Plaster);
-            g.wall({x,0,z-.141f},.426f,.426f);
+            g.wall({x,0,z-.141f},.426f,.426f,0,level);
         }
         // A shallow masonry arch, including the inner reveal and moulded rim.
         constexpr int strips=20;
@@ -506,6 +516,10 @@ struct Frontage {
         for(int i=0;i<strips;i++){
             vec3 a=curve(i),b=curve(i+1),u(a.x,h,a.z),v(b.x,h,b.z);
             g.panel(a,b,v,u,molding,Plaster);
+            if(rear){
+                float low=.5f*(a.y+b.y);
+                g.faceBarrier({(a.x+b.x)*.5f,(low+h)*.5f,a.z-.156f},{b.x-a.x,h-low,.312f});
+            }
             g.panel(a-dz(.312f),b-dz(.312f),b,a,molding*.927f,Plaster);
             g.panel(u-dz(.312f),v-dz(.312f),b-dz(.312f),a-dz(.312f),molding,Plaster);
             g.beam(a+up(.025f),b+up(.025f),.037f,molding*.846f,Rock,true);
@@ -513,12 +527,18 @@ struct Frontage {
         bar(0,h-.108f,z+.051f,.163f,.27f,.142f,granite,Rock);
     }
     void upstairs(float z){
-        // The gallery and the projecting arcade have different floor plans.
+        // Back houses have a street-level wall. On arcades the upper
+        // storey projects past it, with a solid soffit over the lane.
+        auto block=[&](vec3 centre,vec3 size,vec3 colour,Surface material){
+            g.box(centre,size,colour,material);
+            if(rear&&arcade)g.faceBarrier(centre,size);
+        };
         if(openLoft())galleryEntrance(z);
         else{
-            bar(0,(height+level)*.5f,(z-d)*.5f,2*w,height-level,z+d,finish,masonry);
-            bar(0,level-.111f,(z-d)*.5f,2*w+.064f,.222f,z+d+.074f,arcade?molding:wood,arcade?Plaster:Wood);
-            bar(0,level+.042f,z+.058f,2*w+.163f,.087f,.21f,granite,Rock);
+            block({0,(height+level)*.5f,(z-d)*.5f},{2*w,height-level,z+d},finish,masonry);
+            block({0,level-.111f,(z-d)*.5f},{2*w+.064f,.222f,z+d+.074f},
+                  arcade?molding:wood,arcade?Plaster:Wood);
+            block({0,level+.042f,z+.058f},{2*w+.163f,.087f,.21f},granite,Rock);
         }
         for(int j=-1;j<=1;j++){
             if(openLoft()&&j==0){
@@ -539,8 +559,8 @@ struct Frontage {
             }
         }
         if(arcade)for(float k:{-1.f,1.f}){
-            bar(k*(w-.185f),level+(height-level)*.5f,z+.027f,.272f,height-level,.173f,molding,Plaster);
-            bar(k*(w-.185f),height-.33f,z+.071f,.378f,.151f,.253f,molding,Plaster);
+            block({k*(w-.185f),level+(height-level)*.5f,z+.027f},{.272f,height-level,.173f},molding,Plaster);
+            block({k*(w-.185f),height-.33f,z+.071f},{.378f,.151f,.253f},molding,Plaster);
         }
         if(gallery)balcony(z);
         else if(openLoft())balustrade(z);
@@ -553,7 +573,7 @@ struct Frontage {
         float width=2*w+.124f;
         g.panel(a-dx(width*.5f),a+dx(width*.5f),b+dx(width*.5f),b-dx(width*.5f),tile,Tile,{width,out});
         bar(0,y-.071f,z+out-.096f,width,.136f,.131f,wood);
-        bar(0,y-.023f,z+out-.017f,width+.055f,.047f,.139f,tile,Trim);
+        ledge(0,y-.023f,z+out-.017f,width+.055f,.047f,.139f,tile,Trim);
         if(!small){
             int count=int(width*5.47f);
             float pitch=width/count;
@@ -575,7 +595,7 @@ struct Frontage {
         for(float k:{-1.f,1.f}){
             float x=k*(w-.187f);
             g.beam({x,y-.522f,z+.051f},{x,y-.068f,z+out-.049f},.058f,wood,Wood,true);
-            g.beam(a+dx(k*w)-up(.067f),b+dx(k*w)-up(.067f),.077f,wood,Wood,true);
+            g.roofBeam(a+dx(k*w)-up(.067f),b+dx(k*w)-up(.067f),.077f,wood,Wood);
             bar(x,y-.14f,z+.131f,.198f,.243f,.421f,wood);
         }
     }
@@ -584,9 +604,52 @@ struct Frontage {
         float rise=arcade?.86f:1.348f;
         float ridge=(z-d)*.5f;
         float front=z+.356f,back=-d-.357f,half=(front-back)*.5f;
+        // A covered tile is not a second ledge inside a gable. Register
+        // only the exposed pitch and the top of each stone coping.
+        auto strip=[&](vec3 a,vec3 b,float span){
+            vec3 u=dx(span);
+            g.roofQuad(g.pos(a-u),g.pos(b-u),g.pos(b+u),g.pos(a+u));
+        };
+        auto coping=[&](vec3 a,vec3 b,float span,float base,float inset=0.f){
+            // Match the width used by the supporting prisms below.
+            // A sole overlapping the cap by a few millimetres must stay
+            // on the slope instead of alternating with the lower bricks.
+            strip(a,b,span+soleMargin);
+            // Keep the vertical solids just below the continuous top.
+            // Short sections prevent a tall end blocking the next step.
+            int count=std::max(1,int(std::ceil(std::abs(a.y-b.y)/.145f)));
+            for(int j=0;j<count;j++){
+                vec3 p=glm::mix(a,b,float(j)/count),q=glm::mix(a,b,float(j+1)/count);
+                float h=std::min(p.y,q.y)-base-.025f;
+                g.faceBarrier({a.x,base+h*.5f,(p.z+q.z)*.5f},{span*2,h,q.z-p.z-inset*2});
+            }
+        };
+        float pitch=w-.2795f;
         for(float k:{-1.f,1.f}){
             vec3 a{0,height-.135f,ridge+k*half},b{0,height+rise,ridge};
-            g.panel(a-dx(k*w),a+dx(k*w),b+dx(k*w),b-dx(k*w),cap,Tile,{2*w,half});
+            g.panel(a-dx(k*w),a+dx(k*w),b+dx(k*w),b-dx(k*w),cap,Tile,{2*w,half},{},false);
+            vec3 eave=a;
+            if(arcade&&k>0){
+                // The tile apron still projects in front of the parapet.
+                strip(a,glm::mix(a,b,.161f/half),w);
+                eave=glm::mix(a,b,.646f/half);
+                g.faceBarrier({0,height-.221f,z+.082f},{2*w+.174f,.227f,.487f});
+            }
+            // The bed of lime mortar tapers from the ridge cap down to
+            // the curved tiles. Use the actual bevel for support too. A
+            // single vertical jump at this joint used to swallow a boot
+            // whenever a long stride also climbed the approach slope.
+            vec3 skirt=glm::mix(b,a,.384f/half);
+            vec3 shoulder=b+up(.127f)+dz(k*.142f);
+            vec3 width=dx(k*pitch);
+            g.panel(skirt-width,skirt+width,shoulder+width,shoulder-width,cap*.96f,
+                    Trim,{2*pitch,glm::length(shoulder-skirt)});
+            strip(eave,skirt,pitch);
+            strip(skirt,shoulder,pitch);
+            g.faceBarrier({0,height-.184f,a.z-k*.116f},{2*w+.221f,.139f,.242f});
+            vec3 peak=b+up(.1845f)+dz(k*.0865f);
+            strip(b+up(.1845f),peak,pitch);
+            strip(peak,shoulder,pitch);
             bar(0,height-.184f,a.z-k*.116f,2*w+.221f,.139f,.242f,cap,Trim);
             bar(0,height-.262f,a.z-k*.235f,2*w+.061f,.14f,.313f,wood);
         }
@@ -604,16 +667,34 @@ struct Frontage {
         };
         for(float k:{-1.f,1.f}){
             float x=(w-.054f)*k;
+            // The horizontal ridge still projects beyond the gable.
+            g.faceBarrier({k*(w+.0195f),height+rise+.138f,ridge},{.106f,.093f,.173f});
+            g.faceBarrier({k*(w+.00375f),height+rise,ridge},{.0745f,.254f,.284f});
             bar(k*(w-.075f),height-.027f,ridge,.207f,.143f,half*2,cap,Trim);
-            vec3 offset=dx(.205f*k);
+            g.faceBarrier({k*(w-.075f),height-.027f,ridge},{.207f,.143f,half*2});
+            vec3 offset=dx(.205f*k),lip=dx(.123f);
+            // Join the curved stone caps at shared cross-sections. The
+            // previous isolated beams left a notch at every change of slope.
+            auto capOffset=[&](int j){
+                vec3 v=silhouette(std::min(j+1,divisions),x)-silhouette(std::max(0,j-1),x);
+                return up(.123f*std::sqrt(1.f+sq(v.y/v.z)));
+            };
             for(int j=0;j<divisions;j++){
                 vec3 a=silhouette(j,x),b=silhouette(j+1,x);
                 vec3 u{x,height,a.z},v{x,height,b.z};
                 g.panel(u,a,b,v,finish,masonry);
                 g.panel(u-offset,v-offset,b-offset,a-offset,finish,masonry);
-                g.panel(a,b,b-offset,a-offset,cap,Trim);
+                vec3 p=a-offset*.5f,q=b-offset*.5f;
+                vec3 top=p+capOffset(j),end=q+capOffset(j+1);
+                vec3 lower=p*2.f-top,last=q*2.f-end;
+                g.panel(top-lip,end-lip,end+lip,top+lip,cap,Trim);
+                g.panel(lower+lip,last+lip,last-lip,lower-lip,cap,Trim);
+                g.panel(lower-lip,last-lip,end-lip,top-lip,cap,Trim);
+                g.panel(lower+lip,top+lip,end+lip,last+lip,cap,Trim);
+                if(j==0)g.panel(lower-lip,top-lip,top+lip,lower+lip,cap,Trim);
+                if(j+1==divisions)g.panel(last+lip,end+lip,end-lip,last-lip,cap,Trim);
+                coping(top,end,.123f,height-.042f);
                 vec3 drop=up(wok?.118f:.076f);
-                g.beam(a-offset*.5f,b-offset*.5f,.123f,cap,Trim,true);
                 g.panel(a-drop+dx(.027f*k),a+dx(.027f*k),b+dx(.027f*k),b-drop+dx(.027f*k),cap,Trim);
                 if(wok){
                     vec3 band=dx(.016f*k)-up(.223f);
@@ -631,6 +712,13 @@ struct Frontage {
             bar(0,height+.503f,z-.048f,2*w+.172f,.12f,.485f,slate,Trim);
             bar(0,height+.616f,z-.018f,w*.822f,.564f,.411f,molding,Plaster);
             bar(0,height+.904f,z-.009f,w*.918f,.135f,.541f,slate,Trim);
+            float shoulder=w*.459f;
+            coping({0,height+.9715f,z-.2795f},{0,height+.9715f,z+.2615f},shoulder,height-.22f,.066f);
+            for(float k:{-1.f,1.f}){
+                float x=k*(w+.086f+shoulder)*.5f;
+                coping({x,height+.563f,z-.2905f},{x,height+.563f,z+.1945f},
+                       (w+.086f-shoulder)*.5f,height-.22f,.077f);
+            }
             for(int j=-3;j<=3;j++){
                 face(j*w*.26f,height+.159f,z+.13f,w*.193f,.328f,granite*.81f,Rock);
                 fillet(j*w*.26f,height+.159f,z+.147f,w*.148f,.217f,.022f,molding,Plaster);
@@ -670,7 +758,7 @@ struct Frontage {
                 float x=(design==7?-1.f:1.f)*(w-.984f);
                 float h=arcade?3.322f:3.043f;
                 float end=arcade?z+1.081f:1.637f;
-                bar(x,h,end*.5f,.066f,.069f,end,iron,Metal);
+                ledge(x,h,end*.5f,.066f,.069f,end,iron,Metal);
                 bar(x,h,end,.09f,.09f,.078f,brass,Gold);
                 Frame local(g,{x,h-.513f,end-.37f},PI*.5f);
                 g.frame=glm::scale(g.frame,vec3(.92f,.883f,1));
@@ -694,18 +782,21 @@ struct Frontage {
         for(float k:{-1.f,1.f}){
             float x=k*(w-(arcade?.738f:.438f));
             if(rear&&k<0)continue;
-            if(arcade)bar(x,2.974f,z-.053f,.062f,.258f,.071f,iron,Metal);
+            // Centre the shop hooks under the stone arch. Their shades
+            // sit behind the outward faces of the two climbable posts.
+            float hookZ=arcade?z-(rear?.053f:.142f):.911f;
+            if(arcade)bar(x,2.974f,hookZ,.062f,.258f,.071f,iron,Metal);
             // A house lamp bears a blessing. A shop uses a character from
             // its own lintel, e.g. 云 for 云水居 and 茶 for 兰亭茶.
             int emblem=shop?word+((design==1||design==4)?2:0):resident==None?FortuneMark:letter(0);
-            g.lantern({x,arcade?2.928f:2.958f,arcade?z-.053f:.911f},
-                      rear?.612f:.794f,design==4||design==1,emblem);
+            land::hangingLamp(g,{x,arcade?2.928f:2.958f,hookZ},
+                              rear?.612f:.794f,design==4||design==1,emblem);
         }
         if(gallery&&!rear){
             for(float k:{-1.f,1.f}){
                 float x=k*(w-.514f);
                 bar(x,height-.312f,z+.44f,.067f,.108f,.913f,wood);
-                g.lantern({x,height-.327f,z+.787f},.643f,design==1,PlumSpray);
+                land::hangingLamp(g,{x,height-.327f,z+.787f},.643f,design==1,PlumSpray);
             }
         }
     }
@@ -715,7 +806,7 @@ struct Frontage {
 #include "courtyard_homes.inl"
 
     void build(){
-        if(rear)g.wall({0,0,-d*.5f+.06f},2*w,d+.23f);
+        if(rear)g.wall({0,0,-d*.5f+.06f},2*w,d+.23f,0,height);
         float z=arcade?.669f:0.f;
         shopfront();
         sidewalls();
@@ -724,6 +815,17 @@ struct Frontage {
         if(upper)upstairs(z);
         else if(!terrace)bar(0,(height+level)*.5f,-d*.5f,2*w,height-level,d,finish,masonry);
         if(!terrace)roofline(z);
+        if(!rear){
+            // The walking collision stops at the lintel. Above it the
+            // eaves, upper storey and arcade can be reached from outside.
+            float lip=level-.19f;
+            g.faceBarrier({0,.5f*(lip+2.568f),.004f},{2*w,lip-2.568f,.205f});
+            if(!terrace&&!openLoft())
+                g.faceBarrier({0,.5f*(lip+height),.5f*(z-d)},{2*w,height-lip,d+z});
+            else if(!terrace)
+                g.faceBarrier({0,.5f*(level+height),-d+.079f},{2*w,height-level,.173f});
+            if(arcade)g.faceBarrier({0,level-.348f,z-.13f},{2*w,.684f,.341f});
+        }
         identity(z);
         if(throughHouse())walkThrough(z);
         else if(shop)interior(z);

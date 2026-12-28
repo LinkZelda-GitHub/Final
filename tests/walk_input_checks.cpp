@@ -199,8 +199,76 @@ void contact(){
     }
 }
 
+void glance(){
+    // Sprint diagonally into a run of stone posts and out the far side.
+    // Collision response stays exact, only the target torso turn is eased.
+    for(int rate:{20,30,60,144}){
+        World w;
+        w.barrier({12,1.85f,10.f},{5.f,1.7f,.115f});
+        for(int i=0;i<9;++i)w.barrier({10.1f+.52f*i,1.78f,10.046f},{.125f,1.56f,.12f});
+        Camera c=start(45);
+        WalkInput input;
+        float dt=1.f/rate,maxTurn=0,largest=0;
+        int slides=0;
+        for(int i=0;i<rate*2;++i){
+            float prior=c.bodyYaw;
+            input.move(w,c,{0,1},pace,true,false,dt,true);
+            maxTurn=std::max(maxTurn,std::abs(std::remainder(c.bodyYaw-prior,360.f))*rate);
+            largest=std::max(largest,c.bodyYaw);
+            require(w.canStand(flat(c.eye),lane),"post collision missed");
+            if(c.bodyYaw>74.f)++slides;
+        }
+        require(slides>rate/5&&largest>80.f,"no stable tangential sprint");
+        require(maxTurn<340.f,"snapped into a different gait at a post");
+        auto p=c.eye;
+        input.move(w,c,{},pace,false,false,dt,true);
+        require(c.eye==p,"could not stop after contact");
+        input.move(w,c,{1,0},pace,false,false,dt,true);
+        require(std::abs(c.bodyYaw-135.f)<.35f,"contact carried across a user turn");
+    }
+}
+
+void alleySprints(const World& w){
+    // Run toward both banks, brushing real rail returns, shop entrances
+    // and tightly spaced lamp posts at both shallow and steep angles.
+    // Do not release forward when blocked. This previously turned even
+    // a sub-millimetre movement in a corner into a full body reversal.
+    int cases=0;
+    float peak=0;
+    for(int hz:{20,60,144})for(int side:{-1,1})
+        for(float off:{4.21f,4.93f,5.67f,6.43f,7.71f})for(int z=-43;z<45;z+=4){
+            vec2 p{side*off,float(z)};
+            float y=w.floorAt(p,lane);
+            if(!w.canStand(p,y)||std::abs(y-lane)>.4f)continue;
+            for(float yaw:{-65.f,-32.f,-9.f,9.f,32.f,65.f}){
+                Camera c=start(yaw);
+                c.eye={p.x,y+eyeHeight,p.y};
+                c.thirdPerson=true;c.pitch=-8.f;
+                WalkInput input;
+                int idle=0;
+                float distance=0;
+                for(int frame=0;frame<2*hz;++frame){
+                    vec3 previous=c.eye;
+                    float heading=c.bodyYaw;
+                    input.move(w,c,{0,1},2.15f,true,false,1.f/hz,true);
+                    require(w.canStand(flat(c.eye),c.feet().y),"sprint penetrated a wall");
+                    float step=glm::length(c.eye-previous);
+                    float rate=std::abs(std::remainder(c.bodyYaw-heading,360.f))*hz;
+                    peak=std::max(peak,rate);
+                    require(rate<330.f,"uncommanded turn while running past a post");
+                    distance+=step;
+                    idle=step<.00001f?idle+1:0;
+                    if(idle>8)break;
+                }
+                if(distance>=.1f)++cases;
+            }
+        }
+    require(cases>2900,"missing bank approaches");
+    std::cout<<cases<<" street sprints, peak contact turn "<<peak<<" deg/s\n";
+}
 void stairways(){
     World w;w.build();
+    alleySprints(w);
     int trials=0,samples=0;
     for(int hz:{24,60,144})for(bool sprint:{false,true})
         for(const auto& s:w.steps)if(s.count>1)for(float sign:{1.f,-1.f}){
@@ -237,7 +305,7 @@ void stairways(){
 }
 int main(){
     try{
-        gamepad();trajectories();contact();stairways();
+        gamepad();trajectories();contact();glance();stairways();
         std::cout<<"Keyboard, stick dead zones, reconnect, corners and collision response OK\n";
     }catch(const std::exception& ex){
         std::cerr<<ex.what()<<"\n";return 1;

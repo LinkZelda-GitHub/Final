@@ -14,7 +14,7 @@ class Controls {
     Gamepad::Reader readPad;
     bool focused=false,captured=false,needOrigin=true,menuCursor=false,resetZoom=false;
     bool blockMouse=false,blockKeys=false,blockStick=false,blockLook=false,blockLift=false;
-    bool menuPad=false,pointerMoved=false;
+    bool menuPad=false,pointerMoved=false,awaitGrip=false;
     bool clicked=false,rightPressed=false,rightReleased=false,rightMoved=false;
     int x0=0,y0=0,w0=0,h0=0;
     double prevX=0,prevY=0,clickX=0,clickY=0,cursorX=0,cursorY=0;

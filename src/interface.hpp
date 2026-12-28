@@ -44,7 +44,7 @@ struct MenuState {
 // HUD bounds are in window coordinates, just like GLFW cursor events.
 // Reserve the displayed shortcuts so a click never targets scenery below them.
 struct HudButtons {
-    enum Button {Panel,Plan,View,WalkMode,Cruise,Stop,Count};
+    enum Button {Panel,Plan,View,WalkMode,Cruise,Stop,Leap,Grip,Count};
     std::array<vec4,Count> rects{};
     vec2 pointer{-1};
     static bool contains(vec4 box,vec2 p){
@@ -72,8 +72,17 @@ struct App {
     bool padConnected=false,padActive=false,cruiseWalk=false;
     bool fullscreen=false,toggleFullscreen=false;
     float time=0,noticeLife=0,fps=0;
+    float exertedAt=-10.f,lastGlideAt=-10.f; // Short holds for recovery and wing folding.
+    unsigned meterRelocation=0;
+    bool onMountain=false;
     int landmark=startView,page=2;
     HudButtons shortcuts;
+    // Cursor-mode drag control in the air and on walls. The handle and
+    // origin use GLFW window pixels, including on high-DPI displays.
+    struct DragStick {
+        vec2 origin{},input{};
+        float radius=0;
+    } drag;
     vec4 actionRect{}; // Clickable interaction hint, in window coordinates.
     std::string notice;
     void notify(const std::string& text){notice=text;noticeLife=2.6f;}

@@ -105,7 +105,7 @@
         floorBoards(end,-west,rearEdge,edge,level,loftName());
         floorBoards(x,-west,edge,start,level,loftName());
         floorBoards(west,-west,start,z,level,loftName());
-        bar(0,height-.087f,(z+rearEdge)*.5f,-2*west,.117f,z-rearEdge,molding,Plaster);
+        ledge(0,height-.087f,(z+rearEdge)*.5f,-2*west,.117f,z-rearEdge,molding,Plaster);
     }
 
     void galleryRail(vec3 a,vec3 b){
@@ -200,6 +200,7 @@
         // ribs, bronze bands and a recessed foot frame the paper on all sides.
         const vec3 paper=design==1?rgb(0xffcd83):rgb(0xffb972);
         g.box(p-up(.193f),{.331f,.284f,.331f},paper,Glow);
+        g.faceBarrier(p-up(.195f),{.368f,.37f,.368f});
         for(float y:{.038f,.335f}){
             g.box(p-up(y),{.401f,.056f,.401f},rosewood,Wood);
             g.box(p-up(y+.023f),{.416f,.012f,.416f},brass,Metal);
@@ -245,14 +246,14 @@
             bar(k*(east-.054f),1.682f,-.789f,.116f,3.364f,.128f,pine);
         }
         float beam=-1.25f;
-        bar(0,ceiling-.108f,beam,2*east,.174f,.165f,pine);
-        bar((east+x)*.5f,ceiling-.108f,edge+.139f,east-x,.174f,.202f,pine);
-        bar(x+.082f,ceiling-.111f,(edge+beam)*.5f,.168f,.192f,beam-edge-.075f,pine);
+        ledge(0,ceiling-.108f,beam,2*east,.174f,.165f,pine,Wood);
+        ledge((east+x)*.5f,ceiling-.108f,edge+.139f,east-x,.174f,.202f,pine,Wood);
+        ledge(x+.082f,ceiling-.111f,(edge+beam)*.5f,.168f,.192f,beam-edge-.075f,pine,Wood);
         for(float at:{back+.722f,-1.298f}){
-            bar(0,height-.243f,at,2*east,.195f,.183f,pine);
+            ledge(0,height-.243f,at,2*east,.195f,.183f,pine,Wood);
             for(float side:{-1.f,1.f}){
                 vec3 joint{side*(east-.061f),height-.307f,at};
-                g.beam(joint-up(.428f),joint-dx(side*.454f),.051f,wood,Wood,true);
+                land::brace(g,joint-up(.428f),joint-dx(side*.454f),.051f,wood);
             }
         }
 

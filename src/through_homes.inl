@@ -157,9 +157,9 @@
         floorBoards(left,right,back,front,level,loftName());
         floorBoards(k>0?cut:-east,k>0?east:-cut,start,front,level,loftName());
         if(terrace)return;
-        bar(0,height-.093f,.5f*(front+back),2*east,.119f,front-back,molding,Plaster);
+        ledge(0,height-.093f,.5f*(front+back),2*east,.119f,front-back,molding,Plaster);
         for(float z:{back+.734f,-.649f})
-            bar(0,height-.227f,z,2*east,.171f,.181f,wood);
+            ledge(0,height-.227f,z,2*east,.171f,.181f,wood,Wood);
         ceilingLight({passageSide*.54f,height-.31f,-.649f},.92f);
         ceilingLight({passageSide*.997f,height-.31f,back+.734f},.74f);
         Frame studio(g,{passageSide*.997f,level,back+.735f});
@@ -181,13 +181,13 @@
         }
         backPassage(east,back);
         floorBoards(-east,east,back,0,sill,shopName());
-        if(!upper&&!terrace)bar(0,level-.111f,.5f*back,2*east,.222f,-back,wood);
+        if(!upper&&!terrace)ledge(0,level-.111f,.5f*back,2*east,.222f,-back,wood,Wood);
         if(passageSide)passageStair(z,east,back);
         lineRoom(east,back,z);
         for(float at:{back+.744f,-1.145f}){
             float end=passageSide?east-2.096f:east;
             float x=passageSide*(east-end)*.5f;
-            bar(x,level-.318f,at,east+end,.189f,.171f,wood);
+            ledge(x,level-.318f,at,east+end,.189f,.171f,wood,Wood);
             if(resident==None||at< -2.f)ceilingLight({0,level-.411f,at},.93f);
         }
         if(resident!=None){furnishHome(east,back);return;}

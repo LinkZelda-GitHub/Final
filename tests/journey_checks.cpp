@@ -59,12 +59,12 @@ void guideChecks(const World& w){
         }
     }
 }
-void reachAllLevels(World& w){
+void reachAllLevels(World& w,bool openDoors){
     // The street test checks every entrance with shutters closed. With
     // those doors open, walk a 20 cm lattice from the actual spawn. Save
     // each height separately so a low lane cannot stand in for its balcony.
-    for(auto& d:w.doors){d.opening=true;d.progress=1;}
-    constexpr int nx=345,nz=665;
+    for(auto& d:w.doors){d.opening=openDoors;d.progress=openDoors?1.f:0.f;}
+    constexpr int nx=605,nz=665;
     auto xy=[](int i){return vec2((i%nx-nx/2)*.2f,(i/nx-nz/2)*.2f);};
     auto index=[](vec2 p){return (nz/2+int(roundf(p.y*5)))*nx+nx/2+int(roundf(p.x*5));};
     std::vector<std::vector<float>> visited(nx*nz);
@@ -83,6 +83,8 @@ void reachAllLevels(World& w){
     add(origin,c.feet().y);
     FieldGuide guide;
     int states=0;
+    bool connected=false;
+    vec2 trailhead(peak::approach.x,peak::approach.z);
     while(!frontier.empty()){
         auto [i,y]=frontier.front();
         frontier.pop();
@@ -90,6 +92,14 @@ void reachAllLevels(World& w){
         auto p=xy(i);
         vec3 eye(p.x,y+eyeHeight,p.y);
         c.eye=eye;guide.visit(c);
+        if(i==index(trailhead)&&std::abs(y-peak::approach.y)<.04f){
+            // Cover the last few centimetres from the sample to the
+            // actual starting point of the four-stage climbing test.
+            auto foot=c;foot.yaw=0;
+            foot.move(w,vec3(trailhead.x-p.x,0,p.y-trailhead.y),1.f);
+            connected=glm::distance(foot.feet(),peak::approach)<.005f;
+            if(connected&&!openDoors)break;
+        }
         if(auto s=w.stepAt(p,y)){
             float a=s->local(p).y/(s->count*s->run);
             if(a>.12f&&a<.88f)run[s-w.steps.data()]=true;
@@ -101,6 +111,11 @@ void reachAllLevels(World& w){
             c.move(w,{(to.x-p.x)*5,0,(p.y-to.y)*5},.2f);
             if(glm::distance(vec2(c.eye.x,c.eye.z),to)<.00025f)add(i+offset,c.feet().y);
         }
+    }
+    require(connected,"no continuous walk from the street to the climbing trailhead");
+    if(!openDoors){
+        std::cout<<"West trailhead reachable with all shutters closed\n";
+        return;
     }
     for(size_t i=0;i<run.size();++i)
         if(w.steps[i].count>1)require(run[i],"disconnected flight of stairs");
@@ -148,7 +163,8 @@ int main(){
     try{
         World w;w.build();
         guideChecks(w);
-        reachAllLevels(w);
+        reachAllLevels(w,false);
+        reachAllLevels(w,true);
         for(int rate:{24,60,120})replay(w,rate);
     }catch(const std::exception& ex){
         std::cerr<<ex.what()<<"\n";

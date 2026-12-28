@@ -120,7 +120,7 @@ vec3 lightFinish(Finish f,vec3 p,vec3 face,vec3 v,float ao,bool plant,bool trans
     // towards local lamps. It cannot wash every face of a column equally.
     float source=max(lampPower,.18*smoothstep(.03,.48,interior));
     if(!translucent&&source>.006){
-        vec4 lamp=texture(irradiance,probeUV(p));
+        vec4 lamp=lampField(p,probeUV(p));
         vec3 dl=lamp.gba/max(lamp.r,.001);
         float concentration=sat(length(dl));
         vec3 l=dl/max(.001,concentration);

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>枕河 · 四时　登塔、泛舟与画风对照</title>
+<title>枕河 · 四时　水路漫游、镜头与画风对照</title>
 <style>
 :root{--paper:#f0e9d7;--brass:#e7bd7d;--muted:#abc3b9;--line:#344947;--half:50%}
 *{box-sizing:border-box}
@@ -13,10 +13,11 @@ main,header,footer{width:min(1200px,92vw);margin:auto}
 header,nav,.head,.tabs,.legend,.split,.controls,footer{display:flex;align-items:center;gap:1.4rem}
 header,.head,.legend,footer{justify-content:space-between}
 header{height:80px;border-bottom:1px solid var(--line)}
-.logo{display:flex;align-items:center;gap:1rem;font:600 25px/1 "KaiTi","STKaiti",serif;letter-spacing:.11em}
+.logo{display:flex;flex:none;white-space:nowrap;align-items:center;gap:1rem;font:600 25px/1 "KaiTi","STKaiti",serif;letter-spacing:.11em}
 .seal{color:white;font-size:17px;letter-spacing:0;writing-mode:vertical-rl;padding:5px 3px;background:#a13d2a;outline:1px solid #f0c694;outline-offset:-3px;border-radius:2px}
 a{color:inherit;text-decoration:none}a:hover,a:focus-visible{color:var(--brass)}
-nav{font-size:14px;color:var(--muted);flex-wrap:wrap}nav a{white-space:nowrap}
+nav{font-size:14px;color:var(--muted);flex-wrap:wrap;gap:0 clamp(14px,calc(7vw - 46px),22px)}
+nav a{white-space:nowrap;padding:.68em 0}
 section{margin:38px 0 84px;scroll-margin-top:26px}
 .head{margin-bottom:18px;flex-wrap:wrap}
 h1,h2{font:500 clamp(25px,3vw,36px)/1.3 "SimSun","Songti SC",serif;letter-spacing:.06em;margin:0}
@@ -56,14 +57,16 @@ video{display:block;width:100%;aspect-ratio:16/9;background:#132625}
 .gallery small{color:var(--muted);font-size:13px;margin-left:12px;letter-spacing:.025em}
 .gallery a:hover img{outline:1px solid var(--brass);outline-offset:3px}
 footer{padding:24px 0 40px;border-top:1px solid var(--line)}
+@media(max-width:890px){header{flex-direction:column;align-items:flex-start;height:auto;gap:6px;padding:14px 0 6px}nav{width:100%;justify-content:space-between}}
 @media(max-width:850px){.film{grid-template-columns:1fr;gap:14px}.gallery{gap:20px}.tabs{margin-left:-5px}.head{gap:12px}button{padding:.55em .9em}}
-@media(max-width:720px){header{flex-direction:column;height:auto;gap:12px;align-items:flex-start;padding:14px 0}nav{row-gap:.25em}nav{font-size:13px;gap:.85em}.logo{font-size:19px;gap:.58em}.seal{font-size:14px}section{margin:24px 0 50px}.gallery{grid-template-columns:1fr}.legend{flex-wrap:wrap;gap:8px}.legend p{width:100%}.legend a{margin-right:12px}.badge{font-size:12px;top:8px;left:8px}#tagRight{right:8px}.tabs{font-size:14px}footer{font-size:12px}.divider::after{width:30px;height:30px;font:15px/30px system-ui}}
-@media(max-width:480px){header{flex-wrap:wrap;justify-content:center;gap:6px;height:auto;padding:14px 0}nav{width:100%;justify-content:center;flex-wrap:wrap;gap:clamp(.48em,2.5vw,1.6em)}.tabs{width:100%;display:grid;grid-template-columns:repeat(3,1fr);margin:0}.tabs button{padding:.55em .15em}}
+@media(max-width:720px){nav{font-size:14px;gap:0}.logo{font-size:19px;gap:.58em}.seal{font-size:14px}section{margin:24px 0 50px}.gallery{grid-template-columns:1fr}.legend{flex-wrap:wrap;gap:8px}.legend p{width:100%}.legend a{margin-right:12px}.badge{font-size:12px;top:8px;left:8px}#tagRight{right:8px}.tabs{font-size:14px}footer{font-size:12px}.divider::after{width:30px;height:30px;font:15px/30px system-ui}}
+@media(max-width:540px){nav{display:grid;grid-template-columns:repeat(6,1fr);text-align:center}header{align-items:center}nav a{padding:.72em .2em}}
+@media(max-width:480px){.tabs{width:100%;display:grid;grid-template-columns:repeat(3,1fr);margin:0}.tabs button{padding:.55em .15em}}
 </style>
 </head>
 <body id="top" data-previous="0" data-moon="0" data-motion="0" data-world="0" data-menu="0">
 <header><a class="logo" href="#top"><span class="seal">枕河</span>枕河 · 四时</a>
-<nav aria-label="页内导航"><a href="#compare">对照</a><a href="#controls" hidden>操控</a><a href="#journey">登塔</a><a href="#motion">动作</a><a href="#explore">探索</a><a href="#painting">画风</a><a href="#traveler">猎人</a><a href="#film">漫游</a><a href="#gallery">取景</a></nav></header>
+<nav aria-label="页内导航"><a href="#compare">对照</a><a href="#river" hidden>游泳</a><a href="#camera" hidden>镜头</a><a href="#ascent" hidden>飞越</a><a href="#controls" hidden>操控</a><a href="#journey">登塔</a><a href="#motion">动作</a><a href="#explore">探索</a><a href="#painting">画风</a><a href="#traveler">猎人</a><a href="#film">漫游</a><a href="#gallery">取景</a></nav></header>
 <main>
 <section id="compare">
   <div class="head">
@@ -102,6 +105,58 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
     <a id="openLeft" href="73-view.png" target="_blank" rel="noopener">黄昏原图</a>
     <a id="openRight" href="74-lights.png" target="_blank" rel="noopener">夜色原图</a>
   </div>
+</section>
+<section id="river" hidden>
+  <div class="head"><div><p class="eyebrow">水路漫游　00:38</p><h2>从桃花埠下水，游过望月桥</h2></div></div>
+  <div class="film"><div>
+    <video id="swimming" controls playsinline preload="none" src="River.mp4" poster="108-swim.png" aria-label="从石阶走入浅水，游过桥洞，第一人称划水，攀上石岸与从桥栏跳入河中"></video>
+    <p class="warning" hidden>请把 River.mp4 和本页放在一起。</p>
+    <p class="route-note">按 Tab，在「漫游」中选「桃花埠出发」。沿石阶下水，走深后会自动游泳。按空格划水，松开方向键踩水休息。靠近石岸按 Z 攀上去，或顺着埠头的石阶走回街上。</p>
+  </div>
+  <div class="chapter" role="group" aria-label="水路漫游章节">
+    <button data-start="0"><span>00:00</span>从桃花埠走入浅滩</button>
+    <button data-start="4"><span>00:04</span>沿着河床走进深水</button>
+    <button data-start="8.3"><span>00:08</span>划水加速，穿过桥洞</button>
+    <button data-start="11.75"><span>00:12</span>切到第一人称看水面</button>
+    <button data-start="16.5"><span>00:17</span>游向西岸，抓住石沿</button>
+    <button data-start="23"><span>00:23</span>从望月桥栏跃入河中</button>
+    <button data-start="28"><span>00:28</span>原地踩水，转向东岸</button>
+    <button data-start="33"><span>00:33</span>踩上浅滩，翻身上岸</button>
+  </div></div>
+</section>
+<section id="camera" hidden>
+  <div class="head"><div><p class="eyebrow">跟随镜头对照　00:15</p><h2>在窗前切换视角</h2></div></div>
+  <div class="film"><div>
+    <video id="follow" controls playsinline preload="none" src="Camera.mp4" poster="23-veranda.png" aria-label="同一场景，左边使用调整前的跟随镜头，右边是调整后。依次演示原地切换人称、塔壁攀爬和走过风荷廊"></video>
+    <p class="warning" hidden>请把 Camera.mp4 和本页放在一起。</p>
+    <p class="route-note">左侧旧镜头有明显晃动。对运动画面敏感时，可以暂停后拖动进度条逐段查看。</p>
+  </div>
+  <div class="chapter" role="group" aria-label="跟随镜头对照章节">
+    <button data-start="0"><span>00:00</span>窗前切换人称后静止</button>
+    <button data-start="4"><span>00:04</span>攀爬经过塔楼折返梯</button>
+    <button data-start="9"><span>00:09</span>快步走过风荷廊再转身</button>
+    <p>两边使用同一版场景、同一组输入和均衡画质，分别取画面中央 960 × 1080 像素。左边是原来的镜头算法，右边是新版。</p>
+  </div></div>
+</section>
+<section id="ascent" hidden>
+  <div class="head"><div><p class="eyebrow">攀爬与滑翔　01:14</p><h2>从栖云峰飞过两岸屋脊</h2></div></div>
+  <div class="film"><div>
+    <video id="gliding" controls playsinline preload="none" src="Ascent.mp4" poster="100-glider.png" aria-label="攀岩、翻过石台、从山顶撑伞滑翔到屋顶、走桥栏、蹬墙起跳与暮色中二次开伞"></video>
+    <p class="warning" hidden>请把 Ascent.mp4 和本页放在一起。</p>
+    <p class="route-note">沿观澜亭西侧山径到达崖下。按 Z 抓住石壁，W 上攀，A 或 D 横移。在石台歇脚，等耐力恢复。面向河道按空格跃起，再按一次展开纸鸢。按住 S 能在空中多停留一会儿。</p>
+  </div>
+  <div class="chapter" role="group" aria-label="攀爬与滑翔章节">
+    <button data-start="0"><span>00:00</span>从西岸山脚攀上听松崖</button>
+    <button data-start="8"><span>00:08</span>沿岩缝爬向石泉台</button>
+    <button data-start="18"><span>00:18</span>在望江台歇脚，接着登顶</button>
+    <button data-start="30"><span>00:30</span>回身看两岸与群山</button>
+    <button data-start="33.2"><span>00:33</span>从峰顶跃起，展开纸鸢</button>
+    <button data-start="42"><span>00:42</span>落上瓦面，走过屋脊</button>
+    <button data-start="48"><span>00:48</span>翻上桥栏，跳回桥面</button>
+    <button data-start="55"><span>00:55</span>攀上店铺外墙，蹬墙跳下</button>
+    <button data-start="62"><span>01:02</span>在夕照中转弯</button>
+    <button data-start="68"><span>01:08</span>收伞俯冲，再次开伞</button>
+  </div></div>
 </section>
 <section id="controls" hidden>
   <div class="head"><div><p class="eyebrow">操作回放　00:30</p><h2>从灯市长街走上望月桥</h2></div></div>
@@ -243,6 +298,7 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
 <div class="controls">
   <span><kbd>E</kbd>开关门、上下船或敲钟</span><span><kbd>M</kbd>地图</span>
   <span><kbd>J</kbd>查看猎装</span><span><kbd>P</kbd>切换人称</span><span><kbd>左键</kbd>按住行走</span><span><kbd>X</kbd>持续前行</span><span><kbd>Q</kbd>鼠标点地</span>
+  <span><kbd>Z</kbd>抓墙或松手</span><span><kbd>空格</kbd>跳跃、开伞或收伞</span><span><kbd>K</kbd>暂停或继续时钟</span>
   <span><kbd>WASD</kbd>行走</span><span><kbd>Shift</kbd>快走</span><span><kbd>Ctrl</kbd>慢走</span>
   <span><kbd>滚轮</kbd>视野或跟随距离</span><span><kbd>1 – 4</kbd>切换画风</span>
   <span><kbd>Tab</kbd>打开面板</span><span><kbd>− / +</kbd>面板缩放</span>
@@ -328,6 +384,18 @@ for(const film of films){
   }));
 }
 const pictures=[
+ ['108-swim','桥下','从水面看望月桥'],['109-eye','第一人称','低头看双臂划开水面'],
+ ['106-quay','桃花埠','沿码头石阶入水'],['107-shallows','涉水','踏过埠头的浅滩'],
+ ['111-splash','入水','跳下桥栏，水花散开'],['110-return','攀岸','抓住西岸石沿'],
+ ['112-wash','水墨','望月桥畔的薄彩'],['113-stroke','油画','暮色里的波纹'],
+ ['114-current','动漫','水花与倒影'],
+ ['115-spring','石泉台','踏过岩台上的浅水'],['116-creek','听泉桥下','沿溪涧穿过木桥'],
+ ['95-crag','栖云峰','从西岸沿松林登山'],['96-waterfall','三叠泉','石台之间的瀑布'],
+ ['97-cliff','攀岩','观察石壁和下一处落脚点'],['98-pull','翻越','双手撑住台沿，屈膝收腿'],
+ ['99-dial','山顶日晷','循着风铃和红幡走到起跳点'],['105-peak','晨风','在峰顶打开地图找落点'],
+ ['100-glider','纸鸢滑翔','A 和 D 转弯，W 加速俯冲，S 减速缓降'],['101-tiles','踏瓦','在对岸的瓦面上收伞落脚'],
+ ['102-railwalk','桥栏','在狭窄的石栏上保持平衡'],['103-kite','水墨纸鸢','越过墨色屋脊与河道'],
+ ['104-dusk','万家灯火','夜航俯瞰水乡'],
  ['93-point','鼠标点地','按 Q 显示指针，左键选落点，右键拖动环视'],['94-large','大字漫游页','按加减键调节，按 0 恢复标准大小'],
  ['91-keyboard','键鼠图解','按住左键沿视线走，按 X 切换持续前行'],['92-gamepad','手柄图解','左摇杆行走，右摇杆环视'],
  ['89-clock','时令','拖动时刻条，观察河面的灯影'],['90-options','操控偏好','界面大小、鼠标和摇杆设置'],
