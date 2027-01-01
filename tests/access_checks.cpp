@@ -175,12 +175,13 @@ void film(World& w){
             Lens shot=rig.evaluate(a.camera,a.options,t,16.f/9);
             if(!shot.cut&&a.camera.following())
                 check(glm::distance(shot.view.eye,previous)*hz<10.f,"follow camera jumped on a turn");
-            if(t>20.2f&&t<22.5f)check(shot.actorOpacity>.94f,"vanishing actor on shop turn");
+            float cue=reelTime(t,explorationStairs);
+            if(cue>20.2f&&cue<22.5f)check(shot.actorOpacity>.94f,"vanishing actor on shop turn");
             previous=shot.view.eye;
             float y=a.camera.feet().y;
             if(i==hz*12+hz/2)check(std::abs(y-lane-.24f)<.01f,"missed pavilion platform");
-            if(i==hz*30)check(std::abs(y-4.56f)<.01f,"missed upper storey");
-            if(i==hz*45)check(std::abs(y-3.36f)<.01f,"missed opera stage");
+            if(i==hz*36)check(std::abs(y-4.56f)<.01f,"missed upper storey");
+            if(i==hz*56)check(std::abs(y-3.36f)<.01f,"missed opera stage");
         }
         for(auto& door:w.doors){door.opening=false;door.progress=0.f;}
     }

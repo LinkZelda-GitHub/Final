@@ -29,6 +29,8 @@ public:
     // Free space and collar setback, in the same bind units as the
     // near-view offsets in traveler.vert. World-space contacts use metres.
     vec2 firstPersonFit() const;
+    // Offset the collar in the eye view without displacing either grip.
+    float boatSetback(const Camera& view,float lowerEdge) const;
     ~Traveler();
     // A non-owning contact surface for decks, stairs, banks and riverbed.
     // Bind before reset(). A null world keeps the original terrain sampler.

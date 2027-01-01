@@ -1,13 +1,17 @@
 #pragma once
 #include "interface.hpp"
 #include <iomanip>
+#include <chrono>
+#include <fstream>
+#include <filesystem>
+#include <utility>
 #include <limits>
 #include <locale>
 #include <sstream>
 
 namespace zh {
-// Keep only explicit comfort preferences. A new walk starts in the same
-// place, stopped, with the usual camera, weather and keyboard shortcuts.
+// Key overrides follow the original comfort preferences. The old file
+// stays valid and loading a layout never restores held inputs.
 inline std::string controlSettings(const App& a){
     const auto& t=a.travel;
     std::ostringstream out;
@@ -24,17 +28,26 @@ inline std::string controlSettings(const App& a){
        <<"hints="<<t.hints<<'\n'
        <<"gamepad="<<t.padEnabled<<'\n'
        <<"stickSensitivity="<<t.padSensitivity<<'\n';
+    a.keys.write(out);
     return out.str();
 }
 inline void loadControls(std::istream& input,App& a){
     auto& t=a.travel;
-    char line[160];
-    for(int i=0;i<64&&input.getline(line,sizeof line);++i){
+    Bindings parsed=a.keys;
+    char line[256];
+    for(int i=0;i<actionCount+64&&input.getline(line,sizeof line);++i){
         std::istringstream field(line);
         field.imbue(std::locale::classic());
         std::string key;
         float value;
-        if(!std::getline(field,key,'=')||!(field>>value)||!std::isfinite(value))continue;
+        if(!std::getline(field,key,'='))continue;
+        if(key.compare(0,5,"bind.")==0){
+            std::string codes;
+            std::getline(field,codes,'\r');
+            parsed.readField(key.substr(5),codes);
+            continue;
+        }
+        if(!(field>>value)||!std::isfinite(value))continue;
         field>>std::ws;
         if(!field.eof())continue;
         if(key=="uiPercent"){
@@ -52,5 +65,35 @@ inline void loadControls(std::istream& input,App& a){
             else if(key=="gamepad")t.padEnabled=value!=0;
         }
     }
+    // A swap spans two records. Validate the whole layout only after both
+    // sides have been read, never install conflicting or incomplete rows.
+    if(parsed.valid())a.keys=parsed;
 }
+
+// Keep the last readable version until a complete replacement has reached
+// the same directory. A read-only installation may still play in memory.
+class ControlFile {
+    std::filesystem::path file;
+    std::string saved;
+public:
+    ControlFile(std::filesystem::path path,const App& a):file(std::move(path)),saved(controlSettings(a)){}
+    bool save(const App& a,bool force=false){
+        auto next=controlSettings(a);
+        if(!force&&next==saved)return true;
+        auto tmp=file;
+        tmp+="."+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".tmp";
+        std::ofstream stream(tmp,std::ios::binary);
+        if(!stream)return false;
+        stream<<next;
+        stream.close();
+        std::error_code ec;
+        if(stream)std::filesystem::rename(tmp,file,ec);
+        if(!stream||ec){
+            std::filesystem::remove(tmp,ec);
+            return false;
+        }
+        saved=std::move(next);
+        return true;
+    }
+};
 } // namespace zh

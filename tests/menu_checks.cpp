@@ -101,6 +101,8 @@ void traversalHud(World& w,vec2 size,int zoom){
                 for(auto c:u"栖云峰麓听松崖石泉台望江攀爬跳跃开伞滑翔耐力翻越驻足落水顶部受阻横移下攀收伞下落上次最远漫游起点桃花埠出发涉水浅水鱼池游泳踩水划水水深慢游快游攀上岸松开方向键恢复"){
                     if(c)check(font->FindGlyphNoFallback(c)!=nullptr,"missing climbing glyph");
                 }
+                for(auto c:u"船头受阻，倒划船尾前划转向收桨制动按住继续")
+                    if(c)check(font->FindGlyphNoFallback(c)!=nullptr,"missing boat cue glyph");
             }
         }
     };
@@ -186,6 +188,14 @@ void traversalHud(World& w,vec2 size,int zoom){
     a.camera.boat.state=Canoe::Calling;
     frame();
     check(a.actionRect==vec4{}&&a.shortcuts.rects[HudButtons::Leap]==vec4{},"A offered while calling a boat");
+    a.camera.boat.state=Canoe::Paddling;
+    for(float side:{-1.f,1.f}){
+        a.padActive=side>0;
+        a.camera.boat.blade.heldAtStop=side;
+        frame();
+        check(a.shortcuts.rects[HudButtons::Leap]==vec4{},"jump offered while pinned at a gate");
+    }
+    a.camera.boat.state=Canoe::Calling;
     a.padActive=false;frame();
     button(HudButtons::Leap);
     a.hud=false;frame();
@@ -220,10 +230,12 @@ void test(){
             check(panel.inside({{},size})&&panel.p.x>0&&panel.p.y>0,"menu out of bounds");
             if(zoom==1&&size.x>=1920)check(panel.size.x>=900,"small fullscreen panel");
             if(zoom==1&&size.x==3840)check(panel.size.x>=1800,"4K scale");
-            for(int index=0;index<menuPages+2;index++){
+            for(int index=0;index<menuPages+4;index++){
                 int page=std::min(menuPages-1,index);
                 a.page=page;
-                a.panel.bindings=index-page;
+                a.panel.bindings=std::min(3,index-page);
+                a.editor.pad=index-page==4;
+                a.editor.group=(zoom+index)%int(std::size(bindingGroups));
                 a.options.style=zoom;
                 a.travel.clickWalk=zoom==2;
                 a.camera.thirdPerson=zoom==0;

@@ -19,7 +19,7 @@ flat out int mat;
 flat out vec3 grainAxis;
 flat out vec2 imprint;
 #endif
-uniform vec2 eyeFit;
+uniform vec3 eyeFit; // horizontal clearance, collar setback, fixed lower edge
 #ifdef TRAVELER
 layout(location=11) in vec3 lastPosition;
 uniform mat4 priorCamera;
@@ -40,15 +40,15 @@ void main(){
     worldPos=p;
 #ifdef TRAVELER
     vec3 earlier=lastPosition;
-    if(viewParams.w>.5&&stroke.y<.001&&modelTint.w>=0.)earlier.xz+=priorLean.xy*ACTOR_SCALE*viewLean((earlier.y-priorLean.z)/ACTOR_SCALE,priorSleeves,priorLean.w);
+    if(viewParams.w>.5&&modelTint.w>=0.)earlier.xz+=priorLean.xy*ACTOR_SCALE*viewLean((earlier.y-priorLean.z)/ACTOR_SCALE,priorSleeves,priorLean.w);
     priorClip=priorCamera*vec4(earlier,1.);
 #endif
-    if(passID==0&&viewParams.w>.5&&stroke.y<.001&&modelTint.w>=0.){
+    if(passID==0&&viewParams.w>.5&&modelTint.w>=0.){
         // The stable walking anchor is over the feet. Set the shoulders
         // back relative to the eyes for the near view only. Both sole
         // contacts and all world-space shadows stay at the true pose.
         vec2 right=normalize(invVP[0].xz);
-        float h=(p.y-playerInfo.y)/ACTOR_SCALE;
+        float h=(p.y-eyeFit.z)/ACTOR_SCALE;
         // The greaves sit ahead of the knees. Let the lower leg recede
         // gradually above the ankle so a downward glance can see the toe cap.
         float lean=ACTOR_SCALE*viewLean(h,viewParams.xy,eyeFit.y);

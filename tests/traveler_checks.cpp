@@ -1,4 +1,7 @@
 #include "traveler.hpp"
+#include "terrain.hpp"
+#include "walk_input.hpp"
+#include "traversal.hpp"
 #include "footprints.hpp"
 #include <algorithm>
 #include <array>
@@ -282,6 +285,57 @@ void checkPivot(Traveler& actor,const Landmarks& marks){
     }
     require(separation>.117f,"overlapping boots on repeated turns");
 }
+// Drive the controller and the rendered skeleton over the same triangles.
+// A fast downhill stride used to leave both boots suspended as the
+// estimated support plane dropped faster than an ankle could follow.
+void checkHillsides(){
+    Traveler actor(Traveler::Output::Palette);
+    for(int hz:{24,60,144})for(bool sprint:{false,true})for(bool across:{false,true})
+    for(float grade:{.83f,-.83f,1.19f,-1.19f}){
+        World w;
+        const vec3 start(-32,18,12);
+        auto point=[&](float x,float z){return start+vec3(x,grade*(across?x:-z),z);};
+        land::quad(w,point(-7,-18),point(-7,1),point(7,1),point(7,-18));
+        actor.setWorld(&w);
+        actor.reset(start,0);
+        Camera c;
+        c.eye=start+up(eyeHeight);
+        c.thirdPerson=true;
+        c.yaw=c.bodyYaw=0;
+        WalkInput input;
+        std::array<vec3,2> previous{};
+        int bearing[2]{};
+        float dt=1.f/hz,hipHeight=0;
+        for(int frame=0;frame<3*hz;frame++){
+            input.move(w,c,{0,1},2.15f,sprint,false,dt,true,true);
+            actor.traversal(c,dt);
+            if(frame<hz/2)continue;
+            auto boots=actor.boots();
+            auto support=actor.soles();
+            auto pose=actor.palette();
+            float contact=1;
+            for(int i=0;i<2;i++){
+                auto p=support[i];
+                float gap=p.y-w.terrainAt({p.x,p.z});
+                require(gap>-.004f&&gap<.117f,"hillside boot left its support plane");
+                contact=std::min(contact,gap);
+                if(boots[i].planted&&boots[i].clearance<.013f)bearing[i]++;
+                vec3 knee=vec3(pose.joints[5+i]*vec4(i?.091f:-.091f,.510f,0,1))-c.feet();
+                if(frame>hz/2)require(glm::distance(previous[i],knee)<4.8f*dt,
+                                     "knee snapped over a steep bank");
+                previous[i]=knee;
+            }
+            require(contact<.018f,"both feet airborne on a steep hillside");
+            float hip=(pose.joints[0]*vec4(0,.956f,0,1)).y-c.feet().y;
+            if(frame>hz/2)require(std::abs(hip-hipHeight)<.85f*dt,"bobbed on a bank");
+            hipHeight=hip;
+        }
+        for(int frames:bearing)require(frames>hz,"one leg carried the entire slope");
+        require(start.z-c.eye.z>1.8f,"stalled on a traversable hillside");
+        if(!across)require(std::abs(c.feet().y-start.y)<(sprint?3.14f:2.32f),
+                          "unbounded vertical speed on a hillside");
+    }
+}
 void checkGrade(Traveler& actor,const Landmarks& marks,float z,float from,float to,float speed){
     float direction=to>from?1.f:-1.f;
     float yaw=90*direction;
@@ -383,6 +437,49 @@ void checkSteps(Traveler& actor,const Landmarks& marks){
         for(auto p:actor.soles())require(std::abs(p.y-height)<.009f,"wrong floor under balcony");
     }
     actor.setWorld(nullptr);
+}
+// On release the gaze turns from a level landing towards the stairs.
+// The new flight enters the foot probe halfway through the recovery step.
+void checkLandingTurn(){
+    World world;world.build();
+    Traveler actor(Traveler::Output::Palette);
+    actor.setWorld(&world);
+    struct Crossing {vec3 from;float yaw,turn;};
+    const Crossing crossings[]={
+        {{5.017f,3.36f,47.83f},90,-90},          // upper lookout
+        {{-12.793072f,1.f,-15.970818f},45,90}    // foot of the pavilion
+    };
+    for(auto crossing:crossings)for(int hz:{20,60,144}){
+        Camera c;
+        c.thirdPerson=false;
+        c.eye=crossing.from+up(eyeHeight);
+        c.yaw=c.bodyYaw=crossing.yaw;
+        actor.reset(c.feet(),c.yaw);
+        WalkInput input;
+        float dt=1.f/hz;
+        for(int n=-hz/4;n<hz;n++){
+            vec3 eye=c.eye;
+            auto previous=actor.boots();
+            auto last=actor.palette();
+            if(n>=0)c.yaw=crossing.yaw+crossing.turn*std::min(1.f,4.f*(n+1)*dt);
+            input.move(world,c,n<0?vec2(0,1):vec2{},2.15f,false,false,dt,true,true);
+            trackFoot(c,world,eye,dt);
+            actor.traversal(c,dt);
+            if(n<0)continue;
+            require(glm::distance(c.feet(),crossing.from)>.4f&&c.eye==eye,"missed the landing stop");
+            auto boots=actor.boots();
+            auto pose=actor.palette();
+            for(int i:{0,1}){
+                vec4 knee(i?.091f:-.091f,.51f,0,1);
+                float shift=glm::distance(previous[i].center,boots[i].center);
+                require(shift<4.f*dt&&glm::distance(pose.joints[5+i]*knee,last.joints[5+i]*knee)<4.f*dt,
+                        "boot or knee snapped on a landing turn");
+                if(n>.8f*hz)
+                    require(boots[i].planted&&shift<.002f&&glm::distance(boots[i].center,c.feet())<.18f&&
+                            std::abs(boots[i].center.y-c.feet().y)<.012f,"boot left the landing during a stop");
+            }
+        }
+    }
 }
 // Use actual post-collision deltas, including the last partial step on
 // approach and the turn onto the tangent of a wall. Inspect the animated
@@ -658,6 +755,8 @@ int main(){
         checkGrade(actor,marks,27,6,-6,2.15f);
         checkGrade(actor,marks,-16,4.3f,2.57f,1.5f);
         checkSteps(actor,marks);
+        checkLandingTurn();
+        checkHillsides();
         checkCloseQuarters(actor);
         checkArmSwing(actor,marks);
         checkWeightShift(actor,marks);

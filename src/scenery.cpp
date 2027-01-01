@@ -963,8 +963,13 @@ void World::details(){
         for(const auto& hull:hulls)if(hull.contains({x,z},.672f))blocked=true;
         for(float dock:docks)if(std::abs(z-dock)<1.731f&&std::abs(x)>2.167f)blocked=true;
         if(blocked)continue;
+        // Leave room for a float to pass the outer mooring post.
+        for(float dock:docks)if(std::abs(x)>2.f&&std::abs(z-dock)<1.95f)
+            z=dock+glm::sign(z-dock)*2.36f;
         vec3 p(x,.053f,z);
         Frame pad(*this,p,i*2.39996f);
+        // Keep all folds, the reed base and the light on one anchor.
+        hook=pos(vec3(0));hook.y=-2.f;
         motion=100;
         // A reed float crosses the waterline. Two offset crowns of folded
         // paper cup the light, with a darker crease along each fold.
@@ -989,7 +994,7 @@ void World::details(){
             });
         }
         light(up(.146f),.47f);
-        motion=0;
+        motion=0;hook=vec3(0);
     }
 }
 

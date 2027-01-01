@@ -148,7 +148,8 @@ void replay(World& w,int rate){
                         "unexpected loss of control on the water");
             if(t>49.5f)
                 require(!c.boat.active()&&w.canStand({c.eye.x,c.eye.z},c.feet().y),"lost footing after the crossing");
-            if(t>88&&t<90)require(nearBell(c)&&app.options.bellStrike>87,"bell out of reach");
+            if(t>journeySeconds-8&&t<journeySeconds-6)
+                require(nearBell(c)&&app.options.bellStrike>journeySeconds-9,"bell out of reach");
         }catch(const std::exception& ex){
             std::cerr<<rate<<" Hz at "<<t<<" s: ";
             throw;

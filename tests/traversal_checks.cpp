@@ -1,5 +1,6 @@
 #include "ascent.hpp"
 #include "camera_rig.hpp"
+#include "traveler.hpp"
 #include <iostream>
 #include <stdexcept>
 #include <cmath>
@@ -157,6 +158,127 @@ void jumpAndWind(){
     b.c.traverse.stamina=.003f;
     b.wait(.2f);
     check(b.c.traverse.phase==Traverse::Air&&b.c.traverse.exhausted,"tired glider kept flying");
+}
+
+void wingDynamics(){
+    World w;
+    vec3 reference{};
+    for(int hz:{20,30,60,144}){
+        Run r(w,hz);
+        r.wind.wind=0;
+        auto& c=r.c;
+        auto& t=c.traverse;
+        auto speed=[&]{return std::hypot(t.velocity.x,t.velocity.z);};
+        auto cruise=[&](float height=62.f){
+            r.place({7,height,27},0);
+            t.phase=Traverse::Glide;
+            t.age=t.wing=1;
+            t.altitude=height-lane;
+            t.velocity={0,-3.78f,-4.74f};
+        };
+
+        // A jump from rest must accelerate as the spars spread. A turn
+        // at takeoff must still carry the momentum of the previous step.
+        r.place({7,lane,27},0);
+        r.step({},true);r.wait(.32f);r.step({},true);
+        check(t.phase==Traverse::Glide&&speed()<20*r.dt&&t.velocity.y>0,"instant speed on opening");
+        r.wait(.25f);
+        check(speed()>2.5f&&speed()<4.3f,"standing launch lost the lip");
+        r.place({7,lane,27},0);
+        t.velocity={0,0,-4.8f};
+        r.step({1,0},true,false,false,true);
+        check(t.velocity.z< -2.8f&&t.velocity.x>1,"side jump cancelled a running stride");
+
+        cruise();
+        r.wait(.5f,{1,0});
+        float yaw=c.bodyYaw,track=glm::degrees(std::atan2(t.velocity.x,-t.velocity.z));
+        check(t.bank>.9f&&track>15&&yaw-track>3&&yaw-track<15,"bank rotated the velocity instantly");
+        r.wait(.5f);
+        check(c.bodyYaw>yaw+9&&t.bank<.08f,"yaw stopped instantly or stuck on release");
+        r.wait(.5f,{-1,0});r.wait(.5f);
+        check(std::abs(c.bodyYaw)<2&&near(speed(),4.74f,.1f),"countersteer failed to level the wing");
+        if(hz==20)reference=c.eye;
+        else check(glm::distance(reference,c.eye)<.025f,"turn radius varied with frame rate");
+
+        cruise();
+        r.wait(2,{0,1});
+        check(speed()>7&&speed()<7.7f&&t.velocity.y< -5,"dive did not trade height for speed");
+        r.wait(.2f,{0,-1});
+        check(speed()>6.4f&&t.velocity.y> -5,"braking discarded forward momentum");
+        r.wait(1.8f,{0,-1});
+        check(near(speed(),2.4f,.12f)&&near(t.velocity.y,-2.18f,.14f),"braked glide did not settle");
+        r.wait(2);
+        check(near(speed(),4.74f,.1f)&&near(t.velocity.y,-3.78f,.1f),"neutral glide did not recover");
+
+        cruise();
+        t.phase=Traverse::Air;t.wing=0;t.velocity={0,-22,-3.1f};
+        r.step({},true);
+        check(t.velocity.y< -21&&speed()>3,"late opening teleported into normal flight");
+        r.wait(1.5f);
+        check(t.phase==Traverse::Glide&&t.velocity.y> -4.4f&&t.velocity.y< -2&&c.feet().y<49,
+              "deep fall had no finite stopping distance");
+        cruise(lane+3);
+        float approach=0;
+        for(int i=0;i<hz&&t.flying();++i){approach=speed();r.step();}
+        check(!t.active()&&approach>3&&approach<4.25f,"missing or excessive landing flare");
+
+        // Start in established flight, out of reach of a jump impulse.
+        // Folding and reopening while circling in still air must never
+        // pump mechanical energy into the glide, even at low frame rates.
+        cruise();
+        auto energy=[&]{return c.feet().y*13.6f+.5f*glm::dot(t.velocity,t.velocity);};
+        for(int i=0;i<6*hz;++i){
+            float before=energy();
+            vec3 v=t.velocity;
+            r.step({.8f*sinf(1.4f*i/hz),i<2*hz?1.f:i<4*hz?-1.f:0.f},i>=4*hz&&i%(hz/4)==0);
+            check(t.flying()&&t.velocity.y<=0&&energy()<=before+.001f,"reopening gained energy");
+            check(glm::distance(v,t.velocity)<33*r.dt,"velocity jumped during a fold or turn");
+        }
+    }
+}
+
+void wingClearance(){
+    for(float offset:{-.91f,.86f}){
+        World eave;
+        eave.barrier({9,10.35f,7+offset},{.15f,.64f,.08f});
+        eave.indexPaths();
+        Run r(eave);
+        r.place({9,8,7},0);
+        r.c.traverse.phase=Traverse::Air;
+        r.step({},true);
+        check(r.event==TravelEvent::NoRoom,"bow or trailing edge opened through the eave");
+    }
+
+    // A tailwind can carry the pilot nearly a metre while stowing the
+    // sail. Check the actual fabric, fittings and bar, not just the feet.
+    World w;
+    w.barrier({7,12,20},{22,24,.1f});
+    w.indexPaths();
+    Traveler actor(Traveler::Output::Palette);
+    actor.setWorld(&w);
+    for(int hz:{20,60,144})for(bool dive:{false,true}){
+        Run r(w,hz);
+        r.place({7,15,27},0);
+        auto& t=r.c.traverse;
+        t.phase=Traverse::Glide;
+        t.age=t.wing=1;t.altitude=14;
+        t.velocity=dive?vec3(0,-5.7f,-9.32f):vec3(0,-3.78f,-4.74f);
+        t.pitchTrim=dive?1.f:0.f;
+        r.wind.angle=-90;r.wind.wind=dive?3.f:0.f;r.wind.rain=dive?1.f:0.f;
+        actor.setWind(r.wind.direction()*r.wind.speed());
+        actor.reset(r.c.feet(),0);
+        actor.traversal(r.c,0);
+        bool folded=false;
+        for(int i=0;i<2*hz&&t.flying();++i){
+            r.step({0,dive?1.f:0.f},false,false,false,dive);
+            actor.traversal(r.c,r.dt);
+            folded|=r.event==TravelEvent::NoRoom;
+            check(r.c.eye.z>20.17f,"pilot crossed wall while folding");
+            for(const auto& v:actor.wing().v)check(v.p.z>=20.05f,"folding wing crossed wall");
+            if(actor.wing().v.empty())break;
+        }
+        check(folded&&actor.wing().v.empty()&&t.phase==Traverse::Air,"sail jammed against wall");
+    }
 }
 
 void edges(){
@@ -462,7 +584,7 @@ void cameraPath(const World& w){
 }
 int main(){
     try{
-        holds();jumpAndWind();edges();
+        holds();jumpAndWind();wingDynamics();wingClearance();edges();
         World w;w.build();
         peakWalk(w);summitApproaches(w);windyLandings(w);town(w);balance();cameraPath(w);
         std::cout<<"Grip, release, kick, exhaustion, wind, ledges, in-place water entry and landing OK\n";

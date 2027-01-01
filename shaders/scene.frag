@@ -53,6 +53,7 @@ void main(){
     // Distant pines retain their porous silhouettes. The remaining
     // sprig instances are exclusively leaves, blossom and willow.
     if(mat==Pine){
+        if(passID==0&&viewParams.z>.5&&(dist<.75||veilForeground(true)))discard;
         if(texture(surface,tex,-1.15).a<.43)discard;
         if(dot(n,v)<0.)n=-n;
         if(n.y<0.)n=-n;
@@ -64,11 +65,10 @@ void main(){
 #else
     bool plant=mat==Blossom||mat==Leaves||mat==Willow||mat==Foliage||mat==Grass;
 #endif
-    if(kind==-2&&playerInfo.w<1.&&hash(floor(gl_FragCoord.xy))>playerInfo.w)discard;
     if(passID==0&&viewParams.z>.5){
-        if(plant&&dist<.75)discard;
+        if((plant||mat==Pine)&&dist<.75)discard;
         bool fallingWater=mat==Spring&&veilCurtain(n.y,p.y);
-        if((plant||mat==Bark||fallingWater)&&veilForeground())discard;
+        if((plant||mat==Pine||mat==Bark||fallingWater)&&veilForeground(mat==Pine))discard;
     }
     vec2 uv=abs(n.y)>.65?p.xz:vec2(abs(n.x)>abs(n.z)?p.z:p.x,p.y);
     vec3 grain=texture(surface,uv*.235).rgb;

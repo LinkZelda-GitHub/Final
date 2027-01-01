@@ -3,7 +3,8 @@
 #include <stdexcept>
 
 namespace zh {
-constexpr int movementSeconds=40;
+constexpr StairShot movementStairs[]={{14,24,8}};
+constexpr int movementSeconds=reelLength(40,movementStairs);
 
 // A movement study. Each edit places the walker on an existing deck through
 // landing(). Between edits the lens tracks the same player as the live game.
@@ -11,10 +12,12 @@ inline float movementStep(App& app,World& w,float t,float dt){
     Camera& c=app.camera;
     Options& opt=app.options;
     app.time=t;
+    float previous=reelTime(t-dt,movementStairs);
+    t=reelTime(t,movementStairs);
     // The caller owns the benchmark preset and any optional HUD. Recording
     // defaults to native resolution through the usual command-line settings.
     app.travel.centerDot=false;
-    auto first=[&](float time){return t>=time&&t-time<dt-.000005f;};
+    auto first=[&](float time){return t>=time-.00001f&&previous<time-.00001f;};
     auto smooth=[&](float start,float end){return glm::smoothstep(start,end,t);};
     // Integral of smoothstep, allowing speed ramps to overlap without
     // introducing a jump in either position or acceleration.

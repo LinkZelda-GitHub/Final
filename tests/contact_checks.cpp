@@ -39,7 +39,7 @@ struct Route {
         if(in.grip||in.leap)gait.reset();
         if(traverse(c,w,air,in,dt,event))gait.reset();
         else{
-            gait.move(w,c,in.axis,2.15f,in.sprint,false,dt,true,true);
+            gait.move(w,c,in.axis,2.15f,in.sprint,in.precise,dt,true,true);
             trackFoot(c,w,before,dt);
             if(c.traverse.controlling())gait.reset();
         }
@@ -70,6 +70,67 @@ struct Route {
         for(auto& b:w.nearFaces(p))solid(b.area,b.bottom,b.top);
     }
 };
+// Hold an oblique steering input into the rail for the whole walk.
+// Releasing the key or realigning with the deck used to be the only way
+// to get past the bridge caps and successive flights of timber railing.
+void walkingContacts(const World& w){
+    for(int hz:{20,60,144})for(float side:{-1.f,1.f}){
+        vec3 foot{2.75f*side,bridgeHeight(2.75f,0),1.04f*side};
+        Route bridge(w,foot,side>0?116.105f:-63.895f,hz);
+        for(int i=0;i<3*hz&&bridge.c.eye.x*side<5.9f;i++){
+            float x=bridge.c.eye.x;
+            bridge.advance({{0,1}});
+            vec3 p=bridge.c.feet();
+            bridge.require((p.x-x)*side>0&&w.canStand(xz(p),p.y),"stalled against bridge cap");
+            if(std::abs(p.x)<=reach)
+                bridge.require(std::abs(p.z)<bridgeWidth(0)-.33f,"clipped bridge rail");
+        }
+        bridge.require(bridge.c.eye.x*side>=5.9f,"failed to reach the street from the bridge");
+
+        vec2 start{-11.3298f,23.21838f+side*.12576f};
+        foot={start.x,w.floorAt(start,2.859f),start.y};
+        Route stairs(w,foot,side>0?114.702f:65.298f,hz);
+        for(int i=0;i<6*hz&&stairs.c.eye.x< -9.07f;i++){
+            float x=stairs.c.eye.x;
+            stairs.advance({{0,1},false,false,false,hz==20});
+            vec3 p=stairs.c.feet();
+            stairs.require(p.x>x&&w.canStand(xz(p),p.y),"stalled descending beside timber rail");
+        }
+        stairs.require(stairs.c.eye.x>=-9.07f&&stairs.c.feet().y<1.37f,"missed bottom tread");
+    }
+}
+void lowEdges(const World& w){
+    for(int hz:{20,60,144}){
+        vec2 start{-8.4299f,-11.5228f};
+        Route sill(w,{start.x,w.floorAt(start,lane),start.y},-135,hz);
+        float high=sill.c.feet().y;
+        for(int i=0;i<2*hz&&glm::distance(xz(sill.c.eye),start)<1.87f;i++){
+            sill.advance({{0,1}});
+            high=std::max(high,sill.c.feet().y);
+        }
+        sill.require(high>1.23f&&sill.c.feet().y<lane+.02f&&glm::distance(xz(sill.c.eye),start)>=1.87f,
+                     "blocked by the low stone edge of the pavilion");
+
+        // The top tread joins the street. The same input from two steps
+        // below it should instead take the exposed side into the canal.
+        Route top(w,{3.76f,lane,-16},0,hz);
+        Route side(w,{3.32f,.78f,-16},0,hz);
+        for(int i=0;i<2*hz&&top.c.eye.z> -17.91f;i++)top.advance({{0,1}});
+        for(int i=0;i<2*hz&&!side.c.traverse.inWater();i++)side.advance({{0,1}});
+        top.require(top.c.eye.z<=-17.91f&&!top.flips&&std::abs(top.c.feet().y-lane)<.01f,
+                    "invisible wall between the top dock tread and the lane");
+        side.require(side.c.traverse.inWater()&&side.c.eye.z< -17.4f,"did not leave the exposed dock side");
+
+        // At the western mooring by z=32 a sprint rounds the trunk
+        // within a few micrometres of its side. That residual overlap
+        // used to stop every subsequent stride parallel to the quay.
+        Route coping(w,{-3.682005f,lane,33.80375f},180,hz);
+        for(int i=0;i<hz;i++)coping.advance({{0,1}});
+        // The lantern post ahead is a real obstruction at z=34.48.
+        coping.require(coping.c.eye.z>34.14f&&coping.c.eye.z<34.19f&&!coping.flips&&coping.c.eye.x<=-bank,
+                       "expected to slide along the trunk and stop at the lamp post");
+    }
+}
 void railDescent(const World& w){
     // Sidestep around the lamp post, then climb back down to a
     // sloping handrail. At 144 Hz the centre of the boot can be 14 mm
@@ -106,15 +167,12 @@ void hedge(const World& w){
 void testGrips(const World& w){
     struct Try {vec3 feet;float yaw;int grip,frames;bool sprint,sidestep;};
     const Try routes[]={
-        // Covered bridge, stair return, rear lane, uphill rock, gable, a
-        // projecting wooden beam, and a cap touching the north boundary.
+        // Covered bridge, stair return, rear lane, gable and wooden beam.
         {{-.076302f,1.579888f,-28.50959f},25.778419f,12,180,true,false},
         {{-5.73596f,7.07796f,-58.905586f},217.838379f,5,162,true,true},
         {{-12.980184f,1.115702f,21.87450f},259.391785f,75,245,true,true},
-        {{-26.573673f,2.747245f,-29.680401f},-89.962502f,290,350,false,false},
         {{-9.022921f,8.901146f,-38.116886f},-47.383667f,5,68,true,false},
-        {{18.764465f,1,-3.492382f},-24.83522f,5,160,false,false},
-        {{16.684769f,7.972485f,-64.673515f},84.109741f,117,198,false,false}
+        {{18.764465f,1,-3.492382f},-24.83522f,5,160,false,false}
     };
     for(auto& q:routes){
         Route r(w,q.feet,q.yaw);
@@ -129,6 +187,26 @@ void testGrips(const World& w){
             r.advance(in);
         }
         r.require(r.grips>0,"did not exercise the hold");
+    }
+    // Approach speed depends on the grade. Reach the original grip
+    // locations on the hillside and the cap touching the north boundary.
+    struct Slope {vec3 start,target;float yaw,hold;};
+    const Slope slopes[]={
+        {{-26.573673f,2.747245f,-29.680401f},{-36.863f,9.101f,-29.687f},-89.962502f,1.f},
+        {{16.684769f,7.972485f,-64.673515f},{20.754f,9.633f,-65.f},84.109741f,1.35f}
+    };
+    for(const auto& s:slopes)for(int hz:{24,60,144}){
+        Route r(w,s.start,s.yaw,hz);
+        TraverseInput up{{0,1}};
+        float direction=glm::sign(s.target.x-s.start.x);
+        while(r.frames<15*hz&&direction*(s.target.x-r.c.eye.x)>.008f)r.advance(up);
+        r.require(glm::distance(r.c.feet(),s.target)<.055f&&r.c.traverse.nearby,
+                  "missed the hold on the hillside");
+        up.grip=true;
+        r.advance(up);
+        up.grip=false;
+        for(int i=1;i<hz*s.hold;i++)r.advance(up);
+        r.require(r.grips>0,"did not catch the hillside hold");
     }
 }
 void gables(const World& w){
@@ -258,6 +336,50 @@ void solidStairs(const World& w){
                   "free camera resumed inside a solid flight");
     }
 }
+void shortCrest(const World& w){
+    // The last 7 mm of this bank rise 15 mm before the ground levels
+    // off. A fast stride crossed it while a slow one turned downhill.
+    vec2 start{7.139092f,47.563683f},slope{};
+    float level=w.terrainAt(start,&slope);
+    vec3 foot{start.x,level,start.y};
+    constexpr float yaw=-118.52024f;
+    vec2 forward{std::sin(glm::radians(yaw)),-std::cos(glm::radians(yaw))};
+    for(int hz:{20,30,60,144})for(bool precise:{false,true}){
+        Route r(w,foot,yaw,hz);
+        TraverseInput input{{0,1}};
+        input.precise=precise;
+        for(int i=0;i<hz;i++)r.advance(input);
+        float along=glm::dot(xz(r.c.eye)-start,forward);
+        r.require(!r.flips&&along>(precise?.77f:.92f)&&along<(precise?.87f:1.02f),
+                  "frame-dependent stop at the crest");
+    }
+    Route restart(w,foot,yaw,144);
+    restart.advance({{0,1}});
+    vec3 pause=restart.c.feet();
+    float first=glm::dot(xz(pause)-start,forward);
+    restart.require(first>.0001f&&first<.002f,"crest probe changed the stride length");
+    for(int i=0;i<12;i++)restart.advance({});
+    restart.require(glm::distance(restart.c.feet(),pause)<.00001f,"moved after releasing at crest");
+    for(int i=0;i<72;i++)restart.advance({{0,1}});
+    restart.require(glm::dot(xz(restart.c.eye)-start,forward)>.3f,"stalled on restarting at crest");
+
+    // Farther down the same face the rise is too high. A blocked
+    // landing just above the lip must not authorise a step either.
+    vec2 upSlope=glm::normalize(slope);
+    float into=glm::degrees(std::atan2(upSlope.x,-upSlope.y));
+    vec2 low=start-upSlope*.08f;
+    Route bank(w,{low.x,w.terrainAt(low),low.y},into,144);
+    for(int i=0;i<72;i++)bank.advance({{0,1}});
+    bank.require(glm::distance(low,xz(bank.c.eye))<.001f,"walked up the steep face");
+
+    World blocked;
+    for(auto& face:w.nearTerrain(start))blocked.terrain.push_back(face);
+    vec2 post=start+upSlope*(shinRadius+.024f);
+    blocked.faceBarrier({post.x,level+.5f,post.y},{.008f,1,.008f});
+    Route wall(blocked,foot,into,144);
+    wall.c.move(blocked,{0,0,1},.003f,true);
+    wall.require(glm::distance(start,xz(wall.c.eye))<.0001f,"used support behind a post");
+}
 void steepPath(const World& w){
     // The edge of the meadow is steeper than a walkable slope. At low
     // refresh rates, several small probes must not carry the actor half
@@ -267,12 +389,15 @@ void steepPath(const World& w){
         p.y=w.terrainAt(xz(p));
         Route r(w,p,95.516907f,hz);
         float drop=0;
-        for(int i=0;i<hz;i++){
+        // Allow for the slower approach over the bank. Keep pressing
+        // into the same wall beyond the drop to catch repeated falls.
+        for(int i=0;i<2*hz;i++){
             float before=r.c.eye.y;
             r.advance({{0,1},false,false,false,true});
             drop=std::max(drop,before-r.c.eye.y);
         }
-        r.require(drop<.231f&&r.landings==1&&r.c.feet().y<10.12f,"snapped down a steep slope");
+        r.require(drop<.231f&&r.landings==1&&r.c.feet().y<10.12f&&
+                  std::abs(r.c.eye.x+32.8731f)<.018f,"snapped down a steep slope");
 
         // The far lip of this short gully rises almost immediately.
         // Cross it on foot instead of stacking several downhill steps.
@@ -336,6 +461,9 @@ int main(){
         angledContacts(w);
         ridge(w);
         steepPath(w);
+        shortCrest(w);
+        walkingContacts(w);
+        lowEdges(w);
         railDescent(w);
         std::cout<<"Hedge, gable, ledges, low beam, ridge and boundary contacts OK\n";
     }catch(const std::exception& e){

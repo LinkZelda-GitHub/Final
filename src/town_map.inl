@@ -107,10 +107,17 @@ void townMap(App& a,const World& w,bool overlay,float unit,float pageWidth=0,int
             line({r.x-1.38f,r.y},{r.x+1.38f,r.y},cream,.78f);
         }
     }
-    for(const auto& d:w.doors)mark({d.sill,d.label,false},gold,1.29f,"靠近门前按 E");
+    std::string doorHint,pierHint;
+    if(mouse){
+        auto& use=prompt(a,Action::Interact);
+        auto& dock=prompt(a,Action::Dock);
+        doorHint=use+"  开关门";
+        pierHint=use==dock?use+"  唤船、登船或靠岸":use+"  唤船、登船    "+dock+"  靠岸";
+    }
+    for(const auto& d:w.doors)mark({d.sill,d.label,false},gold,1.29f,doorHint.c_str());
     for(auto& pier:piers){
         vec2 q=pier.shore();
-        mark({{q.x,.46f,q.y},pier.name,false},water,1.26f,"按 E 唤船、登船或靠岸");
+        mark({{q.x,.46f,q.y},pier.name,false},water,1.26f,pierHint.c_str());
     }
     for(size_t i=0;i<highlights.size();++i){
         const auto& site=highlights[i];
@@ -121,8 +128,7 @@ void townMap(App& a,const World& w,bool overlay,float unit,float pageWidth=0,int
         mark({site.point,site.title,true},cyan,1.8f,site.way);
     if(mouse){
         if(!hover.title)hover={{(cursor.y-p.y)/scale+planWest,0,(p.x+.5f*width-cursor.x)/scale},"标记",false};
-        if(IsMouseClicked(ImGuiMouseButton_Right))guide.clear();
-        else if(IsMouseClicked(ImGuiMouseButton_Left))guide.pin=hover;
+        if(IsMouseClicked(ImGuiMouseButton_Left))guide.pin=hover;
         if(help)SetTooltip("%s\n%s",hover.title,help);
         else if(best<sq(10.f*unit))SetTooltip("%s",hover.title);
     }

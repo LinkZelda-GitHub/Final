@@ -425,6 +425,7 @@ struct ShapeGroup {
             int base=material%100;
             leafCore=leafCore&&(base==Leaves||base==Blossom||base==Willow||base==Foliage||base==Grass);
             float pad=material>=200?.34f:material>=100?.085f:.01f;
+            if(instance.hinge.y==-2.f)pad+=2.72f;
             if(instance.hinge.y>0.f)
                 pad+=.77f*(glm::distance(center,vec3(instance.hinge))+glm::length(e));
             if(material%100==Grass||material%100==Leaves||material%100==Blossom||
@@ -618,6 +619,44 @@ struct SkinStream {
     const Batch& body;
     GLint joints,expression;
     GLsizei count;
+    struct Extent {
+        vec3 lo{1.e6f},hi{-1.e6f};
+        void include(vec3 p){lo=glm::min(lo,p);hi=glm::max(hi,p);}
+    };
+    std::array<Extent,24> bounds;
+    // Every skinned vertex is a convex combination of two joint images.
+    // Enclose both in bind space so the CPU only needs to project the box
+    // corners, with no readback of skinned vertices from the GPU.
+    glm::ivec4 screenBounds(Traveler::Palette pose,const mat4& vp,int width,int height)const{
+        vec2 low(1),high(-1);
+        for(size_t i=0;i<bounds.size();i++){
+            const auto& box=bounds[i];
+            if(box.lo.x>box.hi.x)continue;
+            auto& joint=pose.joints[i];
+            joint[3].y+=heave;
+            mat4 transform=vp*joint;
+            for(float x:{box.lo.x,box.hi.x})for(float y:{box.lo.y,box.hi.y})for(float z:{box.lo.z,box.hi.z}){
+                vec4 q=transform*vec4(x,y,z,1);
+                if(q.w>0.f){
+                    vec2 ndc=vec2(q)/q.w;
+                    low=glm::min(low,ndc);high=glm::max(high,ndc);
+                }else{
+                    // Preserve any screen edge a straddling box might
+                    // cross in front of the near plane.
+                    for(int axis=0;axis<2;axis++){
+                        if(q[axis]<=-q.w)low[axis]=-1;
+                        if(q[axis]>= q.w)high[axis]=1;
+                    }
+                }
+            }
+        }
+        // The largest local post filter samples contact shadows 37 px
+        // from a silhouette. Leave room for the edge and ink filters too.
+        vec2 size(width,height);
+        vec2 lo=glm::clamp(glm::floor(size*(.5f+.5f*low))-48.f,vec2(0),size);
+        vec2 hi=glm::clamp(glm::ceil(size*(.5f+.5f*high))+48.f,lo,size);
+        return glm::ivec4(lo,hi-lo);
+    }
     SkinStream(const Traveler& traveler,const Batch& batch):body(batch){
         joints=glGetUniformLocation(program.id,"joint[0]");
         expression=glGetUniformLocation(program.id,"expression");
@@ -625,6 +664,14 @@ struct SkinStream {
             throw std::runtime_error("Incomplete skin palette");
         using V=Traveler::SkinVertex;
         auto rest=traveler.skinVertices();
+        for(const auto& v:rest){
+            auto include=[&](int index){
+                bounds[index].include(v.position);
+                bounds[index].include(v.position+v.shift);
+            };
+            if(v.weights.z<1)include(int(v.weights.x));
+            if(v.weights.z>0)include(int(v.weights.y));
+        }
         count=GLsizei(rest.size());
         glGenVertexArrays(1,&sourceVao);
         glBindVertexArray(sourceVao);
@@ -707,6 +754,7 @@ struct alignas(16) FrameData {
     std::array<vec4,8> mountainLamps;
     vec4 sight{0},wingSight{0};
     WaterTrail::Data swimming;
+    LightDrift riverLights{};
 };
 struct Palette {
     float hour;
@@ -815,6 +863,7 @@ struct Renderer::Impl {
     vec3 previousForward{};
     vec4 previousLean{};
     vec2 previousSleeves{1};
+    vec3 eyeFit{1,0,0};
     bool previousBody=false;
     float previousHour=0;
     unsigned historySamples=0,stillFrames=0;
@@ -885,14 +934,24 @@ struct Renderer::Impl {
     }
     std::unique_ptr<Geometry> bodyGeo;
     std::unique_ptr<Batch> body,canoe,oar;
+    std::array<vec4,3> paddleWater{};
+    const GLint photoBlade=glGetUniformLocation(photoRiver.id,"paddleWater[0]");
+    const GLint paintBlade=glGetUniformLocation(water.id,"paddleWater[0]");
     Target bodyDepth;
     std::vector<Light> lampSources;
+    const World& waterway;
+    LightDrift riverLights{};
+    float lightTime=-1;
     std::array<vec4,8> mountainLamps{};
     float lastPose=-1;
+    bool landingPose=false;
     bool bodyVisible=false;
+    float viewAlpha=0;
+    Target behindActor;
+    bool fading()const{return viewAlpha>0.f&&viewAlpha<1.f;}
     Footprints prints;
     WaterTrail wake;
-    Impl(const World& w):occlusion(w),mirrorCover(w),rig(w),hulls(w.hulls),lampSources(w.lights){
+    Impl(const World& w):occlusion(w),mirrorCover(w),rig(w),hulls(w.hulls),lampSources(w.lights),waterway(w){
         traveler.setWorld(&w);
         glGenVertexArrays(1,&quad);glBindVertexArray(quad);
         noise=png("assets/surface.png",4,GL_REPEAT);
@@ -1111,23 +1170,49 @@ struct Renderer::Impl {
             auto tris=canoe->draw(false)+oar->draw(false);
             if(pass==0)triangleCount+=tris;
         }
-        if(bodyVisible&&(pass==0||(reflected&&frustum.sees(vec3(f.playerInfo)+up(.93f),wingVisible?vec3(2.94f):vec3(.87f,1.14f,.87f))))){
-            auto& actorProgram=f.modes.x==0?photoActor:artActor;
-            actorProgram.use();
-            int limit=pass==0&&f.viewParams.w>.5f?traveler.firstPersonIndices():0;
-            if(limit)glUniform2fv(glGetUniformLocation(actorProgram.id,"eyeFit"),1,
-                                  glm::value_ptr(traveler.firstPersonFit()));
-            // Untouched pixels need no clear: only the visible actor's
-            // material tags are allowed to read this attachment in the resolve.
-            const GLenum buffers[]={GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1,GL_COLOR_ATTACHMENT2};
-            bool velocity=pass==0&&f.extra.w>.5f;
-            if(velocity)glDrawBuffers(3,buffers);
-            auto tris=body->draw(reflected,limit);
-            if(wingVisible)tris+=canopy[wingSlot]->draw(false);
-            if(velocity)glDrawBuffers(2,buffers);
-            if(pass==0)triangleCount+=tris;
-        }
+        if(bodyVisible&&((pass==0&&viewAlpha>=1.f)||
+           (reflected&&frustum.sees(vec3(f.playerInfo)+up(.93f),wingVisible?vec3(2.94f):vec3(.87f,1.14f,.87f)))))
+            drawActor(f,pass);
         if(reflected)glFrontFace(GL_CCW);
+    }
+    void drawActor(const FrameData& f,int pass){
+        bool reflected=pass==2;
+        auto& actorProgram=f.modes.x==0?photoActor:artActor;
+        actorProgram.use();
+        int limit=pass==0&&f.viewParams.w>.5f?traveler.firstPersonIndices():0;
+        if(limit)glUniform3fv(glGetUniformLocation(actorProgram.id,"eyeFit"),1,glm::value_ptr(eyeFit));
+        // Untouched pixels need no clear: only the visible actor's
+        // material tags are allowed to read this attachment in the resolve.
+        const GLenum buffers[]={GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1,GL_COLOR_ATTACHMENT2};
+        bool velocity=pass==0&&f.extra.w>.5f;
+        if(velocity)glDrawBuffers(3,buffers);
+        auto tris=body->draw(reflected,limit);
+        if(wingVisible)tris+=canopy[wingSlot]->draw(false);
+        if(velocity)glDrawBuffers(2,buffers);
+        if(pass==0)triangleCount+=tris;
+    }
+    void drawNearActor(const FrameData& f){
+        // Keep the unobstructed depth for clicks through a fading coat.
+        glBindFramebuffer(GL_READ_FRAMEBUFFER,main.id);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER,behindActor.id);
+        glBlitFramebuffer(0,0,main.w,main.h,0,0,main.w,main.h,GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+        main.use();
+        // Don't sample an attachment while drawing into it. Restore the
+        // material and shadow bindings used by the normal opaque pass.
+        bind(5,facades.color);bind(6,facades.depth);bind(7,0);
+        bind(13,bodyDepth.depth);glBindSampler(13,comparison);
+        glEnable(GL_DEPTH_TEST);
+        glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);
+        actorDepth.use();
+        body->draw(false);
+        if(wingVisible)canopy[wingSlot]->draw(false);
+        glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+        glDepthFunc(GL_EQUAL);
+        drawActor(f,0);
+        glDepthFunc(GL_LESS);
+        glDisable(GL_DEPTH_TEST);
+        glBindSampler(13,0);
+        bind(5,main.color);bind(6,main.normal);bind(7,main.depth);
     }
     void drawStreets(const FrameData& f){
         // Populate early Z with the continuous walls, roofs and ground before
@@ -1136,7 +1221,7 @@ struct Renderer::Impl {
         // The tunic, fur and metalwork have many overlapping layers. Seed
         // their exact posed depth before lighting either the street or the
         // costume. A fading actor must still let the scenery show through.
-        if(bodyVisible&&f.playerInfo.w>=1.f&&f.viewParams.z>.5f){
+        if(bodyVisible&&viewAlpha>=1.f&&f.viewParams.z>.5f){
             actorDepth.use();
             body->draw(false);
         }
@@ -1338,6 +1423,10 @@ struct Renderer::Impl {
         RowPose r=rowingPose(b,time);
         f.vessel=vec4(b.center,b.forward());
         f.stroke=vec4(b.speed,b.weight,b.drive,b.cycle);
+        paddleWater={vec4(r.dip,b.drift),b.blade.eddies[0],b.blade.eddies[1]};
+        driftLights(waterway,riverLights,b,lens.relocated?-1.f:time-lightTime);
+        lightTime=time;
+        f.riverLights=riverLights;
         auto stream=[](Batch& batch,mat4 transform){
             Instance item{transform,vec4(1,1,1,0)};
             glBindBuffer(GL_ARRAY_BUFFER,batch.instances);
@@ -1348,11 +1437,19 @@ struct Renderer::Impl {
         const vec3 feet=player.feet();
         bool onFoot=!player.fly&&!player.tour;
         bool first=onFoot&&!player.following();
-        f.playerInfo=vec4(feet,first&&firstBody?1.f:lens.actorOpacity);
-        f.viewParams=vec4(1,1,player.following()?1.f:0.f,first?1.f:0.f);
-        bodyVisible=f.playerInfo.w>.001f;
+        // The arm can tuck against a wall without taking the actor out
+        // of the world. Keep the pose, prints, shadows and mirror alive.
+        bodyVisible=player.following()||(first&&firstBody);
+        float previousAlpha=viewAlpha;
+        viewAlpha=player.following()?lens.actorOpacity:1.f;
+        f.playerInfo=vec4(feet,bodyVisible?1.f:0.f);
+        f.viewParams=vec4(viewAlpha,std::abs(viewAlpha-previousAlpha),player.following()?1.f:0.f,first?1.f:0.f);
         bool previousWing=wingVisible;
         wingVisible=false;
+        // A free look while stepping ashore must not spin both planted
+        // boots to the view direction when the rowing solver hands off.
+        bool landed=landingPose&&first&&!b.seated()&&!lens.relocated;
+        landingPose=onFoot&&b.state==Canoe::Landing&&b.seated();
         if(!onFoot){lastPose=-1;return;}
         traveler.setWind(vec2(f.flow)*f.horizon.w);
         if(b.seated()){
@@ -1364,6 +1461,15 @@ struct Renderer::Impl {
             f.leftSole=vec4(contact[0],0.f);
             f.rightSole=vec4(contact[1],0.f);
             f.playerInfo=vec4(glm::mix(b.pier,r.seat-up(.27f),b.weight),f.playerInfo.w);
+            if(first){
+                // Transfer from the walking stance to the seat before
+                // picking up the paddle. Neither the hands at their grips
+                // nor the soles at the foot brace can follow the collar.
+                float seat=glm::smoothstep(.05f,paddleAtRest,b.weight);
+                f.viewParams.x=f.viewParams.y=1.f-seat;
+                float edge=glm::mix(f.playerInfo.y,r.seat.y+.035f,seat);
+                eyeFit={1.f,traveler.boatSetback(lens.view,edge),edge};
+            }
             skin->apply(traveler.palette(),previousBody);
             return;
         }
@@ -1371,14 +1477,14 @@ struct Renderer::Impl {
         // A perspective change invalidates the image history, not the gait.
         float dt=time-lastPose;
         if(lastPose<0||lens.relocated||dt<0){
-            traveler.reset(feet,heading);
+            traveler.reset(feet,landed?player.bodyYaw:heading);
             prints.clear();
             dt=0;
         }
         if(player.traverse.controlling()||player.traverse.perched||player.traverse.spring){
             traveler.traversal(player,dt);
             if(bodyVisible)streamWing(traveler.wing(),previousWing&&previousBody&&!lens.cut);
-        }else if(dt>0)traveler.update(feet,heading,dt,first);
+        }else if(dt>0||landed)traveler.update(feet,heading,dt,first);
         lastPose=time;
         if(!bodyVisible){prints.clear();return;}
         if(first){
@@ -1388,6 +1494,7 @@ struct Renderer::Impl {
         }
         float heave=deckMotion(player,f,r);
         f.playerInfo.y+=heave;
+        eyeFit=vec3(traveler.firstPersonFit(),f.playerInfo.y);
         auto soles=traveler.soles();
         for(auto& sole:soles)sole.y+=heave;
         int count=prints.sample(f.trail,traveler.boots(),dt,f.climate.z,f.season.w,
@@ -1419,6 +1526,13 @@ struct Renderer::Impl {
             Source top[3]{};
             for(auto& lamp:lampSources){
                 vec3 p=lamp.p;
+                if(lamp.hook.y==-2.f){
+                    for(auto d:f.riverLights)if(vec2(d)==vec2(p.x,p.z)){
+                        p.x+=d.z;p.z+=d.w;
+                        break;
+                    }
+                    p.y+=(.021f+.011f*f.horizon.w)*sinf(1.7f*f.camera.w+.74f*p.x+.33f*p.z);
+                }
                 if(p.y<=pivot.y-.24f)continue;
                 vec3 delta=p-pivot;
                 float rr=glm::dot(delta,delta)/sq(lamp.size);
@@ -1565,6 +1679,7 @@ struct Renderer::Impl {
         if(!fast)puddle.resize(width/(native?3:4),height/(native?3:4),Target::Reflect);
         if(pondVisible)pond.resize(width/divider,height/divider,Target::Reflect);
         main.resize(width,height,Target::Scene,antialias);
+        if(fading())behindActor.resize(width,height,Target::Shadow);
         for(auto& b:glow)b.resize(width/4,height/4,Target::GlowBuffer);
         bool paintInk=opt.style==2&&opt.debug==0;
         if(!coverReady)facades.resize(2048,1024,Target::Reflect);
@@ -1626,7 +1741,7 @@ struct Renderer::Impl {
         f.camera.y=cam.eye.y;
         // Screen-space footprint for leaves between the camera and the
         // traveler. Keep it out of reflection, transfer and shadow passes.
-        if(player.following()&&bodyVisible&&!player.inspecting){
+        if(player.following()&&viewAlpha>0&&!player.inspecting){
             vec4 target=stableVP*vec4(vec3(f.playerInfo)+up(.86f+.24f*player.traverse.wing),1.f);
             if(target.w>.75f){
                 vec2 pixel=(.5f*vec2(target)/target.w+.5f)*vec2(width,height);
@@ -1660,7 +1775,7 @@ struct Renderer::Impl {
             glUniform2fv(glGetUniformLocation(photoActor.id,"samplePhase"),1,glm::value_ptr(samplePhase));
             vec2 right=glm::normalize(vec2(f.inv[0].x,f.inv[0].z));
             glUniform2fv(glGetUniformLocation(photoActor.id,"priorSleeves"),1,glm::value_ptr(previousSleeves));
-            previousLean={-right.y,right.x,f.playerInfo.y,traveler.firstPersonFit().y};
+            previousLean={-right.y,right.x,eyeFit.z,eyeFit.y};
             previousSleeves=vec2(f.viewParams);
         }
         previousBody=antialias&&bodyVisible;
@@ -1681,7 +1796,9 @@ struct Renderer::Impl {
         timing.mark(Timing::Opaque);
         if(river){
             glBindVertexArray(quad);
-            (opt.style==0?photoRiver:water).use();
+            auto& riverPass=opt.style==0?photoRiver:water;
+            riverPass.use();
+            glUniform4fv(opt.style==0?photoBlade:paintBlade,3,glm::value_ptr(paddleWater[0]));
             if(transmitting){
                 glEnablei(GL_BLEND,0);
                 glBlendFuncSeparate(GL_DST_ALPHA,GL_ONE_MINUS_DST_ALPHA,GL_ONE,GL_ZERO);
@@ -1706,16 +1823,43 @@ struct Renderer::Impl {
         }
         timing.mark(Timing::Glow);
         bind(6,main.normal);bind(7,main.depth);bind(8,glow[0].color);bind(9,sunMap.depth);
-        if(paintInk){
-            ink.use();
-            rect(inkPass);
-            bind(13,ink.color);
-        }
-        if(intermediate||antialias||paintInk)resolve.use();
-        else {glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,width,height);}
+        auto finish=[&](){
+            if(paintInk){
+                ink.use();
+                rect(inkPass);
+                bind(13,ink.color);
+            }
+            if(intermediate||antialias||paintInk)resolve.use();
+            else {glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,width,height);}
+        };
+        auto& effect=opt.style==0?post:opt.style==1?celPost:opt.style==2?inkPost:oilPost;
+        finish();
         timing.mark(Timing::Ink);
         if(opt.air.mist>.0001f)bind(10,skyVisibility,GL_TEXTURE_3D);
-        rect(opt.style==0?post:opt.style==1?celPost:opt.style==2?inkPost:oilPost);
+        rect(effect);
+        if(fading()){
+            // Blend the two finished views. Hair and armour occlude one
+            // another normally, and ink outlines, haze and depth of field
+            // leave with their subject. Reuse the scene, lights and bloom.
+            drawNearActor(f);
+            finish();
+            // Light shafts can reach well outside the silhouette when
+            // looking at the sun. The wing is a separate unskinned mesh.
+            vec4 sun=vp*vec4(vec3(f.sun),0);
+            bool shafts=f.sun.w>=.14f&&f.sun.y>=.01f&&sun.w>0&&
+                        std::max(std::abs(sun.x),std::abs(sun.y))<1.12f*sun.w;
+            if(!wingVisible&&!shafts){
+                auto crop=skin->screenBounds(traveler.palette(),vp,width,height);
+                glEnable(GL_SCISSOR_TEST);
+                glScissor(crop.x,crop.y,crop.z,crop.w);
+            }
+            glEnable(GL_BLEND);
+            glBlendColor(0,0,0,viewAlpha);
+            glBlendFuncSeparate(GL_CONSTANT_ALPHA,GL_ONE_MINUS_CONSTANT_ALPHA,GL_ZERO,GL_ONE);
+            rect(effect);
+            glDisable(GL_BLEND);
+            glDisable(GL_SCISSOR_TEST);
+        }
         if(antialias){
             bind(5,resolve.color);
             bind(13,history[previousIndex].color);
@@ -1768,7 +1912,7 @@ void Renderer::captureScene(const std::string& path){
 }
 size_t Renderer::triangles() const{return impl->triangleCount;}
 bool Renderer::groundHit(vec2 cursor,vec3& hit) const{
-    const auto& src=impl->main;
+    const auto& src=impl->fading()?impl->behindActor:impl->main;
     if(!impl->windowWidth||!(cursor.x>=0&&cursor.y>=0&&cursor.x<1&&cursor.y<1))return false;
     int x=int(cursor.x*src.w),y=src.h-1-int(cursor.y*src.h);
     float depth=1.f;

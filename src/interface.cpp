@@ -66,7 +66,9 @@ void sunClock(ImDrawList* dl,ImVec2 p,float hour,float r){
 float mapWidth(float screen){return std::clamp(screen*.246f,224.f,398.f);}
 void hints(ImDrawList* dl,ImVec2 size,App& a,float margin,float scale,bool contextual){
     float y=size.y-51,x=size.x-25;
-    auto hint=[&](const char* key,const char* text,HudButtons::Button action=HudButtons::Count){
+    auto hint=[&](const std::string& binding,const char* text,HudButtons::Button action=HudButtons::Count){
+        if(binding.empty()||(binding=="未绑定"&&action==HudButtons::Count))return;
+        const char* key=binding.c_str();
         float labelWidth=normal->CalcTextSizeA(16,1000,0,text).x;
         float width=normal->CalcTextSizeA(15,1000,0,key).x+14;
         if(x-width-labelWidth-10<margin)return;
@@ -86,82 +88,97 @@ void hints(ImDrawList* dl,ImVec2 size,App& a,float margin,float scale,bool conte
     if(!a.travel.hints)return;
     const auto& c=a.camera;
     bool pad=a.padActive;
-    hint(pad?"Start":"Tab","菜单",HudButtons::Panel);
+    const auto& map=a.keys;
+    auto key=[&](Action id)->const std::string&{return map.label(id,pad);};
+    auto move=[&](Action up){return map.directions(up,pad);};
+    auto scroll=[&]{
+        return map.first(Action::Closer,pad)==key::wheelUp&&map.first(Action::Farther,pad)==key::wheelDown?
+                std::string("滚轮"):map.pair(Action::Farther,Action::Closer,pad);
+    };
+    auto turn=pad?move(Action::LookUp):a.travel.dragLook?key(Action::Orbit)+"拖动":"鼠标";
+    hint(key(Action::Menu),"菜单",HudButtons::Panel);
     if(c.inspecting){
-        hint(pad?"B":"J","返回行走");
-        hint(pad?"LB / RB":"滚轮","调距离");
-        hint(pad?"右摇杆":a.travel.dragLook?"右键拖动":"鼠标","环视");
+        hint(key(pad?Action::Back:Action::Inspect),"返回行走");
+        hint(scroll(),"调距离");
+        hint(turn,"环视");
     }else if(c.boat.active()){
-        hint(pad?"A":"E","靠岸");
-        hint(pad?"RT":"Shift","加速");
-        hint(pad?"Y":"P","视角");
-        hint(pad?"左摇杆":"WASD","划船");
-        hint(pad?"Back":"M","地图");
-    }else if(c.tour)hint("C","结束游览");
+        int hit=c.boat.blockedEnd();
+        if(hit){
+            hint(key(hit>0?Action::Brake:Action::Paddle),hit>0?"船头受阻，倒划":"船尾受阻，前划");
+        }
+        hint(key(Action::Dock),"靠岸");
+        if(!hit)hint(key(Action::Fast),"加速");
+        hint(key(Action::View),"视角");
+        if(!hit)hint(move(Action::Paddle),"划船");
+        hint(key(Action::Map),"地图");
+    }else if(c.tour)hint(map.label(Action::Tour,pad&&map.first(Action::Tour,true)),"结束游览");
     else if(c.fly){
-        hint(pad?"方向键上":"F","落地");
-        hint(pad?"右摇杆":"鼠标","环视");
-        hint(pad?"左摇杆":"WASD","移动");
+        hint(key(Action::Flight),"落地");
+        hint(turn,"环视");
+        hint(move(Action::Forward),"移动");
     }else{
         const auto& t=c.traverse;
-        // Keep Jump / Deploy / Fold at the same location throughout a
-        // flight. A mouse user can take off and deploy with two clicks.
-        if(t.inWater()&&!t.spring){
-            hint(pad?"A":"空格",t.swimming()||t.immersion>=.9f?"划水":"跳跃",HudButtons::Leap);
-            hint(pad?"L3":"Z",t.nearby?"上岸":"抓住",HudButtons::Grip);
-            hint("X",t.autoUp?"停止":"前行",HudButtons::Cruise);
-            hint(pad?"Y":"P","视角",HudButtons::View);
-            hint(pad?"RT":"Shift",t.swimming()?"快游":"快走");
-            hint(pad?"左摇杆":a.pointing()||a.travel.dragLook?"左键拖动":"WASD / 左键",t.swimming()?"游泳":"涉水");
+        bool drag=a.pointing()||a.travel.dragLook;
+        auto go=[&](Action dir){
+            return pad?move(dir):drag?key(Action::Lead)+"拖动":move(dir)+" / "+key(Action::Lead);
+        };
+        // A swimmer can share a button with jumping, or have a separate
+        // stroke binding. Rock pools still use a regular grounded jump.
+        if(t.inWater()){
+            hint(key(Action::Stroke),!t.spring&&(t.swimming()||t.immersion>=.9f)?"划水":"跳跃",HudButtons::Leap);
+            hint(key(Action::Grip),t.nearby?"上岸":"抓住",HudButtons::Grip);
+            hint(key(Action::SwimAuto),t.autoUp||a.cruiseWalk?"停止":"前行",HudButtons::Cruise);
+            hint(key(Action::View),"视角",HudButtons::View);
+            hint(key(Action::Fast),t.swimming()?"快游":"快走");
+            hint(go(Action::SwimUp),t.swimming()?"游泳":"涉水");
             return;
         }
         if(t.phase==Traverse::Mantle){
-            hint(pad?"Y":"P","视角",HudButtons::View);
+            hint(key(Action::View),"视角",HudButtons::View);
             return;
         }
-        if(!(pad&&contextual)&&!(t.flying()&&t.exhausted))
-            hint(pad?"A":"空格",t.phase==Traverse::Climb?"跳离":t.phase==Traverse::Air?"开伞":
+        bool shared=pad&&contextual&&map.first(Action::Jump,pad)==map.first(Action::Interact,pad);
+        if(!shared&&!(t.flying()&&t.exhausted)){
+            auto action=t.phase==Traverse::Climb?Action::Kick:t.phase==Traverse::Air?Action::Deploy:
+                        t.phase==Traverse::Glide?Action::Fold:Action::Jump;
+            hint(key(action),t.phase==Traverse::Climb?"跳离":t.phase==Traverse::Air?"开伞":
                              t.phase==Traverse::Glide?"收伞":"跳跃",HudButtons::Leap);
-        // Reserve a stable grip key on foot. It lights up in reach of a
-        // rail or wall, without pushing the walking prompts sideways.
+        }
         if(t.phase==Traverse::Climb||t.phase==Traverse::Walk||(t.nearby&&!t.exhausted))
-            hint(pad?"L3":"Z",t.phase==Traverse::Climb?"松手":t.flying()?"抓住":"攀爬",HudButtons::Grip);
+            hint(key(Action::Grip),t.phase==Traverse::Climb?"松手":t.flying()?"抓住":"攀爬",HudButtons::Grip);
         if(t.phase==Traverse::Climb){
-            hint("X",t.autoUp?"停止上攀":"自动上攀",HudButtons::Cruise);
-            hint(pad?"左摇杆":"W / S",pad?"攀爬":"上下");
-            if(!pad)hint("A / D","横移");
-            hint(pad?"RT":"Shift","加速");
-            if(!pad){
-                if(a.travel.dragLook||a.pointing())hint("左键拖动","攀爬");
-                else hint("按住左键","上攀");
+            hint(key(Action::ClimbAuto),t.autoUp?"停止上攀":"自动上攀",HudButtons::Cruise);
+            if(pad)hint(move(Action::ClimbUp),"攀爬");
+            else{
+                hint(map.pair(Action::ClimbUp,Action::ClimbDown),"上下");
+                hint(map.pair(Action::ClimbLeft,Action::ClimbRight),"横移");
             }
-            hint(pad?"Y":"P","视角",HudButtons::View);
+            hint(key(Action::Fast),"加速");
+            if(!pad)hint(drag?key(Action::Lead)+"拖动":"按住"+key(Action::Lead),drag?"攀爬":"上攀");
+            hint(key(Action::View),"视角",HudButtons::View);
             return;
         }
         if(t.flying()){
             if(t.phase==Traverse::Glide){
-                hint(pad?"左摇杆左右":"A / D","转向");
-                hint(pad?"上推":"W","俯冲");
-                hint(pad?"下拉":"S","减速");
-                if(!pad){
-                    if(a.travel.dragLook||a.pointing())hint("左键拖动","滑翔");
-                    else hint("按住左键","朝视线滑翔");
-                }
-            }else hint(pad?"左摇杆":"WASD","移动");
-            hint(pad?"Y":"P","视角",HudButtons::View);
+                hint(map.pair(Action::BankLeft,Action::BankRight,pad),"转向");
+                hint(key(Action::Dive),"俯冲");
+                hint(key(Action::Flare),"减速");
+                if(!pad)hint(drag?key(Action::Lead)+"拖动":"按住"+key(Action::Lead),drag?"滑翔":"朝视线滑翔");
+            }else hint(move(Action::Forward),"移动");
+            hint(key(Action::View),"视角",HudButtons::View);
             return;
         }
         if(pad){
-            hint("Y","切换视角");hint("X",a.cruiseWalk?"停步":"持续前行");
-            hint("RT","快走");hint("LT","慢走");hint("右摇杆","环视");hint("左摇杆","行走");
+            hint(key(Action::View),"切换视角");hint(key(Action::Auto),a.cruiseWalk?"停步":"持续前行");
+            hint(key(Action::Fast),"快走");hint(key(Action::Slow),"慢走");hint(turn,"环视");hint(move(Action::Forward),"行走");
         }else if(a.pointing()){
-            hint("Q","键鼠行走",HudButtons::WalkMode);hint("右键","停止",HudButtons::Stop);hint("右键拖动","环视");
-            hint("左键","点地行走");hint("P","视角",HudButtons::View);
+            hint(key(Action::WalkMode),"键鼠行走",HudButtons::WalkMode);hint(key(Action::Orbit),"停止",HudButtons::Stop);
+            hint(key(Action::Orbit)+"拖动","环视");hint(key(Action::Lead),"点地行走");hint(key(Action::View),"视角",HudButtons::View);
         }else{
-            hint("Q","鼠标点地",HudButtons::WalkMode);hint("P","视角",HudButtons::View);
-            hint("X",a.cruiseWalk?"停止":"持续前行",HudButtons::Cruise);
-            hint("Shift","快走");hint("Ctrl","慢走");
-            hint(a.travel.dragLook?"WASD":"WASD / 左键","行走");hint("M","地图");
+            hint(key(Action::WalkMode),"鼠标点地",HudButtons::WalkMode);hint(key(Action::View),"视角",HudButtons::View);
+            hint(key(Action::Auto),a.cruiseWalk?"停止":"持续前行",HudButtons::Cruise);
+            hint(key(Action::Fast),"快走");hint(key(Action::Slow),"慢走");
+            hint(a.travel.dragLook?move(Action::Forward):go(Action::Forward),"行走");hint(key(Action::Map),"地图");
         }
     }
 }
@@ -199,7 +216,9 @@ bool entranceHint(ImDrawList* dl,ImVec2 size,App& a,const World& w,float scale,b
             glm::distance(b.center,pier.berth())<.01f?"登船":"唤船";
         title=std::string(pier.name)+"    "+action;
     }else return false;
-    float width=normal->CalcTextSizeA(17,1000,0,title.c_str()).x+(inWay?32:68);
+    auto& binding=a.keys.label(c.boat.active()?Action::Dock:Action::Interact,a.padActive);
+    float cap=std::max(27.f,normal->CalcTextSizeA(17,1000,0,binding.c_str()).x+15);
+    float width=normal->CalcTextSizeA(17,1000,0,title.c_str()).x+(inWay?32:41+cap);
     float x=floorf((size.x-width)*.5f),y=size.y-128;
     if(c.following()&&size.y<820)x+=floorf(size.x*.183f);
     if(meter)x=std::min(size.x-width-20,std::max(347.f,x));
@@ -207,10 +226,10 @@ bool entranceHint(ImDrawList* dl,ImVec2 size,App& a,const World& w,float scale,b
     dl->AddRect({x,y},{x+width,y+40},IM_COL32(235,211,156,167),7);
     if(!inWay){
         a.actionRect=vec4(x,y,x+width,y+40)*scale;
-        dl->AddRectFilled({x+9,y+7},{x+36,y+33},gold,4);
-        label(dl,normal,17,{x+17,y+10},ink,a.padActive?"A":"E",false);
+        dl->AddRectFilled({x+9,y+7},{x+9+cap,y+33},gold,4);
+        label(dl,normal,17,{x+16.5f,y+10},ink,binding.c_str(),false);
     }
-    label(dl,normal,17,{x+(inWay?16:48),y+10},cream,title.c_str(),false);
+    label(dl,normal,17,{x+(inWay?16:21+cap),y+10},cream,title.c_str(),false);
     // The gamepad's A button is still assigned to interaction while a
     // boat is coming in or a blocked door has no click target.
     return true;
@@ -322,11 +341,14 @@ void hud(App& a,const World& w,float u){
             float end=65+script->CalcTextSizeA(fontSize,1000,0,place).x;
             dl->AddLine({68,y+45},{end+17,y+45},gold,1);
             diamond(dl,{end+22,y+45},3,gold);
-            if(a.camera.fly&&!a.camera.tour)
-                label(dl,normal,15,{end+14,y+15},cream,a.padActive?"飞行  A / B":"飞行  Q / E");
+            if(a.camera.fly&&!a.camera.tour){
+                auto lift="升降  "+a.keys.pair(Action::Rise,Action::Lower,a.padActive);
+                label(dl,normal,15,{end+14,y+15},cream,lift.c_str());
+                end+=normal->CalcTextSizeA(15,1000,0,lift.c_str()).x;
+            }
             bool meter=staminaMeter(dl,size,a);
             bool contextual=a.focused&&!a.options.debug&&entranceHint(dl,size,a,w,u,meter);
-            hints(dl,size,a,end+(a.camera.fly?114:40),u,contextual);
+            hints(dl,size,a,end+40,u,contextual);
         }
     }
     if(a.noticeLife>0||!a.focused){
@@ -351,9 +373,13 @@ void hud(App& a,const World& w,float u){
         p.x*=u;p.y*=u;
     }
 }
+const std::string& prompt(const App& a,Action action){
+    return a.keys.label(action,a.padActive&&a.keys.first(action,true));
+}
 #include "town_map.inl"
 #include "menu_widgets.inl"
 #include "control_diagrams.inl"
+#include "key_editor.inl"
 #include "menu_pages.inl"
 
 void vista(const App& a,const World& world,const MenuLayout& sheet){
@@ -419,7 +445,7 @@ void panel(App& a,const World& w,size_t triangles){
     dl->AddRectFilled(close.p,close.end(),hover?IM_COL32(67,102,98,255):IM_COL32(23,51,54,208),6*u);
     dl->AddRect(close.p,close.end(),hover?gold:lineInk,6*u);
     close.text("返回",16,23,20,ivory);
-    close.text(a.padActive?"B":"Tab",96,23,18,brass,.5f);
+    close.text(a.keys.label(a.padActive?Action::Back:Action::Menu,a.padActive).c_str(),90,23,18,brass,.5f,nullptr,51);
     constexpr const char* titles[]={"时令","天气","漫游","渲染","地图","操控"};
     constexpr int count=int(std::size(titles));
     static_assert(count==menuPages);
@@ -481,18 +507,19 @@ void panel(App& a,const World& w,size_t triangles){
         Box k{frame.at(x,height-46),w,28,u};
         dl->AddRectFilled(k.p,k.end(),IM_COL32(36,63,62,255),4*u);
         dl->AddRect(k.p,k.end(),IM_COL32(157,196,180,136),4*u);
-        k.text(key,w*.5f,14,16,ivory,.5f);
+        k.text(key,w*.5f,14,16,ivory,.5f,nullptr,w-6);
         k.text(value,w+10,14,17,muted);
     };
-    hint(35,70,a.padActive?"LB / RB":"Q / E","翻页");
-    hint(width*.264f,73,"方向键","选择");
-    hint(width*.488f,58,a.padActive?"A":"Enter","确认");
+    hint(35,76,a.keys.pair(Action::PrevPage,Action::NextPage,a.padActive).c_str(),"翻页");
+    hint(width*.273f,74,a.keys.directions(Action::MenuUp,a.padActive).c_str(),"选择");
+    hint(width*.497f,65,a.keys.label(Action::Confirm,a.padActive).c_str(),"确认");
     if(more){
         frame.text(a.padActive?"向下查看更多":"下滚查看更多",width-61,height-32,17,brass,1);
         frame.stroke(width-52,height-35,width-45,height-28,brass,1.8f);
         frame.stroke(width-45,height-28,width-38,height-35,brass,1.8f);
-    }else frame.text(a.padActive?"B    返回":"Tab / Esc    返回",width-35,height-32,17,muted,1);
-    if(IsMouseClicked(ImGuiMouseButton_Left)&&IsMousePosValid()&&
+    }else frame.text((a.keys.pair(Action::Menu,Action::Back,a.padActive)+"    返回").c_str(),
+                     width-35,height-32,17,muted,1,nullptr,width*.25f);
+    if(!a.editor.active()&&!a.editor.shield&&IsMouseClicked(ImGuiMouseButton_Left)&&IsMousePosValid()&&
        !IsMouseHoveringRect(frame.p,frame.end(),false))a.menu=false;
     End();
     PopStyleVar(6);
@@ -508,6 +535,12 @@ void setupUI(GLFWwindow* window){
     ranges.AddText("时令春夏秋冬日板控制区前往交互倒影模式隐藏图解跳转拉近万物性质着说明把握滑动级别腾至");
     constexpr auto places="栖云峰麓听松崖石泉台望江台栖霞塔醉月阁登塔道一二三四五六层行舟浣花埠乌篷桃听雨东南西北山茶径观澜亭听泉桥溪涧穿堂后门香绣连廊松风兰桂花酿晒台桃源记楼花架堂竹里巷锦绣居织户酒坊云舟阁书斋松月棋室风荷扇暖香家宴听琴舍";
     ranges.AddText(places);
+    ranges.AddText("船头受阻，倒划船尾前划转向收桨制动按住继续");
+    for(int i=0;i<actionCount;++i)ranges.AddText(spec(Action(i)).title);
+    for(auto& g:bindingGroups)ranges.AddText(g.title);
+    for(int k=0;k<key::end;++k)ranges.AddText(key::name(k).c_str());
+    ranges.AddText("压于内只扳机独要这需自定键位主备选二改撤销复位冲突录入退格已修改圆点带连线沿用设置清除此键取消更替换绑定重复将移确认");
+    ranges.AddText("保留开关全部没有断开无法识别该个项换为案返回恢复冲突正金色表示新键盘长按启轻两个动作选择输入？");
     ranges.AddText("翻页选择确认按住松开拖动靠拢摇杆手柄左右键切换滚动脚步步行精准慢快反转对焦帮助头部信号背景点击");
     ranges.AddText("左键点地选择近附路面台阶前方无法通行请换个落点停止右拖环视键鼠行走按住或松开即持续前进");
     ranges.AddText("格行走方式界面大小连转缓冲右轻动切换返回操控轻点复位方向标准特大紧凑缩放上下点击手柄已连接等待允许");
@@ -588,7 +621,7 @@ void setupUI(GLFWwindow* window){
 }
 void drawUI(App& a,const World& world,size_t triangles,vec2 canvas,bool paint){
     auto& io=GetIO();
-    if(a.menu)io.ConfigFlags&=~ImGuiConfigFlags_NoMouse;
+    if(a.menu&&!a.editor.active()&&!a.editor.shield)io.ConfigFlags&=~ImGuiConfigFlags_NoMouse;
     else io.ConfigFlags|=ImGuiConfigFlags_NoMouse;
     ImGui_ImplOpenGL3_NewFrame();ImGui_ImplGlfw_NewFrame();
     if(canvas.x>0&&canvas.y>0){
@@ -605,7 +638,13 @@ void drawUI(App& a,const World& world,size_t triangles,vec2 canvas,bool paint){
     io.FontGlobalScale=std::round(19.f*u)/normal->FontSize;
     a.actionRect={};a.shortcuts.rects={};
     NewFrame();
-    if(a.menu)panel(a,world,triangles);
+    if(a.menu){
+        bool blocked=a.editor.active()||a.editor.shield;
+        if(blocked)BeginDisabled();
+        panel(a,world,triangles);
+        if(blocked)EndDisabled();
+        if(a.editor.active())bindingOverlay(a,design);
+    }
     else {
         hud(a,world,u);
         if(a.minimap&&a.hud)townMap(a,world,true,u);

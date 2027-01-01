@@ -10,6 +10,7 @@
         float landingAge=1,impact=0,initialHeading=0,turn=0;
         int lead=0;
         float peel=0,flare=0;
+        float trim=0,drift=0;
         bool standUp=false;
         struct Sole {vec3 ankle{}; M3 basis{1};} goal[2];
         float absorption() const {
@@ -67,12 +68,12 @@
         if(carry)away=followBend(axis,prior,away,step);
         return middle+away*r;
     }
-    static vec3 reachable(vec3 from,vec3 to,float length){
+    static vec3 reachable(vec3 from,vec3 to,float length,float margin=.024f){
         vec3 span=to-from;
         float d=glm::length(span);
         if(d<.064f)return from+unit(span)*.064f;
-        if(d<length-.028f)return to;
-        return from+span*(softMin(d,length-.002f,.024f)/d);
+        if(d<length-.002f-margin)return to;
+        return from+span*(softMin(d,length-.002f,margin)/d);
     }
     struct ContactPose {
         vec3 ankle{},palm{};
@@ -89,16 +90,39 @@
     // pushing down, keeping the thumb towards the centre on both sides.
     static M3 openHand(float s){return M3(dz(s),-up(1),dx(s));}
     struct Hold {
-        float reach,release;
+        float reach,release,swing;
     };
+    // One point on the wall per planted palm or toe. At the start of a
+    // reach, remember which end we left. Reversing in mid-air retraces
+    // that arc without borrowing the other end's anchor.
+    struct WallGrip {
+        vec3 point{};
+        float direction=1,last=-1;
+        vec3 offset(vec3 target,vec3 stride,float progress,float rate){
+            if(last<0)direction=rate<0?-1.f:1.f;
+            else if(last==0)direction=progress>.5f?-1.f:1.f;
+            float swing=progress<0?0.f:(direction>0?progress:1-progress);
+            vec3 start=target-stride*(swing*direction);
+            if(last<0||(swing==0&&last>.5f))point=start;
+            last=swing;
+            return (point-start)*(1-swing);
+        }
+    };
+    struct Climb {
+        WallGrip palm[2],toe[2];
+        float phase=0,sample=-1,direction=1,rate=1,moving=0;
+        vec3 normal{};
+        float reach=0,progress=0;
+    } climb;
     static Hold hold(float cycle){
         // One complete pair of holds per 776 mm of measured progress.
         // Opposite limbs overlap in support. The linear portion cancels
         // the root velocity exactly before the free limb changes holds.
-        float t=frac(cycle),duty=.588f;
+        float t=frac(cycle),duty=.576f;
         float u=glm::clamp((t-duty)/(1.f-duty),0.f,1.f);
         float height=(.5f*duty-t+ease(0,1,u))*(.776f/travelerScale);
-        return {height,sq(sinf(PI*u))};
+        float swing=t<=duty?-1.f:ease(0,1,u);
+        return {height,sq(sinf(PI*u)),swing};
     }
     // Sample the final footholds once, with the same narrow-rail and
     // roof constraints used on the first grounded frame. The moving hip
@@ -138,18 +162,37 @@
         p.lip=lip;
         p.climb=1-settle;
         p.press=edge*ease(.733f,.48f,u);
-        float a=t.cycle*tau;
+        // Progress is measured in metres along the wall. When backing
+        // down, unwind the current reach instead of swapping hands and
+        // feet in one frame. Let the free limb brake before it reverses.
+        vec3 drive=glm::transpose(body)*t.velocity;
+        drive.z=0;
+        bool moving=!over&&glm::length(drive)>.04f;
+        if(moving&&climb.sample>=0&&dt>0&&
+           glm::dot(change.drive.value,drive)*climb.direction<-.36f*glm::length(drive))
+            climb.direction=-climb.direction;
+        float prior=climb.rate;
+        climb.rate=approach(prior,climb.direction,41.f,dt);
+        if(climb.sample<0)climb.phase=t.cycle;
+        else climb.phase+=(t.cycle-climb.sample)*.5f*(prior+climb.rate);
+        climb.sample=t.cycle;
+        climb.normal=t.normal;
+        climb.reach=t.reach;
+        climb.progress=t.progress;
+        // A pause between holds should bring all four limbs to rest.
+        float goal=moving||over?1.f:0.f;
+        climb.moving=dt>0?approach(climb.moving,goal,moving?24.f:14.f,dt):goal;
+        float a=climb.phase*tau;
         float sway=sinf(a-.31f)*(1.f-.78f*edge);
         float breathe=sinf(time*3.14f);
         float fatigue=ease(.41f,0.f,t.stamina);
         float bob=.028f*cosf(2*a+.32f)+(.006f+.008f*fatigue)*breathe;
-        vec3 drive=glm::transpose(body)*t.velocity;
-        drive.z=0;
-        if(!over&&glm::length(drive)>.04f){
-            if(dt>0)change.drive.follow(unit(drive),29.f,dt);
-            else change.drive={unit(drive)};
+        if(moving){
+            if(dt>0)change.drive.follow(unit(drive)*climb.direction,29.f,dt);
+            else change.drive={unit(drive)*climb.direction};
         }
         vec3 motion=change.drive.value;
+        vec3 stride=body*motion*(.776f/travelerScale);
         float shift=glm::mix(.049f*sway,-side(change.lead)*.035f,push);
         float height=.879f-.102f*low-.047f*fatigue+bob-(.298f-.243f*low)*tucking;
         height=glm::mix(height,.949f,settle);
@@ -157,16 +200,16 @@
         p.center=root+body*vec3(shift*(1-settle),height,glm::mix(back,.011f,settle));
         float pitch=.185f+1.16f*low+(.708f-.66f*low)*tucking;
         p.pelvis=body*Y((.161f*sway-.112f*motion.x)*p.climb)*Z(.077f*cosf(a)*p.climb);
-        p.torso=body*Z(-.065f*sway*p.climb)*Y(-.206f*sway*p.climb)*X(-pitch*ease(.432f,.922f,u));
-        p.gaze=body*Y((.107f*sway-.332f*motion.x)*p.climb)*
-               X(glm::mix(.224f*motion.y-.079f*fatigue-.628f*low,-.422f,push)*p.climb);
+        p.torso=body*Z(-.065f*sway*p.climb)*Y(-.206f*sway*p.climb)*X(-pitch*ease(.432f,.922f,u)-.154f*(1-edge));
+        p.gaze=body*Y((.107f*sway-.332f*motion.x*climb.rate)*p.climb)*
+               X(glm::mix(.224f*motion.y*climb.rate-.079f*fatigue-.628f*low,-.422f,push)*p.climb);
         p.grip=glm::mix(.105f,.183f,edge);
         for(int i=0;i<2;i++){
             auto& q=p.target[i];
             float s=side(i);
             bool lead=i==change.lead;
-            auto hand=hold(t.cycle+.5f*i);
-            auto boot=hold(t.cycle+.5f*(1-i));
+            auto hand=hold(climb.phase+.5f*i+.009f);
+            auto boot=hold(climb.phase+.5f*(1-i)-.009f);
             // A sideways reach uses the same distance clock as the
             // vertical one. Widen the tracks to pass the planted limb.
             float across=std::abs(motion.x);
@@ -178,14 +221,32 @@
             float y=1.454f+motion.y*hand.reach;
             float roll=4*edge*(1-edge);
             float contact=glm::mix(root.y+y,lip.y+.021f,edge)+.117f*roll;
-            float distance=.025f+.116f*hand.release*(1-edge);
+            float distance=.025f+.116f*hand.release*climb.moving*(1-edge);
             q.palm=lip+body*vec3(x,contact-lip.y,glm::mix(distance,-.012f,edge)+.103f*roll);
             q.hand=body*X(-.138f-1.426f*edge)*openHand(s);
             float footX=s*(.165f+.112f*across+.057f*boot.release)+motion.x*boot.reach;
             float footY=glm::mix(.341f+motion.y*boot.reach,lead?.168f:.144f,ease(1.58f,1.02f,h))-.04f*stepUp;
-            float pitch=-.317f-.32f*boot.release+.217f*stepUp;
+            float pitch=-.317f-.32f*boot.release*climb.moving+.217f*stepUp;
             q.boot=body*Y(-s*.144f)*X(pitch);
-            q.ankle=root+body*vec3(footX,footY,.182f+.091f*boot.release+.068f*stepUp-.30f/travelerScale);
+            q.ankle=root+body*vec3(footX,footY,.182f+.091f*boot.release*climb.moving+.068f*stepUp-.30f/travelerScale);
+            // Lock only in the tangent plane. Depth must still follow a
+            // projecting eave. Ease the lock off at the edge or when the
+            // next move could fold a knee above the hip or cross the feet.
+            auto plant=[&](vec3& target,WallGrip& grip,Hold limb,float spread,float level){
+                if(edge>=1.f){grip={};return;}
+                vec3 outward=body[0]*s;
+                vec3 free=target-outward*(spread*limb.release);
+                vec3 delta=grip.offset(free,stride,limb.swing,climb.rate);
+                vec3 point=target+delta-body[2]*glm::dot(delta,body[2]);
+                float width=glm::dot(point-root,outward);
+                point-=outward*softMin(width-.022f,0.f,.033f);
+                float rise=point.y-root.y-level;
+                point.y=root.y+level+copysignf(softMin(std::abs(rise),.316f,.065f),rise);
+                target=glm::mix(point,target,edge);
+                if(limb.swing<0)grip.point=target;
+            };
+            plant(q.palm,climb.palm[i],hand,.055f,1.454f);
+            plant(q.ankle,climb.toe[i],boot,.057f,.341f);
             if(over){
                 // Press on the lip, put one knee over it and unload the
                 // other foot only once the first boot starts to settle.
@@ -220,33 +281,49 @@
         Suspended p;
         float fall=ease(-.4f,-5.43f,t.velocity.y);
         float launch=ease(-2.3f,3.83f,t.velocity.y);
-        float pace=ease(0,4.6f,glm::length(horizontal(t.velocity)));
+        float speed=glm::length(horizontal(t.velocity));
+        float pace=ease(0,4.6f,speed);
         float drop=std::max(0.f,-t.velocity.y);
-        change.drop=drop;
+        // The heels absorb some forward momentum even on a soft glide.
+        change.drop=std::sqrt(sq(drop)+.21f*t.wing*sq(speed));
         // Lower the heels and flare on the last fraction of a second of
         // flight. Take altitude from the same support as the fall solver.
         float altitude=t.altitude>0?t.altitude:1000.f;
-        float ground=fall*ease(std::min(1.18f,.21f+.129f*drop),.026f,altitude);
+        float flare=t.wing*ease(.44f,.84f,t.age)*ease(.2f,2.f,drop);
+        float reach=glm::mix(std::min(1.18f,.21f+.129f*drop),
+                             glm::clamp(.34f+.29f*drop,.54f,1.88f),flare);
+        float ground=std::max(fall,flare)*ease(reach,.026f,altitude);
         // A passing eave may change the nearest surface by several metres
         // in one tick. Extend the legs continuously across that boundary.
         if(dt>0)ground=glm::clamp(ground,change.flare-8.2f*dt,change.flare+10.8f*dt);
         change.flare=ground;
-        float cloth=t.wing*ease(.028f,.586f,altitude);
+        float release=glm::mix(.586f,glm::clamp(.23f*drop,.81f,1.47f),flare);
+        bool firstSample=dt==0&&change.opening==0;
+        float cloth=t.wing*ease(.028f,release,altitude);
         if(dt>0)cloth=glm::clamp(cloth,change.opening-dt*6.25f,change.opening+dt*6.25f);
         change.opening=std::min(t.wing,cloth);
         float grip=ease(.01f,.744f,change.opening);
+        // The pelvis and boots lag behind the steering bar. Estimate
+        // lateral slip in the moving air mass.
+        vec3 flow=t.velocity-vec3(air.x,0,air.y)*gliderWindScale;
+        float slip=glm::clamp(.63f*glm::dot(flow,body[0]),-1.f,1.f);
+        float suspended=grip*(1-ground);
+        change.trim=glm::mix(change.trim,suspended*t.pitchTrim,firstSample?1.f:1.f-expf(-8.8f*dt));
+        change.drift=glm::mix(change.drift,suspended*slip,firstSample?1.f:1.f-expf(-5.6f*dt));
+        float trim=grip*change.trim,drift=grip*change.drift;
         float bank=grip*t.bank;
         float weave=sinf(time*3.20f+.36f);
         float nod=sinf(time*4.55f);
         float swing=glm::mix((.045f+.084f*launch)*pace,.027f*weave,grip);
         float tuck=(1-ground)*(1-grip);
-        p.center=root+body*vec3(.049f*bank,.915f-.083f*tuck+.026f*ground+.022f*grip*nod,
-                                  .024f+.084f*grip);
-        p.pelvis=body*Z(-.078f*bank+.03f*swing)*Y(swing-.103f*bank)*X(grip*.169f);
-        p.torso=body*Z(-.141f*bank-.03f*swing)*Y(-1.36f*swing)*
-                X(-.212f*tuck-.093f*launch*pace-.166f*ground+.026f*grip*nod);
+        p.center=root+body*vec3(.049f*bank+.053f*drift,
+                                  .915f-.083f*tuck+.026f*ground+.014f*grip*nod-.027f*std::abs(trim),
+                                  .024f+.084f*grip-.096f*trim);
+        p.pelvis=body*Z(-.078f*bank+.03f*swing+.056f*drift)*Y(swing-.103f*bank)*X(grip*.169f-.119f*trim);
+        p.torso=body*Z(-.141f*bank-.03f*swing+.041f*drift)*Y(-1.36f*swing)*
+                X(-.212f*tuck-.093f*launch*pace-.166f*ground+.019f*grip*nod-.146f*trim);
         p.gaze=body*Z(-.065f*bank)*Y(-.21f*bank-.34f*swing)*
-               X(-.081f*fall-.204f*ground+.079f*launch);
+               X(-.081f*fall-.204f*ground+.079f*launch-.051f*trim);
         p.grip=glm::mix(.143f+.22f*launch,.956f,grip);
         for(int i=0;i<2;i++){
             float s=side(i),lead=i==change.lead?1.f:-1.f;
@@ -254,20 +331,24 @@
             float stride=(.107f+.192f*pace)*(.42f+.58f*launch);
             vec3 leg(s*(.154f+.053f*fall),.243f+.103f*lead*launch+.048f*launch,
                      .117f-lead*stride+.042f*weave);
-            vec3 flight(.145f*s+.085f*bank,.194f+.038f*weave*s,.226f-.109f*lead+.048f*nod);
+            vec3 flight(.145f*s+.068f*bank+.123f*drift,
+                        .194f+.031f*weave*s+.067f*std::abs(trim)+.026f*s*bank,
+                        .226f-.109f*lead+.037f*nod+.145f*trim);
             vec3 foot=glm::mix(leg,flight,grip);
             q.ankle=root+body*glm::mix(foot,vec3(.122f*s,.088f,-.041f*lead),ground);
-            float pitch=glm::mix(-.254f+.209f*lead*launch,-.416f+.105f*s*weave,grip);
+            float pitch=glm::mix(-.254f+.209f*lead*launch,-.416f+.095f*s*weave-.116f*trim,grip);
             q.boot=body*Y(-s*(.085f+.113f*(1-ground)))*X(pitch*(1-ground));
             // On take-off the opposite arm comes forward. Both extend to
             // balance a fall before reaching up for the steering bar.
             float spread=.414f+.249f*fall-.126f*ground;
             vec3 loose(s*spread,1.04f+.134f*fall-.162f*lead*launch+.036f*weave*s,
                        -.203f+lead*.185f*launch-.117f*ground);
-            vec3 bar=vec3(-.082f*bank,1.882f+.024f*nod,-.186f)+Z(-.247f*bank)*dx(s*.317f);
+            float draw=grip*t.pitchTrim*(1-ground);
+            vec3 bar=vec3(-.082f*bank,1.882f+.016f*nod-.078f*std::abs(draw),
+                          -.186f+.089f*draw)+Z(-.247f*bank)*dx(s*.317f);
             q.palm=root+body*(glm::mix(loose,bar,grip)+vec3(.114f*s,0,-.149f)*sinf(PI*grip));
             M3 relaxed=body*Z(s*(.508f+.796f*fall))*X(.435f-.201f*lead*launch)*Y(.112f*s);
-            q.hand=interpolate(relaxed,body*Z(-.247f*bank)*X(-.37f)*openHand(s),grip);
+            q.hand=interpolate(relaxed,body*Z(-.247f*bank)*X(-.37f-.129f*draw)*openHand(s),grip);
         }
         return p;
     }
@@ -286,8 +367,10 @@
         bool cut=elapsed<0||elapsed>.35f||drift>(dt==0?.006f:.85f+28.f*dt);
         // A second view of the same instant must not advance the elbow
         // and knee contact filters, especially in the middle of a turn.
-        if(swim&&!entering&&elapsed==0.f&&drift<.0001f&&
-           t.cycle==water.sample&&c.bodyYaw==water.yaw){
+        bool sameSwim=swim&&t.cycle==water.sample&&c.bodyYaw==water.yaw;
+        bool sameHold=wall&&t.phase==change.stage&&t.cycle==climb.sample&&
+                      t.normal==climb.normal&&t.reach==climb.reach&&t.progress==climb.progress;
+        if(!entering&&elapsed==0.f&&drift<.0001f&&(sameSwim||sameHold)){
             if(!c.following()){
                 rails.view(pose,c.yaw,0.f);
                 rails.retreat=vec2(0);
@@ -304,12 +387,14 @@
             change.turn=0;
             change.phaseAge=cut||elapsed==0?1.f:0.f;
             change.drive={up(1)};
+            climb={};
             change.lead=phase<.5f?0:1;
             change.drop=change.opening=change.flare=0;
+            change.trim=change.drift=0;
             if(swim)water={};
         }
         change.phaseAge+=dt;
-        rowing=false;
+        rowing=0.f;
         vec3 oldRoot=root;
         root=c.feet()/travelerScale;
         time=fmodf(time+dt,600.f);
@@ -425,7 +510,7 @@
                     if(glm::dot(d,d)>sq(limit))end=previous+unit(d)*limit;
                 }
             }
-            end=reachable(top,end,hipY-ankleY);
+            end=reachable(top,end,hipY-ankleY,wall?.054f:.024f);
             Joint thighId=i?ThighR:ThighL,shin=i?ShinR:ShinL;
             vec3 pivot(s*hipX,kneeY,0);
             vec3 pole=body*glm::mix(vec3(s*.171f,.12f,-1),vec3(s*.55f,.15f,-.86f),sample.climb);
@@ -483,7 +568,7 @@
                 gripAt-=sample.wall*std::min(0.f,slack)*ease(1.f,.84f,blend);
             }
             pose[hand].bind(palm,gripAt,fingers);
-            vec3 handEnd=reachable(socket,pose[hand](wrist),shoulderY-wristY);
+            vec3 handEnd=reachable(socket,pose[hand](wrist),shoulderY-wristY,wall?.032f:.024f);
             pose[hand].d+=handEnd-pose[hand](wrist);
             vec3 arc=body*glm::mix(vec3(s*(.819f+.31f*sample.climb),-.83f,.762f),
                                   vec3(s*1.52f,.408f,.51f),sample.press*blend);

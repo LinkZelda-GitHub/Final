@@ -105,6 +105,13 @@ void main(){
         if(river)limit*=.67;
         if(crown)limit*=.86;
     }
+    if(character&&viewParams.z>.5){
+        // A blended shoulder and the paving behind it have different
+        // velocities. Do not carry the paving along with the sleeve.
+        float change=smoothstep(.008,.105,viewParams.y);
+        float mixed=(1.-viewParams.x)*smoothstep(.1,1.8,speed);
+        limit*=1.-.76*max(change,mixed);
+    }
     limit*=1.-.19*rain;
     float blend=min(retained,limit)*trust;
     filtered.rgb=clamp(toRGB(mix(current,bounded,blend)),0.,1.);

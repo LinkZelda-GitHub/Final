@@ -82,9 +82,14 @@ class AscentReel {
             }
             c.pitch=-16.f-6.f*smooth(66.f,68.6f);
             input.leap=press(62.69f)||press(63.02f)||press(68.11f)||press(68.64f);
-            input.axis.x=.66f*(smooth(63.96f,64.37f)-smooth(64.58f,65.11f))
-                         -.62f*(smooth(65.66f,66.32f)-smooth(66.59f,67.23f));
-            if(m.flying())input.axis.y=-.28f*smooth(69.f,70.6f);
+            input.axis.x=.66f*(smooth(64.10f,64.51f)-smooth(64.72f,65.25f))
+                         -.782f*(smooth(65.66f,66.32f)-smooth(66.59f,67.23f));
+            if(m.flying()){
+                // Let the kite gather speed gently before the first
+                // bank, then ease back on the bar after reopening.
+                input.axis.y=.29f*(smooth(63.43f,64.39f)-smooth(66.6f,67.6f))
+                             -.14f*smooth(69.f,70.6f);
+            }
         }
         TravelEvent event{};
         auto previous=c.eye;

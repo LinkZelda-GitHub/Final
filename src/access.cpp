@@ -18,6 +18,7 @@ Obstacle footprint(const World& w,vec3 center,float width,float depth){
 }
 // Positive padding includes points exactly on a riser.
 constexpr float footprintTolerance=.0003f;
+constexpr float rockReach=.39f; // Surface search and ledgeFloor must agree.
 }
 float RoofFacet::at(vec2 p,float tolerance) const{
     vec2 d=p-a;
@@ -40,8 +41,8 @@ float World::terrainAt(vec2 p,vec2* incline) const{
     return high;
 }
 float World::springAt(vec2 p) const{
-    Neighbors<RoofFacet> surface{springs,!grid.cells.empty()&&grid.nSprings==springs.size()?
-                                      &grid.at(p).springs:nullptr};
+    Neighbors<RoofFacet> surface{springs,!grid.surfaces.empty()&&grid.nSprings==springs.size()?
+                                      &grid.surface(p).springs:nullptr};
     float level=-1000.f;
     // The narrowest rivulets have much shorter edges than the terrain.
     // Absorb roundoff at shared vertices without widening the shore.
@@ -69,16 +70,24 @@ void World::indexPaths(){
                i,&WalkGrid::Cell::steps);
     }
     for(unsigned i=0;i<faces.size();i++)assign(faces[i].area,i,&WalkGrid::Cell::faces);
+    grid.surfaces.clear();
+    grid.surfaces.resize(WalkGrid::width*WalkGrid::height);
     auto facets=[&](const auto& list,auto field,float margin){
         for(unsigned i=0;i<list.size();i++){
             const auto& t=list[i];
-            vec2 lo=t.a+glm::min(glm::min(t.u,t.v),vec2(0)),hi=t.a+glm::max(glm::max(t.u,t.v),vec2(0));
-            assign({(lo+hi)*.5f,(hi-lo)*.5f,1,0},i,field,margin);
+            vec2 lo=t.a+glm::min(glm::min(t.u,t.v),vec2(0))-vec2(margin);
+            vec2 hi=t.a+glm::max(glm::max(t.u,t.v),vec2(0))+vec2(margin);
+            int x0=WalkGrid::surfaceX(lo.x),x1=WalkGrid::surfaceX(hi.x);
+            int z0=WalkGrid::surfaceZ(lo.y),z1=WalkGrid::surfaceZ(hi.y);
+            for(int z=z0;z<=z1;z++)for(int x=x0;x<=x1;x++)
+                (grid.surfaces[z*WalkGrid::width+x].*field).push_back(i);
         }
     };
-    facets(tiles,&WalkGrid::Cell::tiles,1.12f);
-    facets(terrain,&WalkGrid::Cell::terrain,.01f);
-    facets(springs,&WalkGrid::Cell::springs,.01f);
+    facets(tiles,&WalkGrid::Surface::tiles,rockReach+.01f);
+    // A leg can clip a corner between samples in two different bins.
+    // Include the face at the nearer sample even for a grazing contact.
+    facets(terrain,&WalkGrid::Surface::terrain,pathProbeInterval*.5f+.005f);
+    facets(springs,&WalkGrid::Surface::springs,.01f);
     grid.nTerrain=terrain.size();grid.nSprings=springs.size();
     grid.nFaces=faces.size();grid.nTiles=tiles.size();
     grid.nWalls=walls.size();grid.nBarriers=barriers.size();
@@ -230,7 +239,7 @@ float ledgeFloor(const World& w,vec2 p,float level,bool smooth){
         // A rock rises at most 17 cm above its terrace and can straddle a
         // single 22 cm step down to the hillside. Keep higher layers apart.
         float a=f.y.x,b=a+f.y.y,c=a+f.y.z,top=std::max({a,b,c});
-        if(top<=floor||top>level+.39f)continue;
+        if(top<=floor||top>level+rockReach)continue;
         vec2 q=p-f.a;
         vec2 lo=glm::min(vec2(0),glm::min(f.u,f.v)),hi=glm::max(vec2(0),glm::max(f.u,f.v));
         vec2 gap=q-glm::clamp(q,lo,hi);

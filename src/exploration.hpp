@@ -5,12 +5,15 @@
 namespace zh {
 // Reproducible, silent in-engine walk. Only the establishing shots use a
 // flying lens. In particular, do not place the camera directly on the loft.
-constexpr int explorationSeconds=48;
+constexpr StairShot explorationStairs[]={{18.25f,20.94f,2},{21.01f,25.07f,4},{36,41.89f,5}};
+constexpr int explorationSeconds=reelLength(48,explorationStairs);
 inline float explorationStep(App& a,World& w,float t,float dt){
     Camera& c=a.camera;
     Weather& air=a.options.air;
     a.options.style=0;
     a.time=t;
+    float previous=reelTime(t-dt,explorationStairs);
+    t=reelTime(t,explorationStairs);
     auto smooth=[&](float start,float stop){return glm::smoothstep(start,stop,t);};
     auto travel=[&](float start,float stop){
         float x=glm::clamp((t-start)/(stop-start),0.f,1.f);
@@ -20,7 +23,7 @@ inline float explorationStep(App& a,World& w,float t,float dt){
         s/=1.f-shoulder;
         return x>.5f?1.f-s:s;
     };
-    auto first=[&](float start){return t>=start&&t<start+.5f*dt;};
+    auto first=[&](float start){return t>=start-.00001f&&previous<start-.00001f;};
     auto begin=[&](float hour,int season,int weather){
         c.jump(startView);
         c.thirdPerson=false;c.fov=defaultFov;c.followDistance=followDefault;

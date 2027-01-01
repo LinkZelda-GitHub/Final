@@ -69,17 +69,31 @@ TraverseInput forward(){
     TraverseInput in;in.axis.y=1;return in;
 }
 void stairs(const World& w,int hz){
-    float highest=0;
+    float highest=0,slowest=0;
     for(auto& d:piers){
         Trip r(w,hz,{4.66f*d.side,lane,d.z},-90*d.side);
         r.c.boat.center={0,46};
         bool wet=false,swam=false,returning=false;
         int changes=0;
-        for(int i=0;i<hz*10;i++){
+        // Each crossing includes seven short granite treads at walking
+        // cadence. Budget both flights and check actual progress on them
+        // separately from the shallow-water and swimming transitions.
+        int steps=0;
+        for(int i=0;i<hz*14;i++){
             float y=r.c.feet().y;
+            vec2 start=flat(r.c.eye);
             bool swimming=r.c.traverse.swimming();
             r.step(forward());
             auto& t=r.c.traverse;
+            if(auto flight=w.stepAt(start,y);flight&&flight->build==StairRun::Dock){
+                float along=flight->local(start).y;
+                if(along>.42f&&along<(flight->count-1)*flight->run){
+                    float pace=glm::dot(flat(r.c.eye)-start,flight->forward)*hz/flight->run;
+                    if(!returning)pace=-pace;
+                    r.check(pace>1.88f&&pace<2.42f,"stalled or rushed on a dock stair");
+                    ++steps;
+                }
+            }
             if(t.swimming()!=swimming)changes++;
             wet|=t.wading();
             if(t.swimming())r.check(wet,"skipped shallow water");
@@ -91,13 +105,17 @@ void stairs(const World& w,int hz){
                 r.c.yaw*=-1;
                 returning=true;
             }
-            if(returning&&r.c.eye.x*d.side>4.3f)break;
+            if(returning&&r.c.eye.x*d.side>4.3f){
+                slowest=std::max(slowest,(i+1)*r.dt);
+                break;
+            }
         }
         r.check(returning&&r.c.eye.x*d.side>4.3f&&!r.c.traverse.controlling()&&
                 std::abs(r.c.feet().y-lane)<.002f&&changes==2,"failed shore round-trip or chattered");
         r.check(highest<2.65f/hz+.006f,"height jumped at submerged stair joint");
+        r.check(steps>hz*3,"missed the dry part of the dock staircase");
     }
-    std::cout<<hz<<" Hz, seven return trips, max dock step "<<highest<<" m\n";
+    std::cout<<hz<<" Hz, seven return trips in up to "<<slowest<<" s, max dock step "<<highest<<" m\n";
 }
 void channel(const World& w,int hz){
     Trip r(w,hz,{.01f,12.f,39.8f});
@@ -233,6 +251,50 @@ void obstacles(const World& w,int hz){
     for(int i=0;i<hz*6;i++)paddle(c,w,{},meet.dt,false);
     meet.check(b.state==Canoe::Moored&&b.center==b.target,"blocked boat failed to resume");
 }
+void dockCorners(const World& w,int hz){
+    // One held heading down the ramp must pass the curved stem and the
+    // low stone cheek. A long frame used to climb aboard instead, and a
+    // short one could strand the walker between dry and wet clearance.
+    for(float end:{-1.f,1.f})for(bool byHull:{true,false}){
+        vec2 start{byHull?2.55f:2.98f,32.f+end*(byHull?.68f:1.12f)};
+        Trip r(w,hz,{start.x,w.floorAt(start,lane),start.y},byHull?-90.f:-90.f-25.f*end);
+        if(!byHull)r.c.boat.center=piers[4].berth();
+        int wet=0;
+        for(int tick=0;tick<hz*6&&wet<hz;tick++){
+            vec2 before=flat(r.c.eye);
+            r.step(forward());
+            vec2 p=flat(r.c.eye);
+            r.check(!r.c.traverse.flying()&&r.c.feet().y+.003f>=dockFloor(p),
+                    "lost footing around the lowest dock tread");
+            r.check(glm::distance(before,p)<1.86f*r.dt&&p.x<=before.x+.0005f,
+                    "accelerated or reversed at the waterline");
+            if(r.c.traverse.inWater()){
+                r.check(waterClear(w,r.c.boat,p,.157f,r.c.feet().y),"wet shoulder inside dock or hull");
+                ++wet;
+            }else{
+                r.check(!wet&&r.c.feet().y<=dockFloor(p)+.08f,"mounted the rim or bounced back to land");
+            }
+        }
+        r.check(wet==hz&&r.c.eye.x<1.15f&&end*(r.c.eye.z-32.f)>1.41f,
+                "stalled beside the moored boat or end of a tread");
+    }
+    // A normal push into the broadside has no tangential component.
+    Trip front(w,hz,{.81f,-floatDepth,32.f},90);
+    auto& t=front.c.traverse;
+    t.phase=Traverse::Swim;
+    t.immersion=floatDepth;
+    t.waterDepth=-waterBed(flat(front.c.eye));
+    t.swimBlend=1.f;
+    front.run(1.5f,forward());
+    front.check(t.inWater()&&std::abs(front.c.eye.z-32.f)<.001f&&front.c.eye.x>1.f&&
+                canoeTop(front.c.boat,flat(front.c.eye),.175f)<0.f,"head-on contact steered around the canoe");
+
+    // The end post blocks a diagonal between two tread caps, while
+    // the step out over the side has space to fall into the water.
+    Trip side(w,hz,{3.42f,w.floorAt({3.42f,32.f},lane),32.f},-25.f);
+    side.run(2.5f,forward());
+    side.check(side.c.traverse.inWater()&&side.c.eye.z<30.4f,"caught on a dock end joint");
+}
 void shallows(const World& w,int hz){
     // The toes of a wader can still be below the gunwale at the apex
     // of a hop. Check both sides of a moored canoe and the steep gravel
@@ -310,15 +372,22 @@ void gentleEntry(const World& w){
     Trip r(w,60,{-2.862074f,.551037f,-38.16983f},108.772858f);
     auto in=forward();in.sprint=true;
     bool jumped=false,swam=false;
-    for(int i=0;i<117;i++){
+    // Trigger at the original take-off depth, independent of how long
+    // the dock steps took. Observe the full second after the hop.
+    int takeoff=-1;
+    for(int i=0;i<2*r.hz+62&&(takeoff<0||i<takeoff+62);i++){
         float oldY=r.c.eye.y;
-        in.leap=i==55;
+        in.leap=takeoff<0&&r.c.traverse.wading()&&r.c.traverse.immersion>=.81f;
+        if(in.leap){
+            r.check(r.c.traverse.immersion<.85f,"missed waist-high takeoff depth");
+            takeoff=i;
+        }
         r.step(in);
         jumped|=r.c.traverse.flying();
         swam|=jumped&&r.c.traverse.swimming();
         r.check(std::abs(oldY-r.c.eye.y)<.135f,"low-speed entry snapped to swimming depth");
     }
-    r.check(swam,"did not hop from the gravel into deep water");
+    r.check(takeoff>=0&&takeoff<=2*r.hz&&swam,"did not hop from the gravel into deep water");
 }
 void flyToWater(const World& w,int hz){
     for(vec2 p:{vec2(.03f,23.f),vec2(0,0),vec2(2.91f,18.83f),pondCenter}){
@@ -389,19 +458,39 @@ void mountainPools(const World& w){
     std::cout<<samples<<" spring samples and both timber underpasses OK\n";
 }
 void cargo(const World& w){
-    // At full glide speed the sole can cross half of the thin gunwale
-    // in a single physics substep. Fold the wing on the entry side and
-    // drop into the water instead of snapping through to the deck.
-    Trip sail(w,60,{-4.341660f,lane,17.456730f},77.889076f);
-    sail.c.pitch=-4.f;
-    bool glided=false;
-    for(int i=0;i<65;i++){
-        auto old=flat(sail.c.eye);
-        sail.step({{0,1},i==8||i==26,false,false,true});
-        glided|=sail.c.traverse.phase==Traverse::Glide;
-        sail.check(glm::distance(old,flat(sail.c.eye))<.20f,"glider snapped across gunwale");
+    // Replay the running jump. Measure the actual entry and continue
+    // swimming against the hull, including the slower inflation period.
+    for(int hz:{20,60,144})for(bool fast:{false,true}){
+        vec3 start=fast?vec3(.54f,.925f,16.464f):vec3(-4.341660f,lane,17.456730f);
+        Trip sail(w,hz,start,77.889076f);
+        sail.c.pitch=-4.f;
+        auto& t=sail.c.traverse;
+        if(fast){
+            // Start partway through a dive in a tailwind. At this speed
+            // a substep can straddle the narrow upper edge of the boat.
+            t.phase=Traverse::Glide;
+            t.velocity={9.71f,-5.83f,-2.08f};
+            t.wing=1;t.pitchTrim=1.26f;t.age=.88f;t.altitude=start.y;
+        }
+        int jump=int(std::round(8.f*hz/60)),open=int(std::round(26.f*hz/60));
+        int wet=0;
+        bool glided=false,folded=false;
+        for(int i=0;i<(fast?hz/2:2*hz);i++){
+            vec2 old=flat(sail.c.eye);
+            sail.step({{0,1},!fast&&(i==jump||i==open),false,false,true});
+            glided|=t.phase==Traverse::Glide;
+            folded|=sail.last==TravelEvent::NoRoom;
+            vec2 p=flat(sail.c.eye);
+            sail.check(glm::distance(old,p)<12.f*sail.dt,"glider snapped across gunwale");
+            sail.check(p.x<1.42f,"landed inside hull");
+            if(t.swimming()){
+                sail.check(waterClear(w,sail.c.boat,p,.17f,sail.c.feet().y),"swimming inside hull");
+                ++wet;
+            }
+        }
+        sail.check(glided&&t.swimming()&&wet>=hz*(fast?.28f:.61f),"missed water before gunwale");
+        if(fast)sail.check(folded,"full-speed dive did not catch the side of the boat");
     }
-    sail.check(glided&&sail.c.traverse.swimming()&&sail.c.eye.x<1.42f,"landed inside hull");
     // A landing on a narrow lantern arm must not drop into the socket
     // below it. Standing on the end of a beam still supports the boot.
     for(vec2 p:{vec2(2.824f,-42.12608f),vec2(-2.512f,37.54576f)}){
@@ -494,6 +583,14 @@ void recording(const World& w){
         const auto& t=c.traverse;
         if(t.inWater()&&!water)entries++;
         if(t.swimming()&&!c.thirdPerson)first++;
+        // A swimmer can tread water at a moored boat indefinitely. Check
+        // real progress in both takes, including the first-person stroke.
+        if(frame==6*60)check(t.wading()&&t.immersion>.18f,c,"missed gravel stop");
+        if(frame==8*60)check(t.swimming()&&std::abs(c.eye.x)<.36f,c,"swimmer outside channel");
+        if(frame==13*60)check(t.swimming()&&!c.thirdPerson&&c.eye.z<-.6f&&t.velocity.z<-1.f,
+                              c,"missed bridge swim");
+        if(frame==22*60)check(!t.controlling()&&c.eye.x<-bank&&c.eye.z<-6.f&&c.feet().y>=lane-.01f,
+                              c,"missed west quay");
         WaterTrail::Data data{};
         trail.sample(data,c,seconds,cut);
         check(data.state.z<=WaterTrail::capacity&&(!cut||!data.state.z),c,"wake leaked across cut");
@@ -512,6 +609,7 @@ int main(){
             channel(w,hz);
             crossQuay(w,hz);
             obstacles(w,hz);
+            dockCorners(w,hz);
             flyToWater(w,hz);
             archJumps(w,hz);
             shallows(w,hz);

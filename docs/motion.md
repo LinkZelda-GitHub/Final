@@ -1,6 +1,6 @@
 # 走近扶手，停在桥边
 
-> 本页记录上轮步态、护栏和时域抗锯齿的实现与测试。角色比例、近障收步和新路线的实测见[登塔、山径与行舟](roaming.md)。
+> 本页保留旧版的步态、护栏及抗锯齿测量，表中片长对应当时的路线。当前的登阶、划船、近景和复测方法见[登阶、划桨与近景对照](posture.md)。
 
 ## 现场试一遍
 
@@ -116,8 +116,8 @@
 .\Zhenhe.exe --smoke --size 1280 720
 .\Zhenhe.exe --benchmark 360 --route --third --size 1920 1080 --quality 2
 .\Zhenhe.exe --benchmark 360 --route --third --size 1920 1080 --quality 2 --weather 3 --hour 21.44
-.\Zhenhe.exe --benchmark 2400 --motion --quality 2 --size 1920 1080 --profile
-.\Zhenhe.exe --benchmark 2880 --explore --quality 1 --size 1440 810 --ui
+.\Zhenhe.exe --benchmark 2880 --motion --quality 2 --size 1920 1080 --profile
+.\Zhenhe.exe --benchmark 3540 --explore --quality 1 --size 1440 810 --ui
 ```
 
-动作短片的 0 至 8 秒展示沿河走跑、转向和开门，8 至 14 秒展示阳台，14 至 24 秒贴着石阶和柱头折返，24 至 32 秒对照春雨和冬雪，最后 8 秒在戏台上走动、转身。源码目录中可运行 `python tools/preview.py --motion` 录制。实际游玩时路线和视角均由玩家控制。
+动作短片的 0 至 8 秒展示沿河走跑、转向和开门，8 至 14 秒展示阳台，14 至 32 秒贴着石阶和柱头折返，32 至 40 秒对照春雨和冬雪，最后 8 秒在戏台上走动、转身。源码目录中可运行 `python tools/preview.py --motion` 录制。实际游玩时路线和视角均由玩家控制。

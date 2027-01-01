@@ -5,6 +5,7 @@
 #include "reflection_bounds.hpp"
 #include "river_trip.hpp"
 #include "terrain.hpp"
+#include "walk_input.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -100,6 +101,8 @@ void blocked(){
         c.eye.z+=.095f;
         auto frame=sample();
         require(std::abs(opacity-frame.actorOpacity)<.53f,"actor popped out at the wall");
+        if(frame.arm<.42f)
+            require(frame.actorOpacity<.8f,"backing into a wall did not anticipate the shoulder");
         opacity=frame.actorOpacity;
     }
     auto tight=sample();
@@ -113,6 +116,128 @@ void blocked(){
     CameraRig tightRig(eaves);
     c.eye=up(lane+eyeHeight);
     require(tightRig.evaluate(c,opt,0,1.6f).view.eye.z<1.68f,"triangle collision");
+}
+// The centre boom catches the projections below the window and the
+// moon gate. A swept shoulder has room to stay outside the face there.
+// At the narrowest sills a real fade must still be continuous in time.
+void shoulderOrbit(const World& world,CameraRig& rig){
+    struct Spot {vec3 foot;float pitch;bool clear;};
+    constexpr Spot spots[]={
+        {{6,1,4.26f},-9,true},{{-4.884f,1.412f,-1.045f},-10,true},
+        {{12.332f,1,-25.727f},-10,false},{{-6,1,25.56f},-9,false},
+        {{12.0442f,1,-37.7862f},16.9878f,false},{{-11.548f,2.76f,-20.438f},-10,false}};
+    Options opt;
+    int transitions=0;
+    float jump=0;
+    for(auto& s:spots)for(int hz:{20,60,144})for(float aspect:{4.f/3,16.f/9,2.38f}){
+        Camera c;c.jump(startView);c.perspective(world,true);
+        c.eye=s.foot+up(eyeHeight);c.yaw=0;c.pitch=s.pitch;c.bodyYaw=30;
+        auto prev=rig.evaluate(c,opt,0,aspect);
+        for(int i=1;i<=5*hz;i++){
+            c.yaw=72.f*i/hz;
+            float time=float(i)/hz;
+            auto lens=rig.evaluate(c,opt,time,aspect);
+            if(s.clear)require(lens.actorOpacity>.999f,"lost actor under an open window");
+            if(lens.actorOpacity>.5f)
+                require(glm::distance(lens.view.eye,c.eye-up(.07f))>.286f,"camera clipping the head");
+            if(lens.actorOpacity>.01f&&lens.actorOpacity<.99f)++transitions;
+            float delta=std::abs(lens.actorOpacity-prev.actorOpacity);
+            require(delta*hz<12.2f,"abrupt fade on a slow orbit");
+            if(hz==60)jump=std::max(jump,delta);
+            require(glm::distance(lens.view.eye,prev.view.eye)*hz<8.4f,"shoulder jumped at a sill");
+            require(lens.view.yaw==c.yaw&&c.bodyYaw==30,"boom changed the player's heading");
+            if(i%7==1){
+                auto again=rig.evaluate(c,opt,time,aspect);
+                require(glm::distance(lens.view.eye,again.view.eye)<.00002f&&
+                        near(lens.actorOpacity,again.actorOpacity),"extra draw advanced shoulder fade");
+            }
+            prev=lens;
+        }
+    }
+    require(transitions>100&&jump<.18f,"lost the fade transition");
+    std::cout<<transitions<<" partial orbit samples, peak opacity change at 60 Hz "<<jump<<"\n";
+}
+// Run diagonally through an open doorway, swing the view around a
+// post and then reverse. The head passes the jamb before the boom can.
+void cornerTravel(World& world,CameraRig& rig){
+    struct Route {vec3 foot;float yaw,turn;bool sprint;};
+    constexpr Route routes[]={
+        {{5.778111f,1,-18.611174f},101.57608f,1.22f,true},
+        {{10.1461325f,1.158f,-22.548851f},-31.306686f,-.86f,true},
+        {{-4.474744f,1,-19.126535f},-100.794197f,-1.22f,true},
+        {{-12.0608749f,1,29.3382263f},-164.702957f,-0.86f,true},
+        {{6.300385f,1,30.8731537f},-41.215378f,1.22f,false},
+        {{-6.6582479f,1.057876f,13.7502594f},-37.991287f,-.86f,true},
+        {{9.4011316f,1.920827f,-4.171751f},-143.926071f,-0.5f,true},
+        {{4.8278542f,1,-40.4791222f},79.665222f,-1.22f,true},
+        {{-8.1768312f,1.152927f,-16.0428219f},-75.530235f,-1.22f,true},
+        {{10.2178154f,1.158f,20.9141846f},-148.097565f,0.86f,true},
+        {{-11.5323296f,1.158f,-43.7907906f},-176.946899f,-0.5f,true},
+        {{8.4929352f,1.158f,-14.2409363f},-35.373108f,-0.86f,true},
+        {{11.993294f,1.158f,-5.872387f},-106.809486f,-.50f,true},
+        {{11.970819f,1.158f,-41.492855f},-112.023384f,-1.22f,true},
+        {{4.0816412f,1,17.8289604f},4.169098f,-1.22f,true},
+        {{-5.1796122f,1,30.2839813f},-126.835121f,-0.86f,true},
+        {{-5.9286718f,1.717185f,43.6791611f},175.105621f,-1.22f,true},
+        {{-11.7384491f,1.158f,-43.7644196f},-151.331345f,-0.86f,false},
+        {{5.2656741f,1,-3.548527f},17.350388f,1.22f,true},
+        {{-7.8646221f,1.040791f,-11.40024f},57.014114f,-.86f,true},
+        {{4.872986f,1,3.6829951f},-28.299408f,-.86f,false},
+        {{7.428833f,1.158f,-14.2904148f},-17.291687f,-0.86f,true}};
+    const auto saved=world.doors;
+    for(auto& d:world.doors){d.opening=true;d.progress=1;}
+    Options opt;
+    float peak=0,fade=0,flash=0,repeat=0,rest=0;
+    for(const auto& r:routes)for(int hz:{20,30,60,90,144}){
+        float dt=1.f/hz,aspect=hz==30?2.38f:hz==90?4.f/3:16.f/9;
+        Camera c;
+        c.thirdPerson=true;c.eye=r.foot+up(eyeHeight);c.pitch=-10;
+        c.followDistance=3.1f;c.yaw=c.bodyYaw=r.yaw;
+        WalkInput input;
+        Lens last=rig.evaluate(c,opt,0,aspect);
+        float before=last.actorOpacity;
+        for(int i=1;i<=5*hz;i++){
+            float t=i*dt;
+            c.yaw=r.yaw+87.f*r.turn*glm::smoothstep(.17f,2.17f,t);
+            c.pitch=-10.f+7.f*sinf(2.8f*std::min(t,2.3f));
+            vec2 cmd=i<.78f*hz?vec2(0,1):i<1.4f*hz?vec2(.75f,.6f):i<2.05f*hz?vec2(.24f,-1.f):vec2(0);
+            input.move(world,c,cmd,2.15f,r.sprint,false,dt,false);
+            Lens lens=rig.evaluate(c,opt,t,aspect);
+            float d=glm::distance(lens.view.eye,last.view.eye)*hz;
+            require(!lens.cut&&lens.view.yaw==c.yaw,"corner redirected the player");
+            require(std::isfinite(d)&&lens.actorOpacity>=0&&lens.actorOpacity<=1,"invalid lens");
+            require(std::abs(lens.actorOpacity-last.actorOpacity)*hz<12.6f,
+                    "fast reverse skipped the fade");
+            peak=std::max(peak,d);
+            if(i>4*hz){
+                rest=std::max(rest,d);
+                if(lens.arm<.10f){
+                    vec3 right=glm::normalize(glm::cross(lens.view.forward(),up(1)));
+                    require(std::abs(glm::dot(lens.view.eye-c.eye,right))<.119f,
+                            "collapsed arm pinned to the side of a pillar");
+                }
+                require(std::abs(lens.actorOpacity-last.actorOpacity)<.003f,"flicker after release");
+            }
+            if(hz==60){
+                fade=std::max(fade,std::abs(lens.actorOpacity-last.actorOpacity));
+                flash=std::max(flash,std::min(before,lens.actorOpacity)-last.actorOpacity);
+            }
+            if(i%11==1){
+                auto again=rig.evaluate(c,opt,t,aspect);
+                repeat=std::max({repeat,glm::distance(lens.view.eye,again.view.eye),
+                                 std::abs(lens.actorOpacity-again.actorOpacity)});
+            }
+            before=last.actorOpacity;
+            last=lens;
+        }
+    }
+    world.doors=saved;
+    std::cout<<"moving eye "<<peak<<" m/s, peak fade at 60 Hz "<<fade
+             <<", flash "<<flash<<", repeat "<<repeat<<", resting eye "<<rest<<" m/s\n";
+    require(rest<.003f,"camera still moving after release");
+    require(peak<12.4f,"camera skipped through a door frame");
+    require(fade<.25f&&flash<.07f,"actor flashed at a pillar");
+    require(repeat<.00002f,"extra draw advanced the camera at a corner");
 }
 // Real obstructions which used to feed the clipped shoulder lift back
 // into the next frame: a deep window sill, a stair beam and a lintel.
@@ -547,6 +672,28 @@ void ridges(const World& w,CameraRig& rig){
         }
     }
     require(count>6200,"insufficient hill camera coverage");
+    // Cross the slope below the raised tea walk in both directions.
+    // At the blind side of the rail the boom is less than one metre
+    // long. Track the projected top and soles, including the lens shift.
+    for(int hz:{20,24,30,48,60,120,144})for(bool reverse:{false,true})for(float fov:{61.f,74.f}){
+        Camera c;c.jump(startView);c.perspective(w,true);
+        c.pitch=-12;c.yaw=.0375f;c.bodyYaw=reverse?90:-90;
+        c.followDistance=2.94f;c.fov=fov;
+        float previous=0;
+        for(int i=0;i<=3*hz;++i){
+            float t=float(i)/hz;
+            float x=glm::mix(-26.574f,-31.f,reverse?1.f-t/3.f:t/3.f);
+            c.eye={x,w.terrainAt({x,-29.68f})+eyeHeight,-29.68f};
+            Lens frame=rig.evaluate(c,opt,t,16.f/9);
+            auto& view=frame.view;
+            mat4 vp=frame.projection(16.f/9,.075f,220.f)*glm::lookAt(view.eye,view.eye+view.forward(),up(1));
+            vec4 sole=vp*vec4(c.feet(),1),crown=vp*vec4(c.feet()+up(1.86f*travelerScale),1);
+            require(sole.w>0&&crown.w>0&&sole.y>=-sole.w&&crown.y<=crown.w,"hill framing lost head or feet");
+            require(view.yaw==c.yaw&&frame.actorOpacity>.99f,"hill camera changed heading or opacity");
+            if(i)require(hz*std::abs(view.pitch-previous)<62,"hill framing snapped");
+            previous=view.pitch;
+        }
+    }
 }
 void inTown(){
     World w;w.build();
@@ -555,6 +702,8 @@ void inTown(){
     passages(w,rig);
     facets();
     still(w,rig);
+    shoulderOrbit(w,rig);
+    cornerTravel(w,rig);
     watchRiver(w,rig);
     ridges(w,rig);
     Camera c;c.jump(startView);
@@ -673,6 +822,22 @@ void inTown(){
     }
     std::cout<<"Street lamp: shortest "<<shortest<<" m, largest camera step "<<largestStep<<" m\n";
     require(largestStep<.31f,"camera snapped on the way to the bridge");
+    // Sprint toward the shelves. A future eye ray inside the books
+    // should not pull the camera forward when the body stops outside.
+    for(int hz:{20,60,120}){
+        Camera visitor;visitor.jump(startView);
+        visitor.eye={5.08f,lane+eyeHeight,18.8f};
+        visitor.perspective(w,true);visitor.yaw=45;visitor.bodyYaw=90;
+        visitor.pitch=-12;visitor.followDistance=2.94f;
+        WalkInput input;
+        for(int i=0;i<hz*2;++i){
+            float t=float(i)/hz;
+            input.move(w,visitor,t<.32f?vec2{}:vec2(1,1),2.15f,true,false,1.f/hz,true,true);
+            Lens frame=rig.evaluate(visitor,Options{},t,16.f/9);
+            if(t>.72f)require(frame.arm>2.31f&&frame.actorOpacity>.99f,"false camera pull at the shelves");
+        }
+        require(visitor.eye.x>7&&visitor.eye.x<7.16f,"bookcase approach changed");
+    }
     // Lowering the portrait pivot beside a sign or a railing must stop
     // smoothly at the last clear pose. Test both zoom directions.
     for(auto p:{vec2(10.564f,24.975f),vec2(11.12f,-37.74f)}){

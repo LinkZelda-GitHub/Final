@@ -9,6 +9,9 @@ parser.add_argument("--out", type=Path)
 reels = parser.add_mutually_exclusive_group()
 reels.add_argument("--river", action="store_true", help="Wade, swim under the stone bridge and climb onto the quay")
 reels.add_argument("--ascent", action="store_true", help="Climb from the tea path and land a paper kite on the opposite bank")
+reels.add_argument("--posture", action="store_true", help="Walk stairs, follow a bridge rail, orbit at a window, visit the silk shop and board in first person")
+reels.add_argument("--footwork", action="store_true", help="Walk up to a post, cross a steep slope and climb in profile")
+reels.add_argument("--rowing", action="store_true", help="Board, steer, coast, brake and step ashore")
 reels.add_argument("--controls", action="store_true", help="Replay the tested mouse, keyboard and gamepad inputs")
 reels.add_argument("--traveler", action="store_true", help="Record the close-up character and gait study")
 reels.add_argument("--journey", action="store_true", help="Cross the town by lane, tea trail, canoe and tower stair")
@@ -19,7 +22,7 @@ parser.add_argument("--width", type=int, default=1920)
 parser.add_argument("--height", type=int, default=1080)
 parser.add_argument("--fps", type=int, default=60)
 args = parser.parse_args()
-films = {"river": "River", "ascent": "Ascent", "controls": "Controls", "journey": "Journey", "motion": "Movement", "explore": "Exploration", "painting": "Painting", "traveler": "Traveler"}
+films = {"river": "River", "ascent": "Ascent", "controls": "Controls", "rowing": "Rowing", "footwork": "Footwork", "posture": "Posture", "journey": "Journey", "motion": "Movement", "explore": "Exploration", "painting": "Painting", "traveler": "Traveler"}
 selected = next((key for key in films if getattr(args, key)), None)
 if args.out is None:
     film = films.get(selected, "Zhenhe")
@@ -34,13 +37,14 @@ if selected == "river":
     choice.extend(["--hour", "15.7", "--ui"])
 if selected == "ascent":
     choice.extend(["--hour", "15.85"])
-if selected == "controls":
+if selected in ("controls", "rowing", "footwork", "posture"):
     if args.width < 960 or args.height < 540 or args.fps < 20:
         parser.error("The control replay requires 960 × 540 or larger and at least 20 fps")
     # The test client has access to the same private GLFW event queue as
     # the input checks. The live game doesn't accept injected replay input.
     client = args.exe.resolve().with_name("input_checks" + args.exe.suffix)
-    command = [str(client), "--reel", str(args.width), str(args.height), str(args.fps)]
+    mode = "--reel" if selected == "controls" else f"--{selected}-reel"
+    command = [str(client), mode, str(args.width), str(args.height), str(args.fps)]
 else:
     command = [str(args.exe.resolve()), "--size", str(args.width), str(args.height),
                "--stream", str(args.fps), *choice]

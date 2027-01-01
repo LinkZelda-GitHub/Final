@@ -4,6 +4,29 @@
 
 namespace zh {
 constexpr int showcaseSeconds=56;
+// Authored camera cues share their timeline with the paths. Give the
+// stairs longer to cover the same ground. Only the path and camera cues
+// use this time. The pose, weather, physics and exposure keep real time.
+struct StairShot {
+    float begin,end;
+    int extraSeconds;
+};
+template<size_t N> constexpr int reelLength(int duration,const StairShot (&shots)[N]){
+    for(const auto& shot:shots)duration+=shot.extraSeconds;
+    return duration;
+}
+template<size_t N> inline float reelTime(float elapsed,const StairShot (&shots)[N]){
+    for(const auto& shot:shots){
+        if(elapsed<=shot.begin)break;
+        if(elapsed<shot.end+shot.extraSeconds){
+            float length=shot.end-shot.begin;
+            return shot.begin+(elapsed-shot.begin)*(length/(length+shot.extraSeconds));
+        }
+        elapsed-=shot.extraSeconds;
+    }
+    return elapsed;
+}
+
 // Center line and viewing angles around the stone bridge. Share this part
 // of the walk between the town tour and the last shot of the gait study.
 inline vec2 bridgeWalk(Camera& camera,float t){

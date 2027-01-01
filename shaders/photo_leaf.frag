@@ -23,7 +23,7 @@ void main(){
             tissue*=1.+.83*dot(veins,key.xz);
         }
     }
-    if(viewParams.z>.5&&(gl_FragCoord.w>1.333||veilForeground()))discard;
+    if(viewParams.z>.5&&(gl_FragCoord.w>1.333||veilForeground(false)))discard;
     vec3 q=lightCoord.xyz*.5+.5;
     float visibility=1.;
     if(settings.w>.5&&abs(q.x-.5)<.499&&abs(q.y-.5)<.499){

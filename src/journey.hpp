@@ -8,14 +8,20 @@ namespace zh {
 // An optional, silent input replay for offscreen recording and benchmarks.
 // Between edits it uses the same feet, doors, collision queries, steering
 // and landing arcs as free play. Nothing in the interactive loop calls it.
-constexpr int journeySeconds=96;
+constexpr StairShot journeyStairs[]={
+    {51.4f,58.5f,7},{59.22f,64.32f,8},
+    {65,68.55f,3},{69.88f,73.43f,3},{76,79.55f,3},{80.88f,84.43f,3}
+};
+constexpr int journeySeconds=reelLength(96,journeyStairs);
 inline float journeyStep(App& a,World& w,float t,float dt){
     const auto& tower=pagoda::north;
     auto& c=a.camera;
     auto& o=a.options;
     float error=0;
     a.time=t;
-    auto on=[&](float when){return t>=when-.00001f&&t-dt<when-.00001f;};
+    float previous=reelTime(t-dt,journeyStairs);
+    t=reelTime(t,journeyStairs);
+    auto on=[&](float when){return t>=when-.00001f&&previous<when-.00001f;};
     auto smooth=[&](float start,float end){return glm::smoothstep(start,end,t);};
     auto travel=[&](float start,float end,float ramp=.28f){
         float u=glm::clamp((t-start)/(end-start),0.f,1.f);
@@ -81,20 +87,24 @@ inline float journeyStep(App& a,World& w,float t,float dt){
         }
         vec2 input(0,1);
         if(b.state==Canoe::Paddling){
-            float bearing=glm::degrees(atan2f(-.62f-b.center.x,3.83f));
-            input.x=glm::clamp((bearing-b.yaw)*.062f-b.turnRate*.0037f,-1.f,1.f);
+            // Let the sideways push clear the dock. Hold the centre of
+            // the fairway until the last bridge, then turn for the steps.
+            float aim=-1.31f*glm::smoothstep(27.f,32.f,-b.center.y);
+            float bearing=glm::degrees(atan2f(aim-b.center.x,3.83f));
+            input.x=glm::clamp((bearing-b.yaw)*.062f-b.turnRate*.0037f,-1.f,1.f)*
+                    glm::smoothstep(.41f,.84f,b.pushOff);
         }
         paddle(c,w,input,dt,true);
         if(on(34.5f))c.perspective(w,false);
         if(on(39.5f))c.perspective(w,true);
-        if(t>27.1f)c.yaw=b.yaw-90*smooth(46.55f,49.34f);
+        if(b.state!=Canoe::Boarding)c.yaw=b.yaw-90*smooth(46.55f,49.34f);
         c.pitch=-12+10*smooth(25.8f,27.54f)-3*smooth(34.4f,35.5f);
         c.followDistance=2.78f+.89f*smooth(28,30)-.78f*smooth(43,45.5f);
         a.clock.hour=17.51f+.49f*smooth(27,46.9f);
     }else if(t<65){
         if(on(49.5f)&&(c.boat.active()||glm::distance(vec2(c.eye.x,c.eye.z),piers.front().shore())>.01f))
             throw std::runtime_error("Journey has not landed");
-        float x=-2.68f-2.777f*travel(49.5f,51.4f)+.297f*travel(58.5f,59.22f)
+        float x=glm::mix(piers.front().shore().x,-5.457f,travel(49.5f,51.4f))+.297f*travel(58.5f,59.22f)
                 -.25f*travel(64.32f,65);
         float z=-39.f-10.25f*travel(51.4f,58.5f,.51f)-7.69f*travel(59.22f,64.32f);
         step({x,z});
@@ -122,7 +132,7 @@ inline float journeyStep(App& a,World& w,float t,float dt){
         c.pitch=-3.6f+4.65f*smooth(85,87);
         if(on(87.71f)){
             if(!nearBell(c))throw std::runtime_error("Bell is beyond reach");
-            o.bellStrike=t;
+            o.bellStrike=a.time;
         }
     }else{
         if(on(90))take(tower.point(.71f,2.38f),tower.floor(5),175.f,17.71f,0);
@@ -132,7 +142,7 @@ inline float journeyStep(App& a,World& w,float t,float dt){
         a.clock.hour=17.71f+1.59f*smooth(90,95.6f);
     }
     w.tickDoors(dt,c.feet());
-    a.guide.visit(c,t);
+    a.guide.visit(c,a.time);
     o.air.tick(dt);
     return error;
 }

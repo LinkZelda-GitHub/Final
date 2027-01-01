@@ -45,10 +45,11 @@ target_include_directories(platform PUBLIC
     ${glfw_SOURCE_DIR}/deps ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends ${deps})
 target_link_libraries(platform PUBLIC glfw OpenGL::GL glm::glm)
 
-add_library(town STATIC src/world.cpp src/scenery.cpp src/lingnan.cpp src/courtyard.cpp
+add_library(town STATIC src/bindings.cpp src/world.cpp src/scenery.cpp src/lingnan.cpp src/courtyard.cpp
     src/navigation.cpp src/waterway.cpp src/traversal.cpp src/peak.cpp src/walk_input.cpp src/pointer_walk.cpp src/access.cpp src/doors.cpp src/canoe.cpp src/canoe_mesh.cpp src/river_stage.cpp src/camera_rig.cpp src/traveler.cpp)
 target_link_libraries(town PUBLIC glm::glm)
-target_include_directories(town PUBLIC src)
+target_include_directories(town PUBLIC src PRIVATE ${glfw_SOURCE_DIR}/include)
+set_source_files_properties(src/bindings.cpp PROPERTIES COMPILE_DEFINITIONS GLFW_INCLUDE_NONE)
 option(ZH_ASSIMP "Use Assimp to load OBJ and glTF models" ON)
 if(ZH_ASSIMP)
     set(ASSIMP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -132,4 +133,5 @@ function(viewport_check target label)
 endfunction()
 viewport_check(input_checks controls)
 viewport_check(menu_checks menu_layout)
+viewport_check(binding_checks bindings)
 

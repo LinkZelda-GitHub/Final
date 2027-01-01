@@ -111,7 +111,7 @@ VIEWS = {
     "104-dusk": "--ascent --time 39.52 --hour 20.4 --season 1",
     "105-peak": "--summit --hour 8.25 --season 2 --ui --map",
     "106-quay": "--quay --hour 15.7 --ui",
-    "107-shallows": "--river --time 2.89 --hour 15.75 --ui",
+    "107-shallows": "--river --time 5.81 --hour 15.75 --ui",
     "108-swim": "--river --time 8.88 --hour 16.05 --ui",
     "109-eye": "--river --time 12.93 --hour 16 --ui",
     "110-return": "--river --time 19.24 --hour 16.35 --ui",
@@ -121,6 +121,16 @@ VIEWS = {
     "114-current": "--river --time 26.68 --style 1 --hour 15.84",
     "115-spring": "--walk -42.22 -17.04 83 -22 --floor 32.76 --third --hour 10.7 --time 2.1",
     "116-creek": "--walk -32.17 -17.961 90 -5 --floor 5.77 --third --hour 13.1 --ui",
+    "117-keys": "--bindings 3 --third --hour 17.53",
+    "118-pad": "--bindings 4 --third --hour 16.2 --season 2",
+    "119-boat": "--canoe .186 7 1 -2 --third --hour 17.76 --time 2.6 --stroke 1.55 --ui",
+    "120-shoulder": "--third --walk -4.884 -1.045 255 -10 --floor 1.412 --open-doors --hour 16.85",
+    "121-sill": "--third --walk 6 4.26 259 -9 --floor 1 --open-doors --hour 16.85 --face 261",
+    "122-tea-stairs": "--third --walk -21.6 -27.5 -90 -12 --floor 1.55 --hour 15.7 --steps .62",
+    "123-loft-stairs": "--third --walk -11.3883 -20.18 0 -15 --floor 2.57 --hour 16.65 --steps 1.22",
+    "124-end-post": "--third --walk 2.75 1.04 116.1049 -11 --floor 2.4625 --hour 16.92 --steps 1.17",
+    "125-pull": "--canoe .136 6.32 89 -4 --face 0 --third --distance 3.06 --hour 17.36 --time 2.85 --stroke 1.37",
+    "126-lift": "--canoe .136 6.32 89 -4 --face 0 --third --distance 3.06 --hour 17.36 --time 2.85 --stroke 2.49",
 }
 
 
@@ -138,6 +148,8 @@ def main():
                         help="Record the old tower and player scale from the preceding town build")
     parser.add_argument("--menu-reference", type=Path,
                         help="Record the travel tab before the scalable menu update")
+    parser.add_argument("--posture-reference", type=Path,
+                        help="Record two matching shoulder shots with a previous game build")
     args = parser.parse_args()
     args.out.mkdir(exist_ok=True, parents=True)
 
@@ -159,13 +171,14 @@ def main():
         ("motion", args.movement_reference, {"rail": "58-rail", "shadow": "59-shadow"}),
         ("world", args.world_reference, {"tower": "67-pagoda", "size": "68-lanes"}),
         ("menu", args.menu_reference, {"menu": "10-camera"}),
+        ("close", args.posture_reference, {"shoulder": "120-shoulder", "sill": "121-sill"}),
     ):
         if exe:
             for name, view in pairs.items():
                 render(exe, "before-" + name, VIEWS[view])
         if all((args.out / f"before-{name}.png").is_file() for name in pairs):
             page = page.replace(f'data-{switch}="0"', f'data-{switch}="1"')
-    for chapter in ("river", "camera", "ascent", "controls", "stability"):
+    for chapter in ("comparison", "posture", "footwork", "rowing", "river", "camera", "ascent", "controls", "stability"):
         if (args.out / f"{chapter.title()}.mp4").is_file():
             page = page.replace(f'<section id="{chapter}" hidden>', f'<section id="{chapter}">')
             page = page.replace(f'<a href="#{chapter}" hidden>', f'<a href="#{chapter}">')

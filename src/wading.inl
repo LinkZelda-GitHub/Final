@@ -1,3 +1,26 @@
+// Between the stone corner and the curved stem of a moored boat the
+// narrowest clearance is about 16.4 cm per side. Keep the stance from
+// the last dry tread and open it gradually as the gravel falls away.
+constexpr float entryRadius=.158f;
+float wadingRadius(const Canoe& boat,vec2 p,float depth){
+    if(depth>=.225f||!atWaterStair(p,.44f)||canoeTop(boat,p,.27f)<0.f)return bodyRadius;
+    return glm::mix(entryRadius,bodyRadius,glm::smoothstep(.068f,.225f,depth));
+}
+// Keep the tangent of an oblique approach and only as much inward
+// motion as fits in the gap. A head-on push must still stop at the hull.
+bool slideHull(const Canoe& boat,vec2 p,vec2 step,float radius,vec2& slide){
+    vec2 gap{};
+    if(canoeTop(boat,p+step,radius)<0.f||
+       canoeTop(boat,p,radius+glm::length(step),&gap)<0.f)return false;
+    float distance=glm::length(gap);
+    if(distance<.00001f)return false;
+    vec2 normal=gap/distance;
+    float into=glm::dot(normal,step);
+    vec2 tangent=step-normal*into;
+    if(into>=0||glm::dot(tangent,tangent)<.013f*glm::dot(step,step))return false;
+    slide=tangent-normal*std::min(-into,std::max(0.f,distance-radius-.00005f));
+    return true;
+}
 // Entry, buoyancy, strokes and the climb back onto a quay. The height
 // query includes the channel under each bridge. No spawn location, nearest
 // path or camera cut is involved in a change of locomotion.
@@ -71,7 +94,7 @@ void splashDown(Camera& c,vec3 foot,float level,TravelEvent& report){
     t.perched=false;
     t.surface=-1;
     t.autoView=t.manualView=false;
-    t.wing=t.bank=t.turnRate=t.altitude=t.glideMeters=0;
+    t.wing=t.bank=t.turnRate=t.pitchTrim=t.altitude=t.glideMeters=0;
     t.cycle=t.stroke=t.burst=t.launch=0;
     t.impact=glm::smoothstep(1.4f,14.f,speed);
     t.splash=at(p,level);
@@ -87,9 +110,10 @@ void swim(Camera& c,const World& w,TraverseInput in,float dt,TravelEvent& report
     auto& t=c.traverse;
     vec2 p=flat(c.eye);
     bool pond=inPond(p);
-    if(!pond&&canoeTop(c.boat,p,bodyRadius)>-1.f){
+    const float r=pond?bodyRadius:wadingRadius(c.boat,p,t.waterDepth);
+    if(!pond&&canoeTop(c.boat,p,r)>-1.f){
         auto foot=c.feet();
-        clearHull(c,w,foot,bodyRadius,dt);
+        clearHull(c,w,foot,r,dt);
         p=flat(foot);
     }
     if(in.cruise)t.autoUp=!t.autoUp;
@@ -139,14 +163,19 @@ void swim(Camera& c,const World& w,TraverseInput in,float dt,TravelEvent& report
     if(!moving&&t.stroke==0&&glm::length(v)<.016f)v={};
     // A disc for the head and chest. Test the shallowest point at bridge
     // arches too. A narrow passage allows movement parallel to the hull.
-    constexpr float r=bodyRadius;
     const float feet=t.waterLevel-t.immersion;
     auto clear=[&](vec2 at,float radius){return waterClear(w,c.boat,at,radius,feet);};
     vec2 q=p+v*dt;
     if(!clear(q,r)){
         vec2 move=v*dt;
         bool moved=false;
-        for(int i:{0,1}){
+        vec2 slide{};
+        if(!pond&&slideHull(c.boat,p,move,r,slide)&&clear(p+slide,r)){
+            q=p+slide;
+            v=slide/dt;
+            moved=true;
+        }
+        if(!moved)for(int i:{0,1}){
             int k=std::abs(move.x)>std::abs(move.y)?i:1-i;
             if(std::abs(move[k])<.000001f)continue;
             vec2 test=p;test[k]+=move[k];

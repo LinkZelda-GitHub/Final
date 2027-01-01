@@ -13,6 +13,24 @@ void check(bool ok,vec2 p,const char* reason){
     std::cerr<<reason<<" at "<<p.x<<", "<<p.y<<"\n";
     throw std::runtime_error(reason);
 }
+void ledgeBins(){
+    // The edge of the rock is in the next metre bin. Its approach ramp
+    // can support the body while the planted boot is still on the soil.
+    World ridgelet;
+    float ground=ridge::top+.6f;
+    ridgelet.terrain.push_back({{-36,-1},{4,0},{0,4},{ground,0,0},.0625f});
+    ridgelet.tiles.push_back({{-34.99f,-.2f},{.8f,0},{0,.8f},{ground+.36f,0,0},1.f/.64f});
+    auto test=[&]{
+        vec2 near{-35.19f,0},on{-34.8f,0},far{-35.41f,0};
+        check(std::abs(ridgelet.floorAt(near,ground)-ground-.075f)<.0001f,near,"lost ledge approach");
+        check(ridgelet.footing(near,ground)==ground,near,"ledge extended the sole contact");
+        check(ridgelet.floorAt(on,ground)==ground+.36f,on,"lost the rock");
+        check(ridgelet.floorAt(far,ground)==ground,far,"inflated the rock");
+    };
+    test();
+    ridgelet.indexPaths();
+    test();
+}
 void coverage(const World& w){
     // Include the four sides of the playable area, cell seams, both quay
     // edges and the joints between the paved base and the distant hills.
@@ -367,6 +385,7 @@ void drops(const World& w){
 int main(){
     try{
         World w;w.build();
+        ledgeBins();
         coverage(w);
         surfaces(w);
         stairGeometry(w);

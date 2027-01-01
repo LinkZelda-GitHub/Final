@@ -39,7 +39,9 @@ int samplePad(int device,GLFWgamepadstate* state){
     *state=gamepad;return GLFW_TRUE;
 }
 #include "control_reel.inl"
-void exercise(GLFWwindow* win,bool visible,int rate){
+#include "posture_reel.inl"
+using Reel=decltype(&controlReel);
+void exercise(GLFWwindow* win,bool visible,int rate,Reel reel){
     World world;world.build();
     App app;
     Camera& cam=app.camera;
@@ -79,8 +81,8 @@ void exercise(GLFWwindow* win,bool visible,int rate){
         controls.syncCursor(win,app);
     }
     require(app.focused&&grab(),"cursor not ready on first frame");
-    if(rate){
-        controlReel(win,app,world,renderer,controls,rate);
+    if(reel){
+        reel(win,app,world,renderer,controls,rate);
         shutdownUI();controls.detach(win);return;
     }
     float yaw=cam.yaw,pitch=cam.pitch;
@@ -434,8 +436,10 @@ void exercise(GLFWwindow* win,bool visible,int rate){
         require(std::string(cam.location())=="桃花埠","waterway starting pier label");
         unsigned began=cam.relocation;
         key(GLFW_KEY_W,GLFW_PRESS);
+        // Seven treads at walking cadence, then gravel and deep water.
+        constexpr int pierToChannel=6*60;
         bool waded=false;
-        for(int i=0;i<300&&!cam.traverse.swimming();i++){
+        for(int i=0;i<pierToChannel&&!cam.traverse.swimming();i++){
             step();
             waded|=cam.traverse.wading();
         }
@@ -586,7 +590,7 @@ void exercise(GLFWwindow* win,bool visible,int rate){
         require(cam.traverse.phase==Traverse::Air,"pad release");
         riverTrip(cam);
         gamepad.axes[GLFW_GAMEPAD_AXIS_LEFT_Y]=-1.f;
-        for(int i=0;i<300&&!cam.traverse.swimming();++i)step();
+        for(int i=0;i<pierToChannel&&!cam.traverse.swimming();++i)step();
         gamepad.axes[GLFW_GAMEPAD_AXIS_LEFT_Y]=0.f;
         padTap(GLFW_GAMEPAD_BUTTON_A);
         require(cam.traverse.swimming()&&cam.traverse.stroke>.75f,"pad power stroke");
@@ -709,7 +713,15 @@ int main(int argc,char** argv){
         glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE);
         glfwWindowHint(GLFW_FOCUS_ON_SHOW,GLFW_TRUE);
         int width=960,height=540,rate=0;
-        if(argc==5&&std::string(argv[1])=="--reel"){
+        Reel reel=nullptr;
+        if(argc==5){
+            std::string mode=argv[1];
+            if(mode=="--reel")reel=controlReel;
+            if(mode=="--rowing-reel")reel=rowingReel;
+            if(mode=="--footwork-reel")reel=footworkReel;
+            if(mode=="--posture-reel")reel=postureReel;
+        }
+        if(reel){
             width=std::stoi(argv[2]);height=std::stoi(argv[3]);rate=std::stoi(argv[4]);
             require(width>=960&&width<=7680&&height>=540&&height<=4320&&rate>=20&&rate<=120,"film dimensions");
         }
@@ -720,7 +732,7 @@ int main(int argc,char** argv){
         glfwSwapInterval(0);
         int w,h;glfwGetFramebufferSize(win,&w,&h);
         if(rate)require(w==width&&h==height,"film resolution unavailable on this display");
-        exercise(win,argc==2&&std::string(argv[1])=="--visible",rate);
+        exercise(win,argc==2&&std::string(argv[1])=="--visible",rate,reel);
         glfwDestroyWindow(win);glfwTerminate();
         return 0;
     }catch(const std::exception& e){

@@ -238,16 +238,19 @@
     }
     // Buoyancy takes the weight off the downstream leg in chest-deep
     // water. Lift that ankle before it pulls the mouth underwater.
-    void releaseHeel(vec3& center,M3 pelvis,float depth,float minimum=.875f){
+    void releaseHeel(vec3& center,M3 pelvis,float depth,float minimum=.875f,float slope=0){
         float y=root.y+std::max(minimum,depth/travelerScale-.406f);
-        center.y=-softMin(-center.y,-y,.054f);
+        // Allow a little extra flexion when the rear leg unloads
+        // on rock. A fully extended knee snaps at the reach limit.
+        float reach=hipY-ankleY-.002f-.010f*slope;
+        center.y=-softMin(-center.y,-y,.054f+.019f*slope);
         for(int i=0;i<2;i++){
             auto& f=foot[i];
             vec3 start=center+pelvis*dx(side(i)*hipX);
             vec3 flat=horizontal(f.ankle-start);
             float r2=glm::dot(flat,flat);
-            float low=start.y-sqrtf(std::max(.13f,sq(hipY-ankleY-.002f)-r2));
-            float lift=-softMin(-f.ankle.y,-low,.019f)-f.ankle.y;
+            float low=start.y-sqrtf(std::max(.13f,sq(reach)-r2));
+            float lift=-softMin(-f.ankle.y,-low,.019f+.025f*slope)-f.ankle.y;
             f.ankle.y+=lift;
             f.support.y+=lift;
             f.clearance+=lift;

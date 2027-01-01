@@ -41,7 +41,7 @@
 
 在 Intel Arc Graphics、驱动 32.0.101.5542、OpenGL 4.1 上，输出 1920 × 1080，均衡档内部为 1600 × 900。关闭垂直同步，预热 12 帧后每帧等待 GPU 完成。默认不画菜单，数据不含首次载入及显示器呈现延迟。P95 表示 95% 的帧能在该时间内完成。
 
-**48 秒探索路线**覆盖看月、起雾、进亭、开门、上楼、阳台转身、烟雨与登台。按 60 Hz 推进时间，2880 帧平均 11.98 毫秒，即 83.48 帧/秒。P50 为 11.29 毫秒，P95 为 19.08 毫秒，P99 为 21.75 毫秒。373 帧超过 16.7 毫秒。短片以固定帧率离线录制，播放帧率不能衡量实时性能。
+**旧版 48 秒探索路线**覆盖看月、起雾、进亭、开门、上楼、阳台转身、烟雨与登台。按 60 Hz 推进时间，2880 帧平均 11.98 毫秒，即 83.48 帧/秒。P50 为 11.29 毫秒，P95 为 19.08 毫秒，P99 为 21.75 毫秒。373 帧超过 16.7 毫秒。短片以固定帧率离线录制，播放帧率不能衡量实时性能。
 
 ### 默认窗口下如何选画质
 
@@ -88,12 +88,12 @@
 
 ### 自行复测
 
-在项目根目录执行，使用运行包时将路径改为 `.\Zhenhe.exe`。
+当前探索路线为 59 秒，按 60 Hz 实测共 3,540 帧。在项目根目录执行，使用运行包时将路径改为 `.\Zhenhe.exe`。
 
 ```powershell
-.\build\Zhenhe.exe --benchmark 2880 --explore --ui
-.\build\Zhenhe.exe --quality 0 --benchmark 2880 --explore --ui
-.\build\Zhenhe.exe --size 1920 1080 --quality 1 --benchmark 2880 --explore
+.\build\Zhenhe.exe --benchmark 3540 --explore --ui
+.\build\Zhenhe.exe --quality 0 --benchmark 3540 --explore --ui
+.\build\Zhenhe.exe --size 1920 1080 --quality 1 --benchmark 3540 --explore
 .\build\Zhenhe.exe --size 1920 1080 --quality 1 --benchmark 360 --route --third --weather 4 --hour 8.91 --season 1
 .\build\Zhenhe.exe --size 1920 1080 --quality 1 --benchmark 360 --walk .04 46.34 -4 -6 --floor 3.36 --third --hour 18.91
 .\build\Zhenhe.exe --size 1920 1080 --quality 1 --benchmark 360 --route --third --weather 3 --hour 21.44

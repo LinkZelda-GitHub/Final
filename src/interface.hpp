@@ -1,5 +1,6 @@
 #pragma once
 #include "render.hpp"
+#include "bindings.hpp"
 #include "guide.hpp"
 #include "pointer_walk.hpp"
 #include <algorithm>
@@ -63,6 +64,9 @@ struct HudButtons {
 struct App {
     Camera camera;
     Travel travel;
+    Bindings keys;
+    BindingEditor editor;
+    bool clearMapPin=false;
     FieldGuide guide;
     Clock clock;
     Options options;

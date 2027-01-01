@@ -30,7 +30,6 @@ uniform vec2 samplePhase;
 layout(location=2)out vec2 motion;
 #include "sightline.glsl"
 void main(){
-    if(playerInfo.w<1.&&hash(floor(gl_FragCoord.xy))>playerInfo.w)discard;
     vec3 p=worldPos,face=normalize(N),v=normalize(eye-p);
     if(dot(face,v)<0.)face=-face;
     Finish f=Finish(color,face,.7,0.,1.);
@@ -145,9 +144,9 @@ void main(){
     // porous silhouette and should not expose a solid ball between shoots.
     if(!smallMirror&&plant&&kind==Crown&&passID==0)discard;
     if(!smallMirror&&passID==0&&viewParams.z>.5){
-        if(plant&&dist<.75)discard;
+        if((plant||mat==Pine)&&dist<.75)discard;
         bool fallingWater=mat==Spring&&veilCurtain(face.y,p.y);
-        if((plant||mat==Bark||fallingWater)&&veilForeground())discard;
+        if((plant||mat==Pine||mat==Bark||fallingWater)&&veilForeground(mat==Pine))discard;
     }
     if(!plant&&dot(face,v)<0.)face=-face;
     if(mat==Grass&&kind!=Tuft&&face.y<0.)face=-face;

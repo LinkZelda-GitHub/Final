@@ -186,9 +186,40 @@ void inputDiagram(const Box& b,bool pad,bool point,bool drag){
     dl->PopClipRect();
 }
 
+// With a custom layout draw the actual directions, even if they no
+// longer form a WASD cluster or the two thumbsticks have been swapped.
+void customDiagram(const Box& b,bool pad,const Bindings& map){
+    if(!IsRectVisible(b.p,b.end()))return;
+    auto dl=GetWindowDrawList();
+    dl->AddRectFilled(b.p,b.end(),IM_COL32(7,24,27,122),7*b.u);
+    auto cap=[&](float x,float y,float width,Action a){
+        Box r{b.at(x-width*.5f,y-18),width,36,b.u};
+        dl->AddRectFilled(r.at(0,4),r.at(width,40),IM_COL32(4,17,21,225),7*b.u);
+        dl->AddRectFilled(r.p,r.end(),IM_COL32(40,77,76,255),6*b.u);
+        dl->AddRect(r.p,r.end(),IM_COL32(140,194,171,191),6*b.u);
+        r.text(map.label(a,pad).c_str(),width*.5f,18,18,ivory,.5f,nullptr,width-8);
+    };
+    float gap=b.w*.124f;
+    for(int i=0;i<2;i++){
+        float x=b.w*(.25f+.50f*i);
+        b.text(i?"环视":"移动",x,25,20,jade,.5f);
+        Action first=i?Action::LookUp:Action::Forward;
+        cap(x,70,gap,first);
+        cap(x,171,gap,Action(index(first)+1));
+        cap(x-gap-8,120,gap,Action(index(first)+2));
+        cap(x+gap+8,120,gap,Action(index(first)+3));
+        for(int s:{-1,1}){
+            b.stroke(x+s*6,120,x+s*19,120,brass,1.4f);
+            b.stroke(x,120+s*6,x,120+s*14,brass,1.4f);
+        }
+        diamond(dl,b.at(x,120),4*b.u,brass);
+    }
+    b.stroke(b.w*.5f,20,b.w*.5f,204,lineInk);
+}
+
 // Input labels follow the current device. The same jump key changes
 // function when the traveler releases a wall or leaves the ground.
-void movementDiagram(const Box& b,bool pad){
+void movementDiagram(const Box& b,bool pad,const Bindings& map){
     if(!IsRectVisible(b.p,b.end()))return;
     auto dl=GetWindowDrawList();
     dl->AddRectFilled(b.p,b.end(),IM_COL32(7,24,27,122),7*b.u);
@@ -200,14 +231,14 @@ void movementDiagram(const Box& b,bool pad){
             diamond(dl,b.at(u,43),3.6f*b.u,brass);
             b.stroke(u,54,u,75,lineInk);
         }
-        const char* key=i?(pad?"A":"空格"):(pad?"L3":"Z");
+        const char* key=map.label(i==0?Action::Grip:i==1?Action::Kick:Action::Deploy,pad).c_str();
         const char* title=i==0?"抓墙攀爬":i==1?"蹬墙跳离":"空中开伞";
         art::icon(dl,i==0?Motif::Climb:i==1?Motif::Leap:Motif::Glider,b.at(x,24),33*b.u,jade);
-        float half=i?23:18;
+        float half=std::clamp(normal->CalcTextSizeA(17,400,0,key).x*.5f+8,18.f,44.f);
         float left=x-37-half;
         dl->AddRectFilled(b.at(left,47),b.at(left+2*half,75),IM_COL32(50,90,87,255),4*b.u);
         dl->AddRect(b.at(left,47),b.at(left+2*half,75),IM_COL32(140,187,178,210),4*b.u);
-        b.text(key,x-37,61,17,ivory,.5f);
+        b.text(key,x-37,61,17,ivory,.5f,nullptr,2*half-7);
         b.text(title,x-28+half,61,18,soft);
     }
 }

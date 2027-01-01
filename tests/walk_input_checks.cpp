@@ -201,7 +201,8 @@ void contact(){
 
 void glance(){
     // Sprint diagonally into a run of stone posts and out the far side.
-    // Collision response stays exact, only the target torso turn is eased.
+    // Hold a straight tangent over the small recesses, then release it
+    // as soon as there is room at the end of the rail.
     for(int rate:{20,30,60,144}){
         World w;
         w.barrier({12,1.85f,10.f},{5.f,1.7f,.115f});
@@ -209,16 +210,25 @@ void glance(){
         Camera c=start(45);
         WalkInput input;
         float dt=1.f/rate,maxTurn=0,largest=0;
-        int slides=0;
+        int slides=0,steady=0;
         for(int i=0;i<rate*2;++i){
             float prior=c.bodyYaw;
+            vec3 before=c.eye;
             input.move(w,c,{0,1},pace,true,false,dt,true);
+            if(before.x>12.f&&before.x<14.f){
+                float speed=(c.eye.x-before.x)*rate;
+                require(std::abs(speed-pace*1.72f/std::sqrt(2.f))<.005f,
+                        "post stole speed from the tangent");
+                require(std::abs(c.eye.z-before.z)*rate<.012f,"weaving between posts");
+                ++steady;
+            }
             maxTurn=std::max(maxTurn,std::abs(std::remainder(c.bodyYaw-prior,360.f))*rate);
             largest=std::max(largest,c.bodyYaw);
             require(w.canStand(flat(c.eye),lane),"post collision missed");
             if(c.bodyYaw>74.f)++slides;
         }
-        require(slides>rate/5&&largest>80.f,"no stable tangential sprint");
+        require(steady>rate/2&&slides>rate/5&&largest>80.f,"no stable tangential sprint");
+        require(c.eye.z<9.98f,"did not clear the end post");
         require(maxTurn<340.f,"snapped into a different gait at a post");
         auto p=c.eye;
         input.move(w,c,{},pace,false,false,dt,true);
@@ -266,11 +276,52 @@ void alleySprints(const World& w){
     require(cases>2900,"missing bank approaches");
     std::cout<<cases<<" street sprints, peak contact turn "<<peak<<" deg/s\n";
 }
+void stairApproaches(const World& w){
+    // The tea path turns off another flight's last tread. The approach
+    // to the quay starts outside the width of the stairs.
+    struct Entry {vec3 start,lower;float yaw,sign;};
+    const Entry entries[]={
+        {{-30.574f,7.96f,.15f},{-31.61f,7.96f,-1.31f},-15,1},
+        {{-5.f,1.f,-36.58235f},{-2.33f,.23f,-39.f},45,-1}
+    };
+    for(int hz:{20,60,144})for(bool assist:{false,true}){
+        for(auto entry:entries){
+            auto run=w.stepAt(flat(entry.lower),entry.lower.y);
+            require(run&&run->count>1,"missing corner staircase");
+            Camera c=start(entry.yaw);
+            c.eye=entry.start+up(eyeHeight);
+            WalkInput input;
+            float inside=-1;
+            for(int i=0;i<2*hz&&inside<.43f;i++){
+                vec3 before=c.eye;
+                input.move(w,c,{0,1},3.4f,true,false,1.f/hz,assist,true);
+                float s=run->local(flat(c.eye)).y;
+                inside=entry.sign>0?s:run->count*run->run-s;
+                require(std::abs(c.eye.y-before.y)*hz<3.5f*run->rise,"rushed the first rise");
+                if(inside>0)
+                    require(std::abs(glm::dot(flat(c.eye-before),run->forward))*hz<3.5f*run->run,
+                            "skipped a tread on a diagonal entry");
+            }
+            require(inside>=.43f&&entry.sign*(c.feet().y-entry.start.y)>.14f,"missed the stair opening");
+        }
+        // A lateral pass across the pavilion entrance stays at street pace.
+        auto run=w.stepAt({-7.773f,-11.573f},lane);
+        require(run,"missing pavilion steps");
+        vec2 side(-run->forward.y,run->forward.x);
+        vec2 origin=flat(run->lower)-.44f*run->forward-1.65f*side;
+        Camera c=start(glm::degrees(atan2f(side.x,-side.y)));
+        c.eye={origin.x,lane+eyeHeight,origin.y};
+        WalkInput input;
+        for(int i=0;i<hz;i++)input.move(w,c,{0,1},pace,false,false,1.f/hz,assist,true);
+        require(glm::distance(flat(c.eye),origin+side*(pace*.9525f))<.001f,"braked passing a staircase");
+    }
+}
 void stairways(){
     World w;w.build();
     alleySprints(w);
+    stairApproaches(w);
     int trials=0,samples=0;
-    for(int hz:{24,60,144})for(bool sprint:{false,true})
+    for(int hz:{20,24,60,144})for(bool sprint:{false,true})
         for(const auto& s:w.steps)if(s.count>1)for(float sign:{1.f,-1.f}){
             float top=s.run*s.count;
             // At the quay, start and finish on the dry boarding tread.
@@ -292,7 +343,12 @@ void stairways(){
                 input.move(w,c,{0,1},3.4f,sprint,false,1.f/hz,true);
                 require(w.canStand(flat(c.eye),c.feet().y),"unsupported stair walk");
                 float distance=glm::length(flat(c.eye-prev));
-                if(along>0&&along<top)require(distance*hz<limit+.003f,"stair speed spike");
+                if(along>0&&along<top){
+                    require(distance*hz<limit+.003f,"stair speed spike");
+                    // Even with the speed slider at maximum, a short
+                    // quay stair must not turn into a series of skips.
+                    require(distance*hz/s.run<(sprint?3.46f:2.58f),"skipped short treads");
+                }
                 require(std::abs(prev.y-c.eye.y)<.76f*distance+.002f,"sudden step up");
                 along=s.local(flat(c.eye)).y;
                 require(++n<hz*10,"stuck on a staircase");

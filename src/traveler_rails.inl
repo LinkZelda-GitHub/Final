@@ -102,9 +102,19 @@ struct RailContact {
         }
         if(across>.89f*half)return .24f+.179f*std::pow(t,3.71f);
         if(std::abs(z-.105f)<.122f)return .24f;
-        if(std::abs(along-.707f)<.032f)return .1745f;
-        float floor=.063f+.179f*std::pow(t,3.71f);
-        return z>=-.357f&&z<.595f&&across<.286f?std::max(.0905f,floor):floor;
+        // canoeMesh uses negative Z towards the bow. Its two braces
+        // span only the middle of the hull, clear of the planks.
+        if(across<=.576f*.5f&&std::abs(along-.707f)<=.054f*.5f)
+            return .138f+.0926f*.5f;
+        // Planks 6..15 of the 22 rib intervals. Account for the 5 mm
+        // seams and the two lower heel boards fore of interval 8.
+        constexpr float pitch=2.f*1.308f/22.f;
+        if(across<=.57f*.5f&&along<5*pitch){
+            float board=std::floor(z/pitch);
+            if(std::abs(z-(board+.5f)*pitch)<=.5f*(pitch-.005f))
+                return (board< -3.f?.0748f:.078f)+.025f*.5f;
+        }
+        return .063f+.179f*std::pow(t,3.71f);
     }
     // The walkable street may be only a few centimetres below a sill.
     // Match the actual surface under the pelvis, not a minimum drop.
@@ -199,8 +209,12 @@ struct RailContact {
             float d=p.distance;
             float approach=-glm::dot(p.normal,travel);
             float facing=-glm::dot(p.normal,front);
-            stop=std::max(stop,ease(1.15f,.245f,d)*ease(.15f,.85f,approach)*p.across(approach));
-            face=std::max(face,ease(.66f,.245f,d)*ease(.10f,.93f,facing)*p.across(facing));
+            // The last riser or a low platform can leave the contact list
+            // halfway through push-off. Unload it progressively so the
+            // trailing heel does not spring up on that one frame.
+            float weight=ease(.031f,.33f,p.top-origin.y)*ease(.70f,.48f,p.bottom-origin.y);
+            stop=std::max(stop,weight*ease(1.15f,.245f,d)*ease(.15f,.85f,approach)*p.across(approach));
+            face=std::max(face,weight*ease(.66f,.245f,d)*ease(.10f,.93f,facing)*p.across(facing));
             float target=.278f+.038f*std::max(0.f,facing);
             float shift=-softMin(d-target,0.f,.061f);
             stance+=p.normal*std::max(0.f,shift-glm::dot(stance,p.normal));
@@ -310,7 +324,14 @@ struct RailContact {
             float reach=.362f+.036f*side;
             float gap=plane.distance+glm::dot(plane.normal,center+lean-origin);
             float active=ease(.18f,.56f,plane.top-origin.y);
-            if(gap<reach)lean+=plane.normal*((reach-gap)*active);
+            if(pass==0){
+                // Start moving the shoulders away before the sleeve hits
+                // the face. Measure from the free pose so this margin
+                // cannot accumulate on every iteration or frame.
+                float bias=glm::dot(plane.normal,lean);
+                float want=-softMin(gap-bias-reach,0.f,.205f)*active;
+                if(want>0)lean+=plane.normal*std::max(0.f,want-bias);
+            }else if(gap<reach)lean+=plane.normal*((reach-gap)*active);
         }
         float length=glm::length(lean);
         if(length>.197f)lean*=.197f/length;

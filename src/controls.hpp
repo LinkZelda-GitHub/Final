@@ -8,12 +8,36 @@
 
 namespace zh {
 class Controls {
-    std::array<bool,GLFW_KEY_LAST+1> taps{};
+    struct Signal {
+        float keyboard=0,analog=0,wheel=0;
+        bool hit=false,padHit=false,released=false,held=false;
+        bool fired()const{return hit||padHit;}
+    };
+    std::array<Signal,actionCount> signals{};
+    std::array<float,key::end> pressure{};
+    std::array<bool,key::end> pressed{},released{},blocked{},digital{};
+    std::array<vec2,key::end> atPress{};
+    int latest=0;
+    unsigned context=Foot;
+    bool hudClick=false;
+    vec2 hudPosition{};
+    Signal& input(Action a){return signals[index(a)];}
+    bool tap(Action a){return input(a).fired();}
+    bool held(Action a){return input(a).held;}
+    void event(int key,bool down);
+    void pollInputs(App&,float dt);
+    bool capture(App&,float dt);
+    void quarantine();
+    vec2 axes(Action first,bool analog);
+    bool sharedHit(const App&,Action,Action);
+    Action jump()const;
+    Action cruise()const;
+    Action directions()const;
     WalkInput stride;
     Gamepad pad;
     Gamepad::Reader readPad;
     bool focused=false,captured=false,needOrigin=true,menuCursor=false,resetZoom=false;
-    bool blockMouse=false,blockKeys=false,blockStick=false,blockLook=false,blockLift=false;
+    bool blockMouse=false;
     bool menuPad=false,pointerMoved=false,awaitGrip=false;
     bool clicked=false,rightPressed=false,rightReleased=false,rightMoved=false;
     int x0=0,y0=0,w0=0,h0=0;
@@ -25,7 +49,6 @@ class Controls {
     static Controls& controls(GLFWwindow* w){
         return *static_cast<Controls*>(glfwGetWindowUserPointer(w));
     }
-    static bool down(GLFWwindow* win,int key){return glfwGetKey(win,key)==GLFW_PRESS;}
     void reset();
     void clearEvents();
     void fullscreen(GLFWwindow*);

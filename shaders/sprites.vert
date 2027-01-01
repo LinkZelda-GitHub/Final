@@ -91,6 +91,7 @@ void main(){
         return;
     }else if(weather==0){
         p=swing(locationSize.xyz,hook);
+        if(hook.y==-2.)p.y+=(.021+.011*wind)*sin(1.7*seconds+.74*p.x+.33*p.z);
         p+=normalize(eye-p)*(.24*locationSize.w);
         type=0;
         size=1.42*locationSize.w;

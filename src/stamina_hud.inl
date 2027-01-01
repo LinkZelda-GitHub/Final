@@ -1,9 +1,85 @@
+// Show the difference between the bow (cream) and the boat's actual
+// velocity (gold). Both are relative to the view, not map north.
+bool boatMeter(ImDrawList* dl,ImVec2 size,const App& a){
+    const auto& b=a.camera.boat;
+    if(!b.active()||a.options.debug||!a.travel.hints)return false;
+    float speed=std::hypot(b.speed,b.drift);
+    float x=66,y=size.y-130;
+    ImVec2 p{x,y};
+    float yaw=glm::radians(b.yaw-a.camera.yaw);
+    auto pt=[&](float forward,float right=0.f){
+        return ImVec2(x+sinf(yaw)*forward+cosf(yaw)*right,y-cosf(yaw)*forward+sinf(yaw)*right);
+    };
+    auto dark=IM_COL32(11,30,34,212);
+    dl->AddRectFilled({x,y-32},{x+194,y+32},dark);
+    gradient(dl,{x+194,y-32},98,64,dark);
+    dl->AddCircleFilled(p,39,IM_COL32(10,31,34,245),64);
+    dl->AddCircle(p,35,IM_COL32(232,213,167,134),64,1.2f);
+    for(int i=0;i<8;i++){
+        float t=i*PI*.25f;
+        dl->AddLine({x+30*sinf(t),y-30*cosf(t)},{x+34*sinf(t),y-34*cosf(t)},gold,1.2f);
+    }
+    dl->AddQuadFilled(pt(21),pt(7,7),pt(-15,5),pt(-15,-5),IM_COL32(97,162,150,147));
+    dl->AddTriangleFilled(pt(21),pt(7,-7),pt(-15,-5),IM_COL32(97,162,150,147));
+    for(int sign:{-1,1}){
+        dl->AddLine(pt(21),pt(7,7*sign),cream,1.7f);
+        dl->AddLine(pt(7,7*sign),pt(-15,5*sign),cream,1.7f);
+    }
+    dl->AddLine(pt(-15,-5),pt(-15,5),cream,1.7f);
+    dl->AddLine(pt(3,-6),pt(3,6),cyan,1.5f);
+    dl->AddLine(pt(-6,-5),pt(-6,5),cyan,1.5f);
+    // The blade can be out of sight in first person. Project its actual
+    // water contact into the hull diagram, including on a steering sweep.
+    int hit=b.blockedEnd();
+    if(hit){
+        dl->AddLine(pt(25.f*hit,-8),pt(25.f*hit,8),gold,3.f);
+    }else if(b.state==Canoe::Paddling&&b.blade.contact!=0){
+        vec2 forward=b.forward(),offset=b.blade.trail-b.center;
+        float side=glm::dot(offset,vec2(-forward.y,forward.x))<0?-14.f:14.f;
+        float along=glm::clamp(15.f*glm::dot(offset,forward),-14.f,16.f);
+        float effort=glm::smoothstep(0.f,5.f,std::abs(b.blade.load));
+        dl->AddLine(pt(along-3,side),pt(along+3,side),cyan,2.f+1.5f*effort);
+        dl->AddCircleFilled(pt(along,side),2.f+effort,cream,10);
+    }
+    if(speed>.06f&&b.state==Canoe::Paddling){
+        float angle=yaw+atan2f(b.drift,b.speed)-PI*.5f;
+        float spread=glm::clamp(speed*.154f,.052f,.68f);
+        dl->PathArcTo(p,34,angle-spread,angle+spread,18);
+        dl->PathStroke(gold,0,3.4f);
+        diamond(dl,{x+34*cosf(angle),y+34*sinf(angle)},4.6f,gold);
+    }
+    bool braking=b.state==Canoe::Paddling&&b.blade.brace*b.speed>.02f&&std::abs(b.blade.brace)>.14f;
+    const char* title;
+    if(b.state==Canoe::Boarding)title="登船";
+    else if(b.state==Canoe::Landing)title=b.transition<b.mooringTime?"靠岸":b.weight>paddleAtRest?"收桨":"起身";
+    else if(hit)title="受阻";
+    else if(braking)title="制动";
+    else if(b.pushOff<1.f&&b.pushOff>0.f)title="离岸";
+    else if(b.drive<.13f)title=speed<.055f?"停舟":"滑行";
+    else title=b.speed<-.12f?"倒划":std::abs(b.turnRate)>28.f?"转向":"划船";
+    label(dl,normal,21,{114,y-25},cream,title,false);
+    char status[64];
+    std::snprintf(status,sizeof(status),"%.1f 米/秒",speed);
+    label(dl,normal,17,{171,y-22},cyan,status,false);
+    std::string tip;
+    auto key=[&](Action id)->const std::string&{return a.keys.label(id,a.padActive);};
+    if(b.state!=Canoe::Paddling)tip=piers[b.destination].name;
+    else if(braking)tip=b.speed>0?key(Action::Brake)+"  按住继续倒划":key(Action::Paddle)+"  按住继续前划";
+    else if(speed>.25f&&std::abs(b.speed)>.17f)
+        tip=key(b.speed>0?Action::Brake:Action::Paddle)+"  反向压桨制动";
+    else tip=a.keys.pair(Action::Port,Action::Starboard,a.padActive)+"  转向";
+    float font=16*std::min(1.f,212.f/std::max(1.f,normal->CalcTextSizeA(16,500,0,tip.c_str()).x));
+    label(dl,normal,font,{114,y+5},soft,tip.c_str(),false);
+    return true;
+}
+
 // Keep the center of the frame free for the next handhold and the landing.
 // All coordinates are in the same logical pixels as the walking HUD.
 bool staminaMeter(ImDrawList* dl,ImVec2 size,App& a){
     const auto& c=a.camera;
     const auto& t=c.traverse;
-    if(c.fly||c.tour||c.inspecting||c.boat.active()||a.options.debug)return false;
+    if(c.fly||c.tour||c.inspecting||a.options.debug)return false;
+    if(c.boat.active())return boatMeter(dl,size,a);
     bool mountain=c.eye.x<ridge::brow&&std::abs(c.eye.z-peak::axis)<15.f;
     if(c.relocation!=a.meterRelocation){
         a.meterRelocation=c.relocation;
@@ -53,7 +129,7 @@ bool staminaMeter(ImDrawList* dl,ImVec2 size,App& a){
     }
     const char* title;
     art::Motif icon;
-    char line[96];
+    char line[160];
     float height=c.feet().y;
     bool blocked=t.climbing()&&t.reroute>0;
     if(t.inWater()){
@@ -64,16 +140,18 @@ bool staminaMeter(ImDrawList* dl,ImVec2 size,App& a){
         if(t.spring)
             std::snprintf(line,sizeof(line),"溪水深约 %.0f 厘米    %.1f 米/秒",100.f*t.waterDepth,speed);
         else if(t.nearby&&a.travel.hints)
-            std::snprintf(line,sizeof(line),"水深 %.1f 米    %s",t.waterDepth,a.padActive?"按 L3 攀上岸":"按 Z 攀上岸");
+            std::snprintf(line,sizeof(line),"水深 %.1f 米    按 %s 攀上岸",t.waterDepth,a.keys.label(Action::Grip,a.padActive).c_str());
         else if(t.exhausted&&a.travel.hints)
-            std::snprintf(line,sizeof(line),"水深 %.1f 米    松开方向键恢复",t.waterDepth);
+            std::snprintf(line,sizeof(line),"水深 %.1f 米    停止移动可恢复",t.waterDepth);
         else std::snprintf(line,sizeof(line),"水深 %.1f 米    %.1f 米/秒",t.waterDepth,speed);
     }else if(t.climbing()){
         title=blocked?"顶部受阻":t.phase==Traverse::Mantle?"翻越":t.autoUp?"自动上攀":
               t.age>.2f&&glm::length(t.velocity)<.08f?"抓住":"攀爬";
         icon=art::Motif::Climb;
         if(blocked&&a.travel.hints)
-            std::snprintf(line,sizeof(line),"%s",a.padActive?"左右横移   下拉下攀   A 跳离":"A/D 横移   S 下攀   空格跳离");
+            std::snprintf(line,sizeof(line),"%s 横移   %s 下攀   %s 跳离",
+                          a.keys.pair(Action::ClimbLeft,Action::ClimbRight,a.padActive).c_str(),
+                          a.keys.label(Action::ClimbDown,a.padActive).c_str(),a.keys.label(Action::Kick,a.padActive).c_str());
         else if(height<0.f)
             std::snprintf(line,sizeof(line),"向上攀爬    距顶 %.1f 米",std::max(0.f,t.ledge-height));
         else std::snprintf(line,sizeof(line),"高度 %.1f 米    距顶 %.1f 米",height,std::max(0.f,t.ledge-height));

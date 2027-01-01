@@ -22,7 +22,7 @@ inline const std::array<Landmark,8> highlights{{
     {{9.52f,4.56f,-9.87f},"茶香连廊","进兰亭茶或东岸桂花酿，上二楼",1.49f},
     {{-8.70f,4.56f,17.66f},"绣桥连廊","进听雨阁或西岸锦绣坊，上二楼",1.49f},
     {{15.19f,lane,-2.76f},"听风园","沿望月桥向东，穿过月洞门看鱼",2.38f},
-    {{0,0,0},"桥下泛舟","在石阶处按 E 乘船，划过望月桥",2.72f,true}
+    {{0,0,0},"桥下泛舟","在河埠石阶乘船，划过望月桥",2.72f,true}
 }};
 // The two trailhead pins live on the same map but don't change the
 // walking and boating journal when the player uses a practice shortcut.

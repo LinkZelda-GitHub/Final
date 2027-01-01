@@ -42,7 +42,7 @@ struct Journal {
     MenuState& nav;
     MenuState::Cursor& focus;
     float u,width;
-    int row=-1;
+    int row=-1,fromRow=-1,fromColumn=0;
     ImDrawList* dl;
     bool selected=false;
     Journal(App& app,float scale):a(app),nav(a.panel),focus(nav.cursors[a.page]),u(scale),
@@ -56,7 +56,10 @@ struct Journal {
         if(nav.vertical){
             int last=std::max(0,focus.count-1);
             int next=std::clamp(focus.row+nav.vertical,0,last);
-            if(next!=focus.row){focus.row=next;focus.column=-1;}
+            if(next!=focus.row){
+                fromRow=focus.row;fromColumn=focus.column;
+                focus.row=next;focus.column=-1;
+            }
         }
     }
     void finish(){
@@ -75,7 +78,7 @@ struct Journal {
         float x=normal->CalcTextSizeA(20*u,2000,0,title).x/u+40;
         float w=tag?normal->CalcTextSizeA(17*u,4000,0,tag).x/u+19:0;
         if(width-w>x)b.stroke(x,y,width-w,y,IM_COL32(224,202,150,87));
-        if(tag)b.text(tag,width-1,y,17,muted,1);
+        if(tag)b.text(tag,width-1,y,17,muted,1,nullptr,width-x);
         space(b.h);
     }
     void note(const char* body,ImU32 tint=muted,float size=18.f){

@@ -71,10 +71,11 @@ struct CameraRig::Impl {
     bool walking=false;
     float time=-1,arm=0,settle=0,ink=0,photo=0,shoulder=0;
     vec2 offset{};
-    float fade=0;
+    float fade=0,lastGap=0,revealTime=0,travelWeight=0;
+    float shoulderReach=0;
     float slide=0,slideHold=0,spread=0;
-    float inkGoal=0,photoGoal=0,widen=0;
-    vec3 lastPivot{},lastEye{},lastMotion{},displayed{};
+    float inkGoal=0,photoGoal=0,widen=0,terrainFrame=0;
+    vec3 lastPivot{},lastEye{},lastMotion{},displayed{},lastOpening{};
     float minimumHeight=.29f;
     std::array<Collider,3> skiff{};
     bool nearSkiff=false;
@@ -319,18 +320,134 @@ struct CameraRig::Impl {
         }else return;
         lens.arm=glm::distance(eye,pivot);
     }
+    float opacity(const Lens& lens,const Camera& player,vec3 right,float room,float dt,float advance){
+        // Measure from the displayed eye. Raising the pivot onto a sill
+        // changes the arm length even when the head stays out of the way.
+        const Camera& view=lens.view;
+        vec3 head=player.eye+up(stepOffset-.097f*travelerScale);
+        vec3 toHead=head-view.eye;
+        float depth=glm::dot(toHead,view.forward());
+        float side=std::abs(glm::dot(toHead,right));
+        float distance=glm::length(toHead);
+        float gap=std::min(distance,depth+std::min(.151f,.66f*side));
+        float reach=lens.arm;
+        if(walking&&!player.traverse.perched){
+            // A pivot still in the doorway can lag behind the actual
+            // head. Compress the boom without fading a distant actor.
+            gap=glm::mix(gap,std::max(gap,distance-.42f),travelWeight);
+            reach=glm::mix(reach,std::max(reach,depth-.022f),travelWeight);
+            gap=std::min(gap,reach+.08f*glm::smoothstep(.215f,.405f,reach));
+        }else{
+            // The head does not follow the standing eye while aboard,
+            // swimming or climbing. Also allow for the folded wing frame.
+            float high=glm::smoothstep(1.48f,1.775f,(view.eye.y-player.feet().y)/travelerScale);
+            gap=lens.arm+.23f*shoulder*high-.44f*spread;
+        }
+        // Spread the near-plane guard over a wider distance while
+        // running; the head can move several centimetres per frame.
+        float w=travelWeight;
+        float safety=std::min(glm::smoothstep(.216f,.354f+.036f*w,gap),
+                              glm::smoothstep(.20f-.018f*w,.43f+.024f*w,reach));
+        float maxFall=(8.4f+3.3f*w)*dt;
+        if(walking&&!lens.cut&&fade-maxFall>safety){
+            // At a low frame rate a trailing boom can pass its pivot in
+            // one update. Respect the fade rate while the lens is still
+            // safely outside the head and upper-body capsule.
+            vec3 nearest=toHead;
+            nearest.y=std::min(0.f,nearest.y);
+            float clearBody=glm::smoothstep(shoulderRadius+.007f,shoulderRadius+.142f,
+                                            glm::length(nearest));
+            safety=std::max(safety,std::min(clearBody,fade-maxFall));
+        }
+        auto visibility=[](float d){return glm::smoothstep(.216f,.466f,d);};
+        constexpr float revealDuration=.14f;
+        if(lens.cut){
+            fade=visibility(gap);
+            revealTime=revealDuration;
+        }else if(dt>0){
+            // Anticipate a retreat into the lens using actual travel
+            // after collision resolution, not the requested stick speed.
+            float speed=std::max(0.f,(lastGap-gap)/dt);
+            float backing=(walking?.098f:.06f)*std::max(0.f,advance)/dt;
+            float lead=std::min(speed*(.06f+.011f*w),.12f+backing+.22f*w);
+            // A low railing can shorten the distant arm quickly and
+            // still leave a clear view of the whole actor. Only lead a
+            // fast turn when the obstruction reaches the shoulder.
+            float stop=std::min(room,arm)+shoulderReach;
+            float closing=std::max(0.f,gap-stop-.048f);
+            float tight=1.f-glm::smoothstep(.70f,.83f,std::min(gap,stop)-backing);
+            float target=visibility(gap-std::min(lead,closing+backing+.30f*tight*w));
+            // A post can uncover a shoulder for just one frame. Ease
+            // into a reveal, but never delay hiding an obstructed view.
+            if(walking){
+                if(std::min(safety,target)<fade-.004f)revealTime=0;
+                else revealTime=std::min(revealDuration,revealTime+dt);
+                if(target>fade&&revealTime<revealDuration){
+                    float mid=std::max(0.f,revealTime-.5f*dt);
+                    target=glm::mix(fade,target,glm::smoothstep(0.f,revealDuration,mid));
+                }
+            }
+            float rate=target<fade?37.f+20.f*w:27.f-17.f*w;
+            float delta=(target-fade)*(1.f-expf(-rate*dt));
+            fade+=glm::clamp(delta,-maxFall,7.9f*dt);
+            if(std::abs(target-fade)<.001f)fade=target;
+        }
+        lastGap=gap;
+        fade=std::min(safety,fade);
+        // Avoid a second full shading pass for a sub-code-value change.
+        if(fade<.5f/255.f)return 0;
+        if(fade>1.f-.5f/255.f)return 1;
+        return fade;
+    }
     // A grazing contact can change the unobstructed ray from several
     // metres to a few centimetres in a single frame. Ease the actual lens
     // along the last clear path while the new boom retracts. Screen aim
     // follows user input directly. Only the viewpoint can lag and only if
     // its swept volume and the sight line to the player are both clear.
-    void easeCorner(Lens& lens,vec3 pivot,vec3 dir,vec3 movement,
+    void easeCorner(Lens& lens,vec3 pivot,vec3 dir,vec3 right,vec3 movement,
                     float turn,float radius,float dt){
         vec3 eye=pivot+dir*lens.arm;
+        // A fully compressed arm has no radius test of its own. Trim
+        // the lateral offset against the jamb from the walking eye as
+        // well, or two equally short detours can alternate indefinitely.
+        if(walking&&lens.arm<.16f){
+            vec3 head=previous+up(stepOffset);
+            float weight=1.f-glm::smoothstep(.05f,.16f,lens.arm);
+            // Once the shoulder no longer fits, look from the head.
+            // Keep the walking direction fixed as the post passes by.
+            float side=glm::dot(eye-head,right)*weight;
+            if(std::abs(side)>.0001f){
+                vec3 in=side>0?-right:right;
+                pivot+=in*available(eye,in,std::abs(side),.047f);
+                eye=pivot+dir*lens.arm;
+            }
+            vec3 offset=eye-head;
+            float span=glm::length(offset);
+            if(span>.001f){
+                float room=available(head,offset/span,span,.072f);
+                pivot-=offset*(weight*(span-room)/span);
+                eye=pivot+dir*lens.arm;
+            }
+        }
+        const vec3 target=eye,goalPivot=pivot;
         vec3 to=eye-lastEye;
         float length=glm::length(to);
-        float stride=glm::length(movement)+turn*lens.arm;
-        float budget=std::max(dt*6.72f,stride+dt*2.5f);
+        const float motion=glm::length(movement);
+        auto closingSpeed=[](float d){return glm::mix(1.34f,6.72f,glm::smoothstep(.38f,.90f,d));};
+        float stride=motion+turn*lens.arm;
+        const float fullBudget=std::max(dt*6.72f,stride+dt*2.5f);
+        float budget=fullBudget;
+        // Leave enough frames to pass the shoulder in a tight orbit.
+        if(walking&&lens.arm<.72f){
+            float past=glm::distance(lastPivot,lastEye);
+            float nearSpeed=closingSpeed(past);
+            // Backing up already closes part of the distance. Let the
+            // player catch up to the camera, then clear the doorway.
+            float advance=std::max(0.f,glm::dot(movement,dir));
+            float lag=glm::smoothstep(.10f,.28f,glm::distance(lastPivot,pivot));
+            float allowance=motion+(nearSpeed+.68f*lag*travelWeight)*dt-1.2f*advance;
+            budget=std::min(budget,std::max(dt*1.16f,allowance));
+        }
         // A fast descent, orbit and boom retraction can all happen
         // together. Share a travel budget instead of adding their speeds.
         // On a long free fall the lens still has to keep up vertically.
@@ -392,6 +509,39 @@ struct CameraRig::Impl {
                 aroundCorner(lens,pivot,eye,budget);
             }
         }
+        // A thin post can cut off both the desired eye and the walking
+        // pivot in a single step. Back out through the last clear opening
+        // at normal speed. Recheck the entire segment in case a door moved.
+        if(lens.cut||!walking||turn>=.3f)lastOpening=previous;
+        else if(dt>0.f){
+            constexpr float margin=.055f;
+            vec3 chest=previous-up(.42f);
+            float d=glm::distance(eye,lastEye);
+            if(d>fullBudget+.001f||(length>budget&&d>.001f&&
+               !clear(eye,previous,margin)&&!clear(eye,chest,margin)&&
+               !clear(lastEye,target,margin))){
+                auto retreat=[&](vec3 anchor){
+                    vec3 in=anchor-lastEye;
+                    float span=glm::length(in);
+                    if(span<.014f||!clear(lastEye,anchor,margin))return false;
+                    float step=std::min(fullBudget,motion+closingSpeed(span)*dt);
+                    eye=lastEye+in*(std::min(span,step)/span);
+                    pivot=anchor;
+                    lens.arm=glm::distance(eye,pivot);
+                    return true;
+                };
+                // Once the direct exit is open, prefer it to retreating
+                // again around the same post as the arm extends.
+                if(d>fullBudget+.001f&&clear(lastEye,target,margin)){
+                    eye=lastEye+to*(budget/length);
+                    pivot=glm::mix(lastPivot,goalPivot,budget/length);
+                    lens.arm=glm::distance(eye,pivot);
+                }else if(!retreat(previous)&&!retreat(chest)&&!retreat(previous-up(.76f))&&
+                         !retreat(lastPivot))retreat(lastOpening);
+            }
+            if(clear(eye,previous,margin))lastOpening=previous;
+            else if(clear(eye,chest,margin))lastOpening=chest;
+        }
         // On a grazing contact the two sides of a door frame can request
         // opposite lateral steps on adjacent frames. Attenuate a reversal
         // only when both its sweep and the resulting sightline are free.
@@ -417,7 +567,7 @@ struct CameraRig::Impl {
     // A shoulder shift can leave the lens in a doorway while the
     // player is already turning past the jamb. Check the diagonal from
     // the future shoulder to the lens, independently of the shifted ray.
-    float aroundPost(vec3 body,vec3 toEye,vec3 motion,float dt,float goal){
+    float aroundPost(vec3 body,vec3 toEye,vec3 motion,float dt,float goal,float floor){
         float speed=glm::length(motion)/dt;
         float span=glm::length(toEye);
         if(speed<.04f||span<.9f)return goal;
@@ -429,7 +579,14 @@ struct CameraRig::Impl {
             if(braking>=goal)break;
             vec3 from=body+heading*step;
             float clearance=available(from,ray,1.04f,.052f);
-            if(clearance<1.04f)goal=std::min(goal,clearance+braking);
+            if(clearance<1.04f){
+                // The lens radius is smaller than a walking shoulder. A
+                // slim probe may reach through a bookcase that stops the
+                // player, briefly yanking a perfectly clear camera forward.
+                vec2 point{from.x,from.z};
+                if(!world.canStand(point,world.floorAt(point,floor)))break;
+                goal=std::min(goal,clearance+braking);
+            }
             if(step>=limit)break;
         }
         return goal;
@@ -548,6 +705,13 @@ Lens CameraRig::evaluate(const Camera& player,const Options& opt,float seconds,f
         movement.y+=heightLag-state.stepOffset;
     }
     state.walking=walking;
+    // A short release keeps the retreat response continuous when a
+    // collision cancels a held step or the walking key is released.
+    if(lens.cut||!walking)state.travelWeight=0;
+    else if(dt>0){
+        float weight=glm::smoothstep(.01f,.38f,glm::length(movement)/dt);
+        state.travelWeight=std::max(weight,state.travelWeight-3.f*dt);
+    }
     state.stepOffset=heightLag;
     if(heightLag!=0&&!player.following()){
         vec3 direction=up(std::copysign(1.f,heightLag));
@@ -718,7 +882,7 @@ Lens CameraRig::evaluate(const Camera& player,const Options& opt,float seconds,f
             if(glm::dot(delta,delta)<.000001f)delta={};
             float moveRate=glm::length(movement)/dt,turnRate=glm::length(delta)/dt;
             if(!boat.active()&&!player.traverse.active()&&water<=0&&moveRate>.04f&&state.arm>.9f){
-                float edge=state.aroundPost(body,pivot-body+dir*goal,movement,dt,goal);
+                float edge=state.aroundPost(body,pivot-body+dir*goal,movement,dt,goal,player.feet().y);
                 if(edge<goal){approaching|=edge+.065f<goal;goal=edge;}
             }
             // The sidestep already sampled the straight part of the route.
@@ -789,12 +953,14 @@ Lens CameraRig::evaluate(const Camera& player,const Options& opt,float seconds,f
         state.shoulder=glm::mix(state.shoulder,confinedWeight,lens.cut?1.f:1.f-expf(-dt*9.f));
         lens.arm=state.arm;
         float tight=1.f-glm::smoothstep(.3f,1.42f+.24f*state.shoulder,state.arm);
+        float extraReach=0;
         if(tight>0.f){
             // In a stair turn look past the shoulder from just above the
             // head. Sweep the shoulder and the whole arm together.
-            float lead=state.shoulder*tight;
+            float close=walking&&!player.traverse.perched?1.f-glm::smoothstep(.41f,.89f,state.arm):0.f;
+            float lead=glm::mix(.71f*close,1.f,state.shoulder)*tight;
             float lift=tight*(eyeHeight-followHeight)*(1.f-water)+lead*.053f;
-            vec2 wanted(.198f*travelerScale*lead,lift);
+            vec2 wanted(.216f*lead,lift);
             if(!lens.cut){
                 // Ease back to the shoulder after a low beam has passed.
                 vec2 delta=wanted-state.offset;
@@ -845,24 +1011,40 @@ Lens CameraRig::evaluate(const Camera& player,const Options& opt,float seconds,f
                 }
                 state.appliedLift=maxK*length;
                 pivot+=offset*maxK;
+                // Re-test the lifted shoulder. A post that clipped the
+                // original arm may now lie entirely below the boom.
+                if(close>0&&state.appliedLift>.064f){
+                    float reach=state.available(pivot,dir,1.08f,radius);
+                    if(reach>lens.arm+.01f&&state.clear(body,pivot+dir*reach,.037f)){
+                        extraReach=close*glm::smoothstep(.064f,.278f,state.appliedLift)*(reach-lens.arm);
+                    }
+                }
             }
         }else{
             state.offset=vec2(0);
             state.appliedLift=0;
         }
-        state.easeCorner(lens,pivot,dir,movement,turn,radius,dt);
+        state.shoulderReach=lens.cut?extraReach:std::min(extraReach,state.shoulderReach+dt*2.7f);
+        lens.arm+=state.shoulderReach;
+        state.easeCorner(lens,pivot,dir,right,movement,turn,radius,dt);
         float aim=state.shoulder*(1.f-glm::smoothstep(.3f,1.42f+.24f*state.shoulder,lens.arm));
+        // A raised walk can pin the camera against the foot of a hill.
+        // Keep the physical boom and the player's direction intact. Only
+        // frame downwards when the player is already looking at the ground.
+        float relief=0,full=std::min(2.33f,range);
+        if(walking&&!confined&&!player.traverse.perched&&cam.pitch<-9.f&&lens.arm<full){
+            auto foot=player.feet();
+            if(std::abs(state.world.terrainAt({foot.x,foot.z})-foot.y)<.046f){
+                relief=glm::smoothstep(9.f,21.f,-cam.pitch)*
+                       (1.f-glm::smoothstep(1.05f,full,lens.arm))*glm::smoothstep(.31f,.71f,lens.arm);
+            }
+        }
+        state.terrainFrame=lens.cut?relief:state.terrainFrame+glm::clamp(relief-state.terrainFrame,-2.65f*dt,3.10f*dt);
         state.widen=lens.cut?aim:state.widen+glm::clamp(aim-state.widen,-5.f*dt,5.f*dt);
-        cam.fov+=7.12f*state.widen;
-        float overhead=state.shoulder*glm::smoothstep(1.48f*travelerScale,1.775f*travelerScale,cam.eye.y-player.feet().y);
-        // A projecting post can cover the shoulder briefly. Fade over
-        // several frames, with a hard near limit to keep the lens out of
-        // the back of the head and the glider.
-        float armLength=lens.arm/travelerScale;
-        float alpha=glm::smoothstep(.66f-.483f*overhead,1.08f-.767f*overhead,armLength);
-        float safety=glm::smoothstep(.18f-.08f*overhead,.52f-.205f*overhead,armLength);
-        if(!lens.cut)alpha=glm::clamp(alpha,state.fade-13.f*dt,state.fade+9.f*dt);
-        state.fade=lens.actorOpacity=std::min(alpha,safety);
+        float extra=glm::clamp(70.f-cam.fov,7.12f,20.f);
+        cam.fov+=std::max(7.12f*state.widen,extra*state.terrainFrame);
+        cam.pitch-=14.5f*state.terrainFrame*glm::smoothstep(-1.f,12.f,-cam.pitch)*(1.f-glm::smoothstep(21.f,55.f,-cam.pitch));
+        lens.actorOpacity=state.opacity(lens,player,right,room,dt,glm::dot(movement,dir));
         // The height constraint applies to the boom, not the player's
         // ability to look at a bridge name or a rooftop while afloat.
         if(boat.seated()||water>0){

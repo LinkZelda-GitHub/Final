@@ -86,6 +86,66 @@ void wall(Traveler& actor){
         }
     }
 }
+// Turn a full grip into a sideways reach, descend, then retrace the
+// last reach. A changing input must not drag both diagonals at once.
+void changeHolds(Traveler& actor){
+    for(int hz:{24,60,144}){
+        Camera c;
+        c.thirdPerson=true;
+        c.yaw=c.bodyYaw=0;
+        auto& t=c.traverse;
+        t.phase=Traverse::Climb;
+        t.normal={0,0,1};
+        t.grip={0,11,0};
+        t.reach=9;
+        t.velocity=up(1.52f);
+        c.eye=t.grip+t.normal*.30f+up(eyeHeight-t.reach);
+        actor.traversal(c,0);
+        auto previous=actor.palette();
+        int drifting=0;
+        float dt=1.f/hz;
+        for(int frame=0;frame<4*hz;frame++){
+            float time=frame*dt;
+            t.velocity=time<.79f?up(1.52f):time<1.9f?dx(1.52f):
+                       time<2.6f?up(-1.52f):time<3.f?up(1.52f):vec3(0);
+            t.cycle+=dt*glm::length(t.velocity)/.776f;
+            t.grip.x+=dt*t.velocity.x;
+            t.reach-=dt*t.velocity.y;
+            c.eye=t.grip+t.normal*.30f+up(eyeHeight-t.reach);
+            actor.traversal(c,dt);
+            auto pose=actor.palette();
+            if(frame%(hz/5)==0){
+                // Changing the view does not advance the climbing clock.
+                c.thirdPerson=false;
+                actor.traversal(c,0);
+                c.thirdPerson=true;
+                auto view=actor.palette();
+                for(size_t i=0;i<pose.joints.size();i++)
+                    check(view.joints[i]==pose.joints[i],"camera switch moved a climbing joint");
+            }
+            float load[2]{};
+            for(int i=0;i<2;i++){
+                float s=i?1.f:-1.f;
+                vec3 shoe(.091f*s,0,-.123f),hand(.137f*s,.751f,-.005f);
+                auto speed=[&](int j,vec3 p){
+                    return glm::distance(point(pose,j,p),point(previous,j,p))*hz;
+                };
+                load[i]=std::max(load[i],speed(7+i,shoe));
+                load[1-i]=std::max(load[1-i],speed(13+i,hand));
+                if(time>3.90f){
+                    check(point(pose,7+i,shoe).z<.103f&&point(pose,13+i,hand).z<.036f,
+                          "limb stayed lifted when resting on wall");
+                }
+            }
+            float slip=std::min(load[0],load[1]);
+            check(slip<1.83f&&std::max(load[0],load[1])<7.28f,
+                  "sudden hand or foot transfer on reversal");
+            if(slip>.03f)++drifting;
+            previous=pose;
+        }
+        check(drifting<.51f*hz,"both diagonals slid while changing holds");
+    }
+}
 void turnToWall(Traveler& actor){
     World w;
     vec3 base(8,lane,10);
@@ -311,6 +371,7 @@ int main(){
     try{
         Traveler actor(Traveler::Output::Palette);
         wall(actor);
+        changeHolds(actor);
         turnToWall(actor);
         mantle(actor,1.26f,.39f,.031f);
         mantle(actor,.47f,.04f,.63f);

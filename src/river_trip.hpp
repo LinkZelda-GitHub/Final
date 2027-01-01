@@ -23,20 +23,23 @@ class RiverReel {
         TraverseInput in;
         auto& tr=c.traverse;
         if(t<23){
-            c.yaw=90-58*ease(.43f,3.37f)+58*ease(3.62f,5.76f)-90*ease(5.89f,8.f);
+            c.yaw=90-58*ease(.43f,4.94f)+58*ease(5.15f,6.92f)-90*ease(6.94f,8.98f);
             c.yaw-=84*ease(15.64f,18.41f);
-            c.pitch=-12-9*ease(.6f,2.17f)+15*ease(2.32f,4.07f)+5.7f*ease(6.3f,8.9f)-12*ease(15.15f,17.8f);
-            c.followDistance=3.1f-.55f*ease(3.1f,4.6f)+.75f*ease(16.04f,18.4f);
+            c.pitch=-12-9*ease(.6f,3.46f)+15*ease(4.14f,5.88f)+5.7f*ease(6.3f,8.9f)-12*ease(15.15f,17.8f);
+            c.followDistance=3.1f-.55f*ease(4.8f,6.38f)+.75f*ease(16.04f,18.4f);
             // Pause on the gravel shelf before pushing off. Glance down
             // at the first-person stroke as the arch passes overhead.
             c.pitch-=19.5f*(ease(11.81f,12.65f)-ease(13.31f,14.09f));
-            if(t>.54f&&t<2.74f)in.axis=drive(90);
-            if(t>4.08f&&t<7.1f&&c.eye.x<-.18f)in.axis=drive(90);
-            if(t>7.62f&&t<16.5f)in.axis=drive(0);
+            // Stop on the gravel by position. A fixed walk duration would
+            // leave the swimmer aimed at a moored boat after a pace change.
+            if(t>.54f&&t<16.5f){
+                if(c.eye.x<(t<6.02f?-1.68f:-.18f))in.axis=drive(90);
+                else if(t>7.62f)in.axis=drive(0);
+            }
             in.leap=key(8.93f);
             in.sprint=t>10.26f&&t<13.f;
             if(key(11.74f)||key(14.12f))c.perspective(w,!c.thirdPerson);
-            if(t>16.73f&&t<21.52f){
+            if(t>16.73f&&t<21.52f&&c.eye.x>-5.26f){
                 in.axis=drive(-90);
                 in.grip=tr.inWater()&&tr.nearby;
                 if(tr.climbing())in.axis={0,1};

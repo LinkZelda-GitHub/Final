@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>枕河 · 四时　水路漫游、镜头与画风对照</title>
+<title>枕河 · 四时　行走、泛舟、飞越与画风对照</title>
 <style>
 :root{--paper:#f0e9d7;--brass:#e7bd7d;--muted:#abc3b9;--line:#344947;--half:50%}
 *{box-sizing:border-box}
@@ -12,7 +12,7 @@ body{margin:0;background:#0b191b;color:var(--paper);font:16px/1.7 "Microsoft YaH
 main,header,footer{width:min(1200px,92vw);margin:auto}
 header,nav,.head,.tabs,.legend,.split,.controls,footer{display:flex;align-items:center;gap:1.4rem}
 header,.head,.legend,footer{justify-content:space-between}
-header{height:80px;border-bottom:1px solid var(--line)}
+header{min-height:80px;border-bottom:1px solid var(--line)}
 .logo{display:flex;flex:none;white-space:nowrap;align-items:center;gap:1rem;font:600 25px/1 "KaiTi","STKaiti",serif;letter-spacing:.11em}
 .seal{color:white;font-size:17px;letter-spacing:0;writing-mode:vertical-rl;padding:5px 3px;background:#a13d2a;outline:1px solid #f0c694;outline-offset:-3px;border-radius:2px}
 a{color:inherit;text-decoration:none}a:hover,a:focus-visible{color:var(--brass)}
@@ -50,6 +50,8 @@ video{display:block;width:100%;aspect-ratio:16/9;background:#132625}
 .chapter button span{font:14px ui-monospace,Consolas,monospace;color:var(--brass)}
 .chapter button.playing{color:var(--brass);background:#203635}
 .film>div{min-width:0}
+.film-rate{display:flex;justify-content:center;margin-top:10px}
+.film-rate button{min-width:82px;min-height:40px;font-size:14px}
 .chapter p,footer,.route-note,.warning{font-size:14px;color:var(--muted)}
 .gallery{display:grid;grid-template-columns:repeat(2,1fr);gap:28px 22px}
 .gallery img{width:100%;height:auto;display:block;aspect-ratio:16/9;object-fit:cover}
@@ -60,18 +62,21 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
 @media(max-width:890px){header{flex-direction:column;align-items:flex-start;height:auto;gap:6px;padding:14px 0 6px}nav{width:100%;justify-content:space-between}}
 @media(max-width:850px){.film{grid-template-columns:1fr;gap:14px}.gallery{gap:20px}.tabs{margin-left:-5px}.head{gap:12px}button{padding:.55em .9em}}
 @media(max-width:720px){nav{font-size:14px;gap:0}.logo{font-size:19px;gap:.58em}.seal{font-size:14px}section{margin:24px 0 50px}.gallery{grid-template-columns:1fr}.legend{flex-wrap:wrap;gap:8px}.legend p{width:100%}.legend a{margin-right:12px}.badge{font-size:12px;top:8px;left:8px}#tagRight{right:8px}.tabs{font-size:14px}footer{font-size:12px}.divider::after{width:30px;height:30px;font:15px/30px system-ui}}
-@media(max-width:540px){nav{display:grid;grid-template-columns:repeat(6,1fr);text-align:center}header{align-items:center}nav a{padding:.72em .2em}}
+@media(max-width:540px){nav{display:grid;grid-template-columns:repeat(8,1fr);text-align:center}header{align-items:center}nav a{padding:.72em .2em}}
 @media(max-width:480px){.tabs{width:100%;display:grid;grid-template-columns:repeat(3,1fr);margin:0}.tabs button{padding:.55em .15em}}
 </style>
 </head>
-<body id="top" data-previous="0" data-moon="0" data-motion="0" data-world="0" data-menu="0">
+<body id="top" data-previous="0" data-moon="0" data-motion="0" data-world="0" data-menu="0" data-close="0">
 <header><a class="logo" href="#top"><span class="seal">枕河</span>枕河 · 四时</a>
-<nav aria-label="页内导航"><a href="#compare">对照</a><a href="#river" hidden>游泳</a><a href="#camera" hidden>镜头</a><a href="#ascent" hidden>飞越</a><a href="#controls" hidden>操控</a><a href="#journey">登塔</a><a href="#motion">动作</a><a href="#explore">探索</a><a href="#painting">画风</a><a href="#traveler">猎人</a><a href="#film">漫游</a><a href="#gallery">取景</a></nav></header>
+<nav aria-label="页内导航"><a href="#compare">对照</a><a href="#comparison" hidden>前后</a><a href="#posture" hidden>登阶</a><a href="#footwork" hidden>步态</a><a href="#rowing" hidden>行舟</a><a href="#river" hidden>游泳</a><a href="#camera" hidden>镜头</a><a href="#ascent" hidden>飞越</a><a href="#controls" hidden>操控</a><a href="#journey">登塔</a><a href="#motion">动作</a><a href="#explore">探索</a><a href="#painting">画风</a><a href="#traveler">猎人</a><a href="#film">漫游</a><a href="#gallery">取景</a></nav></header>
 <main>
 <section id="compare">
   <div class="head">
     <div><p class="eyebrow" id="place">栖霞塔六层　17:58 与 19:25</p><h1 id="heading">满城灯火次第亮起</h1></div>
     <div class="tabs" aria-label="对照内容" role="group">
+      <button data-mode="shoulder" hidden aria-pressed="false">墙边近景</button>
+      <button data-mode="sill" hidden aria-pressed="false">柱边转身</button>
+      <button data-mode="stroke" aria-pressed="false">拉桨出水</button>
       <button data-mode="menu" hidden aria-pressed="false">全屏面板</button>
       <button data-mode="tower" hidden aria-pressed="false">步行高塔</button>
       <button data-mode="scale" hidden aria-pressed="false">角色比例</button>
@@ -106,6 +111,80 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
     <a id="openRight" href="74-lights.png" target="_blank" rel="noopener">夜色原图</a>
   </div>
 </section>
+<section id="comparison" hidden>
+  <div class="head"><div><p class="eyebrow">前后对照　00:30</p><h2>同一组操作，看脚步和桨叶</h2></div></div>
+  <div class="film"><div>
+    <video id="sideBySide" controls playsinline preload="none" src="Comparison.mp4" poster="122-tea-stairs.png" aria-label="左边是调整前，右边是调整后，同时演示上下楼、贴栏、转镜头和划桨"></video>
+    <p class="warning" hidden>请把 Comparison.mp4 和本页放在一起。</p>
+    <p class="route-note">左右两边从相同地点出发，按相同的路线和操作顺序回放，到平台后松键。上楼速度和船的位置会逐渐拉开。画面裁出了人物附近的区域，下面的「登阶」和「行舟」可以看完整视野。</p>
+  </div>
+  <div class="chapter" role="group" aria-label="前后对照章节">
+    <button data-start="0"><span>00:00</span>石阶上行与重心转移</button>
+    <button data-start="4"><span>00:04</span>窄木梯上的步幅</button>
+    <button data-start="8"><span>00:08</span>贴着桥栏走到街面</button>
+    <button data-start="11"><span>00:11</span>绕石柱转镜头</button>
+    <button data-start="15"><span>00:15</span>窗台边的镜头距离</button>
+    <button data-start="19"><span>00:19</span>入水、拉桨与提桨</button>
+    <button data-start="23"><span>00:23</span>反向划桨制动</button>
+    <button data-start="26"><span>00:26</span>归桨、收脚与离船</button>
+  </div></div>
+</section>
+<section id="posture" hidden>
+  <div class="head"><div><p class="eyebrow">动作实录　00:52</p><h2>在石阶上停一步，再转身下山</h2></div></div>
+  <div class="film"><div>
+    <video id="stoneSteps" controls playsinline preload="none" src="Posture.mp4" poster="122-tea-stairs.png" aria-label="西山石阶上下行、桂花酿木梯、望月桥贴栏行走、窗台近景、进出锦绣坊和第一人称登船"></video>
+    <p class="warning" hidden>请把 Posture.mp4 和本页放在一起。</p>
+    <p class="route-note">切到半速看上楼时后脚抬跟、承重腿伸直，下楼时前脚掌先落地。石柱和窗台两段只转镜头。到锦绣坊，跟着角色走过门槛，在柜台前转身走回河边。最后低头看角色跨过船舷、坐稳、拿起桨。</p>
+  </div>
+  <div class="chapter" role="group" aria-label="楼梯和近景章节">
+    <button data-start="0"><span>00:00</span>侧看西山茶径的石阶</button>
+    <button data-start="3.8"><span>00:04</span>半途停步，再迈出第一步</button>
+    <button data-start="10.3"><span>00:10</span>转身快步下山</button>
+    <button data-start="17"><span>00:17</span>走上桂花酿的窄木梯</button>
+    <button data-start="25"><span>00:25</span>贴着望月桥外栏走到街上</button>
+    <button data-start="28"><span>00:28</span>绕过河岸的石柱</button>
+    <button data-start="32"><span>00:32</span>贴近窗台，看肩侧过渡</button>
+    <button data-start="36"><span>00:36</span>推开锦绣坊的门，再走回河边</button>
+    <button data-start="44"><span>00:44</span>第一人称登舟，起桨过桥</button>
+    <p>从西岸竹里巷北边的山门进茶径。想试木梯，可以从河边推门进桂花酿，绕到柜台旁上楼。按 P 切换第三人称。</p>
+  </div></div>
+</section>
+<section id="footwork" hidden>
+  <div class="head"><div><p class="eyebrow">行走实录　00:26</p><h2>沿墙收步，越坡攀岩</h2></div></div>
+  <div class="film"><div>
+    <video id="footfalls" controls playsinline preload="none" src="Footwork.mp4" poster="97-cliff.png" aria-label="店铺前停步绕柱，上下草坡，抓住岩壁后横移、停下、转向"></video>
+    <p class="warning" hidden>请把 Footwork.mp4 和本页放在一起。</p>
+    <p class="route-note">三段实机输入回放。看人物在书铺前怎样收脚停稳，上坡和下坡时怎样转移重心。最后一段可以暂停观察手脚在岩壁上的支点。</p>
+  </div>
+  <div class="chapter" role="group" aria-label="步态章节">
+    <button data-start="0"><span>00:00</span>靠近店铺，收步停稳</button>
+    <button data-start="2.31"><span>00:02</span>侧移绕柱，沿街起跑</button>
+    <button data-start="5"><span>00:05</span>从山道旁走上草坡</button>
+    <button data-start="8.2"><span>00:08</span>缩短步幅，抬膝登坡</button>
+    <button data-start="12.5"><span>00:13</span>停步、转身、下坡</button>
+    <button data-start="17"><span>00:17</span>从陡坡回到缓坡</button>
+    <button data-start="20"><span>00:20</span>抓住岩壁向上攀爬</button>
+    <button data-start="22.4"><span>00:22</span>横移、停留、反向换手</button>
+  </div></div>
+</section>
+<section id="rowing" hidden>
+  <div class="head"><div><p class="eyebrow">泛舟实录　00:22</p><h2>从听雨东埠划到桃花埠</h2></div></div>
+  <div class="film"><div>
+    <video id="paddling" controls playsinline preload="none" src="Rowing.mp4" poster="119-boat.png" aria-label="跨进小舟，转向滑行，反向压桨制动，收桨起身走上台阶"></video>
+    <p class="warning" hidden>请把 Rowing.mp4 和本页放在一起。</p>
+    <p class="route-note">看桨叶入水后怎样随肩背转动向后划，出水时水面会留下一道短涡。松开 W 后看船继续前行，按 S 反划制动。白色轮廓指向船头，金色标记指示实际滑行方向。</p>
+  </div>
+  <div class="chapter" role="group" aria-label="泛舟章节">
+    <button data-start="0"><span>00:00</span>跨过船舷，屈膝坐下</button>
+    <button data-start="2.45"><span>00:02</span>撑离码头，转向河心</button>
+    <button data-start="5.95"><span>00:06</span>松桨，顺势穿过桥洞</button>
+    <button data-start="7.95"><span>00:08</span>重新划船，回正船头</button>
+    <button data-start="10.4"><span>00:10</span>反向压桨，减速至停</button>
+    <button data-start="11.85"><span>00:12</span>再度启程，驶向桃花埠</button>
+    <button data-start="16.45"><span>00:16</span>减速靠岸，把桨搁好</button>
+    <button data-start="17.88"><span>00:18</span>收脚起身，跨上石阶</button>
+  </div></div>
+</section>
 <section id="river" hidden>
   <div class="head"><div><p class="eyebrow">水路漫游　00:38</p><h2>从桃花埠下水，游过望月桥</h2></div></div>
   <div class="film"><div>
@@ -115,7 +194,7 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
   </div>
   <div class="chapter" role="group" aria-label="水路漫游章节">
     <button data-start="0"><span>00:00</span>从桃花埠走入浅滩</button>
-    <button data-start="4"><span>00:04</span>沿着河床走进深水</button>
+    <button data-start="5.7"><span>00:06</span>沿着河床走进深水</button>
     <button data-start="8.3"><span>00:08</span>划水加速，穿过桥洞</button>
     <button data-start="11.75"><span>00:12</span>切到第一人称看水面</button>
     <button data-start="16.5"><span>00:17</span>游向西岸，抓住石沿</button>
@@ -159,11 +238,11 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
   </div></div>
 </section>
 <section id="controls" hidden>
-  <div class="head"><div><p class="eyebrow">操作回放　00:30</p><h2>从灯市长街走上望月桥</h2></div></div>
+  <div class="head"><div><p class="eyebrow">操作回放　00:46</p><h2>从灯市长街走上望月桥</h2></div></div>
   <div class="film"><div>
-    <video id="walking" controls playsinline preload="none" src="Controls.mp4" poster="93-point.png" aria-label="面板缩放、鼠标点地、转向环视和手柄操作回放"></video>
+    <video id="walking" controls playsinline preload="none" src="Controls.mp4" poster="93-point.png" aria-label="面板缩放、鼠标点地、手柄操作和键位交换、撤销与试走"></video>
     <p class="warning" hidden>请把 Controls.mp4 和本页放在一起。</p>
-    <p class="route-note">按 X 沿河前行，按 Tab 调出面板，按 Q 切换点地行走。看见青色涟漪，就能边走边转动镜头。片中使用游戏内按键回放和模拟手柄。</p>
+    <p class="route-note">按 Tab 打开「操控」，在「自定键位」里选中一格，按下新键。本段先交换前后方向，再撤销，最后加上 I 作为前行备选键，转身沿桥走。片中使用游戏内按键回放和模拟手柄，保留玩家的个人设置。</p>
   </div>
   <div class="chapter" role="group" aria-label="漫游操控章节">
     <button data-start="0"><span>00:00</span>持续前行，再按 X 停下</button>
@@ -173,10 +252,14 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
     <button data-start="16.8"><span>00:17</span>选择桥面，沿坡走到桥顶</button>
     <button data-start="20.25"><span>00:20</span>用肩键翻页，查看按键图解</button>
     <button data-start="26.6"><span>00:27</span>用左摇杆接手，眺望对岸</button>
+    <button data-start="30.3"><span>00:30</span>打开自定键位</button>
+    <button data-start="33"><span>00:33</span>查看冲突，交换 W 和 S</button>
+    <button data-start="37.4"><span>00:37</span>撤销交换，增加备选键 I</button>
+    <button data-start="41"><span>00:41</span>转身，用新键沿桥试走</button>
   </div></div>
 </section>
 <section id="journey">
-  <div class="head"><div><p class="eyebrow">山径、水路与塔楼　01:36</p><h2>从茶馆走到栖霞塔</h2></div></div>
+  <div class="head"><div><p class="eyebrow">山径、水路与塔楼　02:03</p><h2>从茶馆走到栖霞塔</h2></div></div>
   <div class="film"><div>
     <video id="crossing" controls playsinline preload="metadata" src="Journey.mp4" poster="75-paddle.png" aria-label="茶馆穿堂、绣桥连廊、过山涧、从东岸划船到西岸、步行登塔与敲钟"></video>
     <p class="warning" hidden>请把 Journey.mp4 和本页放在一起。</p>
@@ -190,13 +273,13 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
     <button data-start="25"><span>00:25</span>登船，离开听雨东埠</button>
     <button data-start="34.5"><span>00:35</span>从水面穿过望月桥</button>
     <button data-start="44.7"><span>00:45</span>西岸系舟，走上望河台</button>
-    <button data-start="58"><span>00:58</span>过登塔门，沿木梯折返</button>
-    <button data-start="76"><span>01:16</span>从五层登上六层</button>
-    <button data-start="85.5"><span>01:26</span>东廊敲钟，看灯火亮起</button>
+    <button data-start="64.5"><span>01:05</span>过登塔门，沿木梯折返</button>
+    <button data-start="97"><span>01:37</span>从五层登上六层</button>
+    <button data-start="112.5"><span>01:53</span>东廊敲钟，看灯火亮起</button>
   </div></div>
 </section>
 <section id="motion">
-  <div class="head"><div><p class="eyebrow">步态与避让　00:40</p><h2>贴栏登阶，转身望河</h2></div></div>
+  <div class="head"><div><p class="eyebrow">步态与避让　00:48</p><h2>贴栏登阶，转身望河</h2></div></div>
   <div class="film"><div>
     <video id="movement" controls playsinline preload="metadata" src="Movement.mp4" poster="61-finale.png" aria-label="沿河起跑和收步，阳台转身，靴底踏上石阶、护腕避让柱头、积水波纹、雪地足迹与黄昏戏台"></video>
     <p class="warning" hidden>请把 Movement.mp4 和本页放在一起。</p>
@@ -206,11 +289,11 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
     <button data-start="5.2"><span>00:05</span>减速收步，转向酒铺</button>
     <button data-start="8"><span>00:08</span>楼上看花，侧身让开围栏</button>
     <button data-start="14"><span>00:14</span>靴底与石阶</button>
-    <button data-start="18.4"><span>00:18</span>平台折返</button>
-    <button data-start="20.8"><span>00:21</span>护腕经过柱头</button>
-    <button data-start="24"><span>00:24</span>雨中踏过灯影</button>
-    <button data-start="28"><span>00:28</span>雪地上的靴印</button>
-    <button data-start="32"><span>00:32</span>晚霞里的戏台</button>
+    <button data-start="21.92"><span>00:22</span>平台折返</button>
+    <button data-start="26.24"><span>00:26</span>护腕经过柱头</button>
+    <button data-start="32"><span>00:32</span>雨中踏过灯影</button>
+    <button data-start="36"><span>00:36</span>雪地上的靴印</button>
+    <button data-start="40"><span>00:40</span>晚霞里的戏台</button>
     <p>想自己试走，可以按 P 切到第三人称，走到地图北端的望河台。靠近扶手，按住 W 上楼，再沿栏杆转身下楼。</p>
   </div></div>
 </section>
@@ -228,7 +311,7 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
   </div></div>
 </section>
 <section id="explore">
-  <div class="head"><div><p class="eyebrow">自由探索　00:48</p><h2>推门上楼，登台望河</h2></div></div>
+  <div class="head"><div><p class="eyebrow">自由探索　00:59</p><h2>推门上楼，登台望河</h2></div></div>
   <div class="film"><div>
     <video id="exploration" controls playsinline preload="metadata" src="Exploration.mp4" poster="38-moon.png" aria-label="水面月影、晨雾、凉亭石阶、推门进入锦绣坊、转角上楼及登上戏台的实机录像"></video>
     <p class="warning" hidden>把 Exploration.mp4 和本页放在一起即可观看。</p>
@@ -238,10 +321,10 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
     <button data-start="5"><span>00:05</span>听雨桥上晨雾渐起</button>
     <button data-start="10"><span>00:10</span>踏上栖霞亭的石阶</button>
     <button data-start="13"><span>00:13</span>走进锦绣坊</button>
-    <button data-start="19"><span>00:19</span>沿转角木梯登楼</button>
-    <button data-start="25"><span>00:25</span>穿过绣楼，走向阳台</button>
-    <button data-start="33"><span>00:33</span>烟雨里的醉月楼</button>
-    <button data-start="36"><span>00:36</span>从东岸走上戏台</button>
+    <button data-start="19.55"><span>00:20</span>沿转角木梯登楼</button>
+    <button data-start="30.93"><span>00:31</span>穿过绣楼，走向阳台</button>
+    <button data-start="39"><span>00:39</span>烟雨里的醉月楼</button>
+    <button data-start="42"><span>00:42</span>从东岸走上戏台</button>
     <p>按 M 找金色菱形。到门前按 E，进店左转上楼。地图两端的朱色菱形是戏台和望河台，两岸都有台阶可以上去。</p>
   </div></div>
 </section>
@@ -309,6 +392,9 @@ footer{padding:24px 0 40px;border-top:1px solid var(--line)}
 const el=id=>document.getElementById(id);
 const bridge=['11-photo','写实','听雨桥　夏日 16:42','一座桥，四种画法'];
 const modes={
+  shoulder:['before-shoulder','旧版','月洞门外　春日 16:51','窗沿下仍能看清衣甲','120-shoulder','新版','对准月洞门。两帧使用同一落脚点和朝向。靠近身后的矮墙时，镜头会抬到肩侧，保留人物的轮廓、发丝和阴影。'],
+  sill:['before-sill','旧版','东岸石柱旁　春日 16:51','越过石柱看向河面','121-sill','新版','留意人物和身旁的石柱。试着在桥边转动视角，只有镜头确实贴到角色身上时才会淡出。'],
+  stroke:['125-pull','压桨','望月桥南　侧面','从发力到提桨','126-lift','出水','对照同一侧桨叶的角度、前后手的间距和肩膀的转动。下方的行舟实录能以半速观看整个划桨周期。'],
   menu:['10-camera','新版','灯市长街　1920 × 1080','在全屏下边看边调','before-menu','旧版','按 Tab 打开漫游页，角色和街道会出现在左侧。用加减键调整大小，在「操控」里查看键鼠或手柄图解。'],
   tower:['before-tower','旧版','北岸　18:13','栖霞塔的六层飞檐','67-pagoda','新版','沿西岸走上望河台，在挂着「登塔」匾额的门下穿过。石阶连着首层回廊，逐层登高能看到不同高度的屋脊。'],
   scale:['before-size','旧版','兰亭茶门前　15:04','转身时的余地','68-lanes','新版','同一处街道和朝向。角色缩小了 12%，视点、活动范围和脚步落点跟着调整。'],
@@ -354,6 +440,8 @@ buttons.forEach(b=>b.addEventListener('click',()=>show(b.dataset.mode)));
 const previous = document.body.dataset.previous==='1';
 for(const b of buttons)if(b.dataset.mode.startsWith('before'))b.hidden=!previous;
 buttons.find(b=>b.dataset.mode==='menu').hidden=document.body.dataset.menu!=='1';
+const hasClose=document.body.dataset.close==='1';
+for(const b of buttons)if(['shoulder','sill'].includes(b.dataset.mode))b.hidden=!hasClose;
 const hasMoon=document.body.dataset.moon==='1';
 buttons.find(b=>b.dataset.mode==='moon').hidden=!hasMoon;
 const hasMotion=document.body.dataset.motion==='1';
@@ -361,11 +449,26 @@ for(const b of buttons)if(['rail','shadow'].includes(b.dataset.mode))b.hidden=!h
 const hasWorld=document.body.dataset.world==='1';
 for(const b of buttons)if(['tower','scale'].includes(b.dataset.mode))b.hidden=!hasWorld;
 const requested=buttons.find(b=>!b.hidden&&b.dataset.mode===location.hash.slice(1));
-show(requested?requested.dataset.mode:'sunset');
+show(requested?requested.dataset.mode:hasClose?'shoulder':'sunset');
 const films=[...document.querySelectorAll('.film')];
 for(const film of films){
   const video=film.querySelector('video'), warning=film.querySelector('.warning');
   const chapters=[...film.querySelectorAll('.chapter button')];
+  if(['sideBySide','stoneSteps','paddling','movement','footfalls'].includes(video.id)){
+    const rates=document.createElement('div');
+    rates.className='tabs film-rate';
+    rates.setAttribute('role','group');
+    rates.setAttribute('aria-label','回放速度');
+    for(const [speed,label] of [[.25,'四分之一速'],[.5,'半速'],[1,'原速']]){
+      const button=document.createElement('button');
+      button.textContent=label;
+      const markRate=()=>button.setAttribute('aria-pressed',String(video.playbackRate===speed));
+      button.addEventListener('click',()=>{video.playbackRate=speed;});
+      video.addEventListener('ratechange',markRate);
+      rates.appendChild(button);markRate();
+    }
+    video.after(rates);
+  }
   const time=b=>Number(b.dataset.start??b.dataset.at);
   const mark=()=>{
     const here=chapters.filter(b=>time(b)<=video.currentTime).pop();
@@ -384,6 +487,10 @@ for(const film of films){
   }));
 }
 const pictures=[
+ ['122-tea-stairs','西山茶径','沿扶栏一步步上石阶'],['123-loft-stairs','桂花酿','阁楼的木梯'],
+ ['124-end-post','望月桥','贴着外栏下桥'],['121-sill','石柱旁','抬到肩侧的跟随镜头'],
+ ['120-shoulder','月洞门','窄巷里的跟随镜头'],['125-pull','发力','侧身把桨叶拉到髋旁'],
+ ['126-lift','提桨','转动两肩，换另一侧入水'],
  ['108-swim','桥下','从水面看望月桥'],['109-eye','第一人称','低头看双臂划开水面'],
  ['106-quay','桃花埠','沿码头石阶入水'],['107-shallows','涉水','踏过埠头的浅滩'],
  ['111-splash','入水','跳下桥栏，水花散开'],['110-return','攀岸','抓住西岸石沿'],
@@ -399,10 +506,12 @@ const pictures=[
  ['93-point','鼠标点地','按 Q 显示指针，左键选落点，右键拖动环视'],['94-large','大字漫游页','按加减键调节，按 0 恢复标准大小'],
  ['91-keyboard','键鼠图解','按住左键沿视线走，按 X 切换持续前行'],['92-gamepad','手柄图解','左摇杆行走，右摇杆环视'],
  ['89-clock','时令','拖动时刻条，观察河面的灯影'],['90-options','操控偏好','界面大小、鼠标和摇杆设置'],
+ ['117-keys','自定键位','键鼠主键与两个备选键'],['118-pad','手柄设置','按钮、扳机和摇杆方向'],
  ['67-pagoda','栖霞塔','六层飞檐与临河水门'],['69-way','望河台西门','门楣下的登塔入口'],
  ['70-approach','登塔道','沿石阶上行'],['71-turn','塔内折返','层层木梯，半层停歇'],
  ['65-summit','栖霞晚照','六层南廊'],['72-bell','东廊悬钟','走近按 E 敲钟'],
  ['73-view','日落之前','沿河望向醉月阁'],['74-lights','晚灯初上','从同一处看夜色'],
+ ['119-boat','行舟','船头朝向、滑行方向和速度'],
  ['66-oar','举桨离岸','随桨交替前伸的手臂'],['75-paddle','迎着灯火','向望月桥划去'],
  ['76-waterline','桥孔下','乘船时按 P 切到第一人称'],['77-loft','醉月阁','在南端三层向北看'],
  ['68-lanes','临街茶馆','缩小后的角色与街巷尺度'],['81-through','兰亭茶','沿柜台走进后巷'],

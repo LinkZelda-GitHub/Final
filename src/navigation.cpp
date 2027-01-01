@@ -11,13 +11,16 @@ float bridgeHeight(float x,float z){
     float t=glm::clamp(std::abs(x)/reach,0.f,1.f);
     return lane+(z==0?1.95f:z<0?.58f:.88f)*(1-t*t);
 }
-static bool atDock(vec2 p){
+static float dockOffset(vec2 p){
+    float nearest=100.f;
     for(float z:docks){
         if(p.x>0&&z==9.8f)continue;
-        if(std::abs(p.y-z)<1.21f)return true;
+        if(std::abs(p.y-z)<std::abs(nearest))nearest=p.y-z;
     }
-    return false;
+    return nearest;
 }
+static constexpr float dockMargin=1.21f;
+static bool atDock(vec2 p){return std::abs(dockOffset(p))<dockMargin;}
 static float bridgeClearance(float x){
     // The square end caps extend farther than the intermediate finials.
     // Ease into a wider margin only as the walker reaches the abutments.
@@ -47,9 +50,13 @@ vec2 outside(const Obstacle& o,vec2 p){
     if(l<1.e-6f)return {};
     return vec2(o.c*a.x+o.s*a.y,o.c*a.y-o.s*a.x)/l;
 }
-bool clearStep(const World& w,vec2 p,float height,vec2* normal=nullptr){
+struct WalkContact {
+    vec2 normal{};
+    bool curb=false;
+};
+bool clearStep(const World& w,vec2 p,float height,WalkContact* contact=nullptr){
     float x=std::abs(p.x),zAbs=std::abs(p.y);
-    auto stop=[&](vec2 n){if(normal)*normal=n;return false;};
+    auto stop=[&](vec2 n){if(contact)contact->normal=n;return false;};
     if(!sceneInside(p)){
         auto d=sceneClamp(p)-p;
         return stop(glm::dot(d,d)>0?glm::normalize(d):vec2{});
@@ -64,18 +71,28 @@ bool clearStep(const World& w,vec2 p,float height,vec2* normal=nullptr){
         if(x<reach+.2f)for(float z:bridges){
             float d=std::abs(p.y-z),width=bridgeWidth(z);
             if(d<width+.22f){
-                if(d<width-bridgeClearance(x))return true;
-                return stop({0,-glm::sign(p.y-z)});
+                float inner=d-width+bridgeClearance(x),outer=width+.22f-d;
+                if(inner<0)return true;
+                // From the lane the walker first meets the end of the
+                // post. Use the closest face on each side of the corner.
+                if(reach+.2f-x<std::min(inner,outer))return stop({glm::sign(p.x),0});
+                return stop({0,inner<outer?-glm::sign(p.y-z):glm::sign(p.y-z)});
             }
         }
         if(x<bank+.17f){
-            if(!raised&&x>=2.54f&&atDock(p))return true;
+            if(!raised&&x>=2.54f){
+                float side=dockOffset(p);
+                if(std::abs(side)<dockMargin)return true;
+                // At the last tread the side edge faces along the river.
+                // Keep the uphill part of an oblique stride onto the lane.
+                if(std::abs(side)-dockMargin<bank+.17f-x)return stop({0,-glm::sign(side)});
+            }
             return stop({glm::sign(p.x),0});
         }
     }
-    auto touches=[&](const Obstacle& o,float radius){
+    auto touches=[&](const Obstacle& o,float radius,float top){
         if(!o.contains(p,radius))return false;
-        if(normal)*normal=outside(o,p);
+        if(contact)*contact={outside(o,p),top<=height+.213f};
         return true;
     };
     // Leave shoulder clearance beside a raised flight. The step query
@@ -83,28 +100,61 @@ bool clearStep(const World& w,vec2 p,float height,vec2* normal=nullptr){
     // wooden stairs, so it does not block normal ascent or passage.
     if(auto hit=w.stairBlock(p,height,walkHeight,shinRadius,.213f))
         return stop(outside(hit->area,p));
-    for(const auto& o:w.nearWalls(p))
-        if(height<lane+o.height-.031f&&height+walkHeight>lane-.02f&&touches(o,std::max(o.half.x,o.half.y)>.44f?shoulderRadius:shinRadius))return false;
+    for(const auto& o:w.nearWalls(p)){
+        if(height>=lane+o.height-.031f||height+walkHeight<=lane-.02f)continue;
+        float radius=std::max(o.half.x,o.half.y)>.44f?shoulderRadius:shinRadius;
+        if(touches(o,radius,lane+o.height))return false;
+    }
     for(const auto& b:w.nearBarriers(p)){
         if(b.top<=height+.031f||b.bottom>=height+walkHeight)continue;
         // A sloping rail gradually moves from hip to shoulder level.
         float room=glm::smoothstep(1.24f,1.67f,b.top-height);
-        if(touches(b.area,glm::mix(shinRadius,shoulderRadius,room)))return false;
+        if(touches(b.area,glm::mix(shinRadius,shoulderRadius,room),b.top))return false;
     }
     for(const auto& b:w.nearFaces(p)){
         if(b.top<=height+.04f||b.bottom>=height+walkHeight)continue;
-        if(touches(b.area,shinRadius))return false;
+        if(touches(b.area,shinRadius,b.top))return false;
     }
     for(const auto& d:w.doors){
         if(d.sill.y>=height+walkHeight||d.sill.y+d.height<=height)continue;
         vec2 q=d.local(p);
         if(std::abs(q.y)>.35f||std::abs(q.x)>d.width+.4f)continue;
-        for(int side:{-1,1})if(touches(d.leaf(side),shoulderRadius+.008f))return false;
+        for(int side:{-1,1})if(touches(d.leaf(side),shoulderRadius+.008f,d.sill.y+d.height))return false;
     }
     return true;
 }
+// A short frame can end a few millimetres below the crest that a
+// longer stride would clear. Check the remaining rise along the requested
+// heading. Only the actual step may be committed, never this probe.
+bool clearsCrest(const World& w,vec2 p,float start,vec2 q,float next){
+    constexpr float span=.034f,maxRise=.036f;
+    vec2 step=q-p;
+    float distance=glm::length(step);
+    if(distance<.00001f||distance>=span||next>start+maxRise)return false;
+    vec2 end=p+step*(span/distance),slope{};
+    float top=w.terrainAt(end,&slope);
+    if(top<next-.001f||top>start+maxRise||glm::dot(slope,slope)>sq(maxWalkGrade))return false;
+    auto supported=[&](vec2 at,float y){
+        return std::abs(w.floorAt(at,start)-y)<.001f&&!w.onSteps(at,y)&&clearStep(w,at,y);
+    };
+    if(std::abs(w.terrainAt(p)-start)>.001f||w.onSteps(p,start)||!supported(end,top))return false;
+    vec2 middle=(q+end)*.5f;
+    float h=w.terrainAt(middle);
+    return h>=next-.001f&&h<=top+.001f&&supported(middle,h);
+}
 }
 bool World::canStand(vec2 p,float height) const{return clearStep(*this,p,height);}
+// A surface may support the feet while still being too steep to walk
+// uphill. Share the directional check with click-to-walk path planning.
+bool walkableGrade(const World& w,vec2 at,float floor,vec2 direction,vec2* normal){
+    if(std::abs(at.x)<=18.f&&std::abs(at.y)<=46.f)return true;
+    vec2 slope{};
+    float dirt=w.terrainAt(at,&slope);
+    if(std::abs(floor-dirt)>=.006f||glm::dot(slope,slope)<=sq(maxWalkGrade)||
+       glm::dot(direction,slope)<=0||w.onSteps(at,floor))return true;
+    if(normal)*normal=-glm::normalize(slope);
+    return false;
+}
 bool World::walkable(vec2 p) const{
     return canStand(p,floorAt(p,ground(p)));
 }
@@ -206,31 +256,57 @@ void Camera::move(const World& w,vec3 input,float distance,bool allowDrop) {
     // Otherwise the walker can take three steps down into a narrow
     // trough before the camera sees the first one.
     const float startHeight=height,maxRise=std::max(.224f,1.24f*stride);
-    auto probe=[&](vec2 q,float& floor,vec2* contact=nullptr){
-        floor=w.floorAt(q,height);
+    auto probe=[&](vec2 q,float& floor,WalkContact* contact=nullptr,bool direct=false){
+        // Commit and test the same foot height. Reconstructing it from
+        // the eye can otherwise widen a rail by one ulp after a legal hit.
+        floor=(w.floorAt(q,height)+eyeHeight)-eyeHeight;
         if(std::abs(floor-height)>.221f||(allowDrop&&std::abs(floor-startHeight)>maxRise)){
             // Approach a flight from a landing, not from the void beside it.
             auto run=w.stepAt(p,height);
-            if(contact&&run)*contact=vec2(-run->forward.y,run->forward.x);
+            if(contact&&run)contact->normal={-run->forward.y,run->forward.x};
             return false;
         }
-        if(floor>height+.00001f&&(std::abs(q.x)>18.f||std::abs(q.y)>46.f)){
-            vec2 slope{};
-            float dirt=w.terrainAt(q,&slope);
-            if(std::abs(floor-dirt)<.006f&&glm::dot(slope,slope)>sq(1.43f)&&
-               glm::dot(q-p,slope)>0&&!w.onSteps(q,floor)){
-                if(contact)*contact=-glm::normalize(slope);
-                return false;
-            }
-        }
+        if(floor>height+.00001f&&!walkableGrade(w,q,floor,q-p,contact?&contact->normal:nullptr)&&
+           !(direct&&clearsCrest(w,p,height,q,floor)))return false;
         return clearStep(w,q,floor,contact);
     };
+    // A descending handrail can move from hip to shoulder height. The
+    // bridge caps also widen toward the bank. When the horizontal slide
+    // hits the same surface again, find the shallowest clear tangent.
+    auto followEdge=[&](vec2 previous,vec2 normal,vec2 incoming,vec2& step,float& floor){
+        float alignment=glm::dot(previous,normal);
+        if(alignment<.80f)return false; // a separate wall or a sharp corner
+        vec2 along=glm::normalize(step);
+        // Cover the change in direction at a rounded joint plus the
+        // slope of the widening rail. Cap the search before inward pressure
+        // cancels forward motion. Projecting the input avoids a speed boost.
+        float lo=0.f,hi=.32f+std::max(0.f,-glm::dot(along,normal)/alignment);
+        float pressure=-glm::dot(incoming,previous);
+        if(pressure>0)hi=std::min(hi,.75f*glm::length(step)/pressure);
+        auto project=[&](float slope){
+            vec2 axis=along+previous*slope;
+            return axis*(glm::dot(incoming,axis)/glm::dot(axis,axis));
+        };
+        float level;
+        if(!probe(p+project(hi),level))return false;
+        for(int i=0;i<8;i++){
+            float mid=(lo+hi)*.5f,trial;
+            if(probe(p+project(mid),trial)){hi=mid;level=trial;}
+            else lo=mid;
+        }
+        step=project(hi);
+        floor=level;
+        return true;
+    };
     for(int k=0;k<n;k++){
-        vec2 step(d.x/n,d.z/n);
+        vec2 step(d.x/n,d.z/n),previous{},incoming{};
         for(int slide=0;slide<3;slide++){
-            vec2 normal{};
+            WalkContact hit{};
             float floor;
-            if(probe(p+step,floor,&normal)){
+            // A projected slide or binary contact probe cannot borrow
+            // support from a different heading to get up a steep bank.
+            if(probe(p+step,floor,&hit,allowDrop&&slide==0)||
+               (slide&&followEdge(previous,hit.normal,incoming,step,floor))){
                 if(allowDrop&&steepDrop(w,p,height,p+step,floor)){
                     eye={p.x,height+eyeHeight,p.y};
                     walkPerch(*this,w,vec3(step.x,0,step.y)*float(n-k));
@@ -243,8 +319,11 @@ void Camera::move(const World& w,vec3 input,float distance,bool allowDrop) {
             // collision and gravity as a step off a roof. Rails still stop it.
             vec2 q=p+step;
             bool quay=std::abs(q.x)<bank+.173f&&std::abs(q.y)<48.41f&&
-                      height<=lane+.008f&&std::abs(q.x)<std::abs(p.x);
-            if(allowDrop&&sceneInside(q)&&(quay||floor<height-.221f)){
+                      height<=lane+.008f&&(std::abs(q.x)<std::abs(p.x)||atDock(p));
+            // A boot can cross the low cheek of a pavilion stair or
+            // a stone sill. Reuse the swept ledge solver so the foot is
+            // supported on top and can step down freely on the far side.
+            if(allowDrop&&sceneInside(q)&&(quay||hit.curb||floor<height-.221f)){
                 eye={p.x,height+eyeHeight,p.y};
                 walkPerch(*this,w,vec3(step.x,0,step.y)*float(n-k));
                 return;
@@ -253,11 +332,12 @@ void Camera::move(const World& w,vec3 input,float distance,bool allowDrop) {
             // the step. Separate X/Z retries would produce a stair-step
             // trajectory and alternating foot targets on a diagonal wall.
             float lo=0.f,hi=1.f,level=height;
+            vec2 normal=hit.normal;
             for(int i=0;i<9;i++){
                 float mid=(lo+hi)*.5f;
-                vec2 hit{};
-                if(probe(p+mid*step,floor,&hit)){lo=mid;level=floor;}
-                else {hi=mid;normal=hit;}
+                WalkContact edge{};
+                if(probe(p+mid*step,floor,&edge)){lo=mid;level=floor;}
+                else {hi=mid;normal=edge.normal;}
             }
             p+=step*lo;height=level;
             vec2 left=step*(1-lo);
@@ -272,6 +352,8 @@ void Camera::move(const World& w,vec3 input,float distance,bool allowDrop) {
             }
             vec2 tangent=left-normal*glm::dot(left,normal);
             if(glm::dot(tangent,tangent)<std::max(1.e-11f,.013f*glm::dot(step,step)))break;
+            previous=normal;
+            incoming=left;
             step=tangent;
         }
     }

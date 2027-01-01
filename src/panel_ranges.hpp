@@ -17,6 +17,7 @@ inline float panelMotion(const Vertex& v){
     int material=int(v.tint.w+.5f);
     float pad=material>=200?.35f:material>=100?.085f:0.f; // Bell swing and boat heave
     material%=100;
+    if(v.hook.y==-2.f)pad+=2.72f; // floating lantern carried by the bow
     if(v.hook.y>0.f)
         pad+=glm::distance(v.p,v.hook)*(material==SilkFringe?.96f:.77f);
     if(material==Spring&&v.hook.y<0.f)pad+=.397f; // spray arc, longest lifetime .346 s

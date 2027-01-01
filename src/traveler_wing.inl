@@ -238,17 +238,21 @@ struct Wing {
         }
         open=ease(0,1,deployed);
         time=gait.time;
-        float gust=glm::clamp(.66f+.12f*glm::length(gait.air),.62f,1.28f);
+        float trim=gait.change.trim,slip=gait.change.drift;
+        float gust=glm::clamp(.66f+.12f*glm::length(gait.air)+.21f*trim,.54f,1.28f);
         scale={.049f+.951f*open,.178f+.822f*open,.182f+.818f*open};
         billow=gust*vec2(sinf(5.7f*time),cosf(5.7f*time));
         flutter=gust*vec2(sinf(9.7f*time),cosf(9.7f*time));
         M3 heading=Y(-gait.heading);
-        crossWind=glm::clamp(glm::dot(heading[0],vec3(gait.air.x,0,gait.air.y)),-2.f,2.f);
+        crossWind=glm::clamp(glm::dot(heading[0],vec3(gait.air.x,0,gait.air.y))-slip,-2.f,2.f);
         float lift=.019f*sinf(time*3.76f)+.009f*sinf(time*7.89f);
-        basis=heading*Z(-.265f*bank+.015f*crossWind)*X(.024f+lift);
+        // The leading edge dips under a forward load and flares before
+        // touchdown. Keep both halves of the sail on one continuous spar.
+        float pitch=.024f+lift-.126f*trim+.091f*gait.change.flare;
+        basis=heading*Z(-.321f*bank+.013f*crossWind)*X(pitch);
         float rising=ease(0,.37f,open);
         hub=gait.root*travelerScale+up(1.84f+.28f*rising+.294f*open+lift)
-            +heading*vec3(-.125f*bank,0,.018f);
+            +heading*vec3(-.125f*bank,-.071f*std::abs(trim),.018f-.047f*trim);
         auto grip=[&](int i){return gait.pose[i?HandR:HandL](Gait::armGrip(i))*travelerScale;};
         vec3 a=grip(0),b=grip(1),axis=unit(b-a,heading[0]);
         spar(a,b,.0125f,steel,Metal,7);

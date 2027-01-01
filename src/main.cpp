@@ -38,7 +38,7 @@ using namespace zh;
 namespace {
 struct Args {
     int w=1440,h=810,view=startView,frames=1,filmRate=0;
-    bool customPosition=false,airborne=false,userScale=false;
+    bool customPosition=false,airborne=false,userScale=false,resetKeys=false;
     float altitude=0;
     bool facing=false,inspect=false;
     float heading=0,walkSeconds=0,floorHint=lane;
@@ -136,8 +136,11 @@ Args arguments(int argc,char** argv,App& app){
         else if(arg=="--tour"){app.camera.tour=true;app.camera.tourTime=decimal(next());}
         else if(arg=="--ui")a.showUI=true;
         else if(arg=="--ui-zoom"){a.userScale=true;app.zoomUI(number(next(),0,int(menuZoom.size())-1));}
+        else if(arg=="--reset-keys")a.resetKeys=true;
         else if(arg=="--bindings"){
-            a.showUI=app.menu=true;app.page=5;app.panel.bindings=number(next(),0,2);
+            a.showUI=app.menu=true;app.page=5;
+            int page=number(next(),0,4);
+            app.panel.bindings=std::min(page,3);app.editor.pad=page==4;
         }
         else if(arg=="--pointer")app.travel.clickWalk=true;
         else if(arg=="--target"){
@@ -220,7 +223,17 @@ void placePlayer(const Args& a,App& app,World& world){
         if(!navigable(world,b.center,b.yaw))throw std::runtime_error("Canoe is outside navigable water");
         b.state=Canoe::Paddling;
         b.weight=1.f;
-        if(a.powerStroke){b.cycle=a.cycle;b.speed=2.72f;b.drive=1.f;}
+        if(a.powerStroke){
+            b.cycle=a.cycle;b.speed=2.19f;b.drive=1.f;
+            // A single-frame preview skips the first physics step. Start
+            // its compass and wake at the blade's real waterline.
+            auto dip=rowingPose(b,app.time).dip;
+            if(dip.z>0.f){
+                vec2 axis=b.forward();
+                b.blade.trail=vec2(dip);
+                b.blade.contact=glm::sign(glm::dot(b.blade.trail-b.center,vec2(-axis.y,axis.x)))*dip.z;
+            }
+        }
         c.eye={b.center.x,1.068f,b.center.y};
     }
     if(a.inspect)app.camera.inspect();
@@ -334,6 +347,99 @@ void checkStability(Renderer& renderer,const World& world,int w,int h){
         std::cout<<"Swim style "<<style<<" changed pixels below / above centre "<<lower<<" / "<<upper<<"\n";
         if(lower<size_t(w)*h/650||upper>lower/2)
             throw std::runtime_error("Missing hands or obstructed view at waterline");
+    }
+}
+bool actorTag(unsigned char value){
+    return value==163||value==184||value==199;
+}
+// Look straight down at the step between the last stone and the hull.
+// Walking and rowing use different poses, but switching solvers must
+// not expose the open neck of the first-person mesh for a single frame.
+void checkEyeTransfer(Renderer& renderer,const World& world,int width,int height){
+    Camera c;
+    c.jump(startView);
+    c.thirdPerson=false;
+    c.yaw=c.bodyYaw=-90.f;c.pitch=-78.f;
+    vec2 edge=piers[6].shore();
+    c.eye={edge.x,eyeHeight+world.floorAt(edge,ground(edge)),edge.y};
+    Clock day;day.hour=16.5f;
+    Options opt;
+    opt.temporal=false;opt.quality=Quality::Native;
+    int w=std::min(width,16*height/9),h=9*w/16;
+    constexpr float dt=1.f/60;
+    auto image=[&](const Camera& state,float t){
+        renderer.draw(state,day,opt,t,w,h);
+        auto tags=renderer.surfaceTags();
+        if(std::count_if(tags.begin(),tags.end(),actorTag)<w*h/50)
+            throw std::runtime_error("Missing body at the gunwale");
+        return tags;
+    };
+    auto compare=[&](const auto& from,const auto& to){
+        int changed=0;
+        for(size_t i=0;i<from.size();++i)changed+=actorTag(from[i])!=actorTag(to[i]);
+        if(changed>w*h/64)throw std::runtime_error("First-person silhouette jumped at the gunwale");
+        return changed;
+    };
+    auto standing=image(c,0);
+    if(!usePier(c,world))throw std::runtime_error("Cannot board in eye view");
+    paddle(c,world,{},dt,false);
+    int entering=compare(standing,image(c,dt));
+    int i=1;
+    for(;i<180&&c.boat.state==Canoe::Boarding;++i)paddle(c,world,{},dt,false);
+    image(c,i*dt);
+    if(c.boat.state!=Canoe::Paddling||!usePier(c,world))
+        throw std::runtime_error("Cannot leave in eye view");
+    for(;i<360;i++){
+        Camera prior=c;
+        paddle(c,world,{},dt,false);
+        // Look down to the side while stepping over the gunwale. The
+        // view turns independently after the foothold has been chosen.
+        if(c.boat.weight<.9f&&c.boat.weight>.24f)c.yaw-=1.5f;
+        if(c.boat.active())continue;
+        auto before=image(prior,i*dt);
+        int leaving=compare(before,image(c,(i+1)*dt));
+        std::cout<<"Eye-view boarding / landing changed pixels "<<entering<<" / "<<leaving<<"\n";
+        return;
+    }
+    throw std::runtime_error("First-person landing timed out");
+}
+// Point-to-walk must still see the paving through an arm close to
+// the lens. A screen-door discard would leave holes across the material
+// mask, especially where the nearer camera covers the lower frame.
+void checkShoulder(Renderer& renderer,int width,int height){
+    Options opt;
+    opt.quality=Quality::Native;opt.temporal=false;
+    Clock day;day.hour=16.85f;
+    Camera c;c.thirdPerson=true;
+    c.eye={12.332f,lane+eyeHeight,-25.727f};
+    c.yaw=c.bodyYaw=15;c.pitch=-10;
+    // Use the same reproducible framing even on a very wide monitor.
+    int w=std::min(width,16*height/9),h=9*w/16;
+    for(int style=0;style<4;style++){
+        opt.style=style;
+        ++c.relocation;
+        renderer.draw(c,day,opt,2.f,w,h);
+        validateFrame(w,h);
+        renderer.checkSkinning();
+        auto tags=renderer.surfaceTags();
+        auto figure=[&](int i){return actorTag(tags[i]);};
+        int body=0,centres=0;
+        bool picked=false;
+        for(int y=1;y<h-1;y++)for(int x=1;x<w-1;x++){
+            int at=y*w+x;
+            if(!figure(at))continue;
+            ++body;
+            if(!(figure(at-1)&&figure(at+1)&&figure(at-w)&&figure(at+w)))continue;
+            ++centres;
+            if(!picked&&y%8==3&&x%16==7){
+                vec3 ground;
+                picked=renderer.groundHit({(x+.5f)/w,1.f-(y+.5f)/h},ground)&&
+                       glm::distance(ground,c.eye)>1.f&&std::abs(ground.y-lane)<.025f;
+            }
+        }
+        std::cout<<"Shoulder style "<<style<<", solid pixels "<<centres<<" of "<<body<<", paving "<<picked<<"\n";
+        if(body<w*h/125||centres<.78f*body||!picked)
+            throw std::runtime_error("Broken silhouette or masked paving under a close camera");
     }
 }
 // Include the real mesh, per-step pose and depth test. An invisible foot
@@ -648,16 +754,32 @@ void offscreen(GLFWwindow* window,const Args& a,App& app,Renderer& renderer,Worl
         }
         if(!a.showUI){
             checkStability(renderer,w,width,height);
+            checkEyeTransfer(renderer,w,width,height);
             checkLandings(renderer,w,width,height);
+            checkShoulder(renderer,width,height);
             checkPaint(renderer,width,height);
         }
         std::cout<<"Smoke checks passed\n";return;
     }
     if(a.walkSeconds>0){
         constexpr float dt=1.f/60;
+        WalkInput stride;
         frame();
         for(int i=0;i<int(std::round(a.walkSeconds*60));i++){
-            app.camera.move(w,{0,0,1},dt*app.travel.walkSpeed);
+            // A --steps capture uses the same acceleration, tread spacing
+            // and wall response as holding forward in the live window.
+            auto& c=app.camera;
+            if(c.fly||c.tour)c.move(w,{0,0,1},dt*app.travel.walkSpeed);
+            else{
+                TraverseInput input;
+                input.axis={0,1};
+                TravelEvent event;
+                if(!traverse(c,w,app.options.air,input,dt,event)){
+                    vec3 before=c.eye;
+                    stride.move(w,c,input.axis,app.travel.walkSpeed,false,false,dt,app.travel.assist,true);
+                    trackFoot(c,w,before,dt);
+                }else stride.reset();
+            }
             app.time+=dt;app.clock.tick(dt);app.options.air.tick(dt);
             frame();
         }
@@ -758,7 +880,7 @@ void gallery(GLFWwindow* window,const Args& a,Renderer& renderer,World& world){
     }
     if(!cut)throw std::runtime_error("No gallery frames specified");
 }
-void run(GLFWwindow* window,App& app,Renderer& renderer,World& world){
+void run(GLFWwindow* window,App& app,Renderer& renderer,World& world,ControlFile& settings){
     Controls controls;
     controls.attach(window);
     setupUI(window);
@@ -819,6 +941,10 @@ void run(GLFWwindow* window,App& app,Renderer& renderer,World& world){
         if(app.route.active()&&app.hud&&!app.menu&&!app.options.debug)
             renderer.destination(app.route.goal(),app.time);
         drawUI(app,world,renderer.triangles());
+        if(app.editor.dirty){
+            app.editor.dirty=false;
+            if(!settings.save(app))app.editor.message("保存失败，请检查目录权限");
+        }
         controls.syncCursor(window,app);
         glfwSwapBuffers(window);
         if(!app.focused)glfwWaitEventsTimeout(.05);
@@ -876,13 +1002,13 @@ int main(int argc,char** argv){
                 if(std::ifstream previous{file})loadControls(previous,app);
                 if(a.userScale)app.zoomUI(zoom);
                 if(pointer)app.travel.clickWalk=true;
-                auto initial=controlSettings(app);
-                run(window,app,renderer,world);
-                auto updated=controlSettings(app);
-                if(updated!=initial){
-                    std::ofstream output(file);
-                    if(!(output<<updated<<std::flush))std::cerr<<"Cannot save "<<file<<"\n";
+                ControlFile settings(file,app);
+                if(a.resetKeys){
+                    app.keys=Bindings{};
+                    if(!settings.save(app,true))app.notify("保存失败，请检查目录权限");
                 }
+                run(window,app,renderer,world,settings);
+                if(!settings.save(app))std::cerr<<"Cannot save "<<file<<"\n";
             }
         }
         glfwDestroyWindow(window);glfwTerminate();

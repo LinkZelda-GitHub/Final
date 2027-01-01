@@ -149,11 +149,19 @@ template<class T> struct Neighbors {
     Iterator end() const {return {*this,indices?indices->size():all.size()};}
 };
 struct WalkGrid {
-    static constexpr int columns=42,rows=48;
-    static int col(float x){return glm::clamp(int(floorf(x/3))+columns/2,0,columns-1);}
-    static int row(float z){return glm::clamp(int(floorf(z/3))+rows/2,0,rows-1);}
-    struct Cell {std::vector<unsigned> walls,barriers,decks,steps,faces,tiles,terrain,springs;};
+    static constexpr int columns=42,rows=48,meters=3;
+    static int col(float x){return glm::clamp(int(floorf(x/meters))+columns/2,0,columns-1);}
+    static int row(float z){return glm::clamp(int(floorf(z/meters))+rows/2,0,rows-1);}
+    struct Cell {std::vector<unsigned> walls,barriers,decks,steps,faces;};
     std::vector<Cell> cells;
+    // Foot contacts and uphill path probes need only their immediate
+    // triangles. Keep one-metre bins separate from the wider body queries.
+    static constexpr int width=columns*meters,height=rows*meters;
+    static int surfaceX(float x){return glm::clamp(int(floorf(x))+width/2,0,width-1);}
+    static int surfaceZ(float z){return glm::clamp(int(floorf(z))+height/2,0,height-1);}
+    struct Surface {std::vector<unsigned> tiles,terrain,springs;};
+    std::vector<Surface> surfaces;
+    const Surface& surface(vec2 p) const {return surfaces[surfaceZ(p.y)*width+surfaceX(p.x)];}
     size_t nWalls=0,nBarriers=0,nDecks=0,nSteps=0,nFaces=0,nTiles=0,nTerrain=0,nSprings=0;
     const Cell& at(vec2 p) const {return cells[row(p.y)*columns+col(p.x)];}
 };
@@ -182,11 +190,11 @@ struct World {
         return {faces,!grid.cells.empty()&&grid.nFaces==faces.size()?&grid.at(p).faces:nullptr};
     }
     Neighbors<RoofFacet> nearTiles(vec2 p) const {
-        return {tiles,!grid.cells.empty()&&grid.nTiles==tiles.size()?&grid.at(p).tiles:nullptr};
+        return {tiles,!grid.surfaces.empty()&&grid.nTiles==tiles.size()?&grid.surface(p).tiles:nullptr};
     }
     // Point query only. Slopes are dy/dx and dy/dz in world space.
     Neighbors<RoofFacet> nearTerrain(vec2 p) const {
-        return {terrain,!grid.cells.empty()&&grid.nTerrain==terrain.size()?&grid.at(p).terrain:nullptr};
+        return {terrain,!grid.surfaces.empty()&&grid.nTerrain==terrain.size()?&grid.surface(p).terrain:nullptr};
     }
     float terrainAt(vec2 p,vec2* incline=nullptr) const;
     float springAt(vec2 p) const;
@@ -299,14 +307,36 @@ struct Canoe {
     float yaw=0,beginYaw=0,endYaw=0,turnRate=0,speed=0;
     float beginBody=0,drive=0,cycle=0,weight=0,transition=0;
     float pushOff=1.f,bankSide=0.f;
+    // Command blend in the paddler's frame. The load follows the
+    // working blade, while released eddies stay behind in the water.
+    struct Blade {
+        float pull=1,sweep=0,brace=0,braceSide=1,backwash=0,load=0;
+        float contact=0,frequency=0;
+        // Signed seconds pressing into a solid stop. Positive at the bow.
+        float heldAtStop=0;
+        vec2 trail{};
+        std::array<vec4,2> eddies{};
+    } blade;
+    // One roll for the hull, the hips on the bench and both footrests.
+    static float hullRoll(float lean){return .136f*lean;}
+    // Along-keel and cross-keel velocities are both physical speeds.
+    // Retain the entry tangent while a painter draws the hull to shore.
+    float drift=0,mooringTime=0,entrySpin=0;
+    vec2 entryVelocity{};
     vec3 pier{};
     int destination=6;
+    enum Approach { Direct, Sideways, Diagonal } approach=Direct;
     bool active() const {return state!=Moored&&state!=Calling;}
     bool seated() const {return weight>.001f;}
+    int blockedEnd() const {
+        if(state!=Paddling||std::abs(blade.heldAtStop)<.36f)return 0;
+        return blade.heldAtStop>0?1:-1;
+    }
     void leave(){
         if(!active())return;
         state=Moored;center=target;yaw=0;
-        weight=drive=speed=turnRate=bankSide=0;
+        weight=drive=speed=drift=turnRate=bankSide=0;
+        cycle=0;blade={};mooringTime=entrySpin=0;entryVelocity={};approach=Direct;
         pushOff=1.f;
     }
     vec2 forward() const {return {sinf(glm::radians(yaw)),-cosf(glm::radians(yaw))};}
@@ -341,6 +371,7 @@ struct Traverse {
     bool autoUp=false,autoView=false,manualView=false;
     int surface=-1;
     float cooldown=0,rest=0,delay=0,turnRate=0,reroute=0;
+    float pitchTrim=0; // Signed pitch input after the glider has taken up the load.
     float timer=0,launch=0;
     vec2 takeoff{};
 };

@@ -64,9 +64,11 @@ Mesh canoeMesh(){
                 j.tube(a,b,.015f,wood*.74f,Wood,5);
             }
         }
-        if(i>=8&&i<=15){
+        if(i>=6&&i<=15){
             float z=(z0+z1)*.5f;
-            j.slab({0,.078f,z},{.57f,.025f,z1-z0-.005f},wood*(.89f+.103f*sinf(i*2.4f)));
+            // The last two boards support the heels below the foot brace.
+            float height=i<8?.0748f:.078f;
+            j.slab({0,height,z},{.57f,.025f,z1-z0-.005f},wood*(.89f+.103f*sinf(i*2.4f)));
         }
     }
     // The visible upper surface of the cushion is 9 cm below the hip joint.
@@ -86,8 +88,19 @@ Mesh canoeMesh(){
         j.slab(prow+up(.125f),{.078f,.026f,.075f},trim,Gold);
         for(float h:{0.f,.016f,.032f})
             j.tube(prow+up(h),prow+up(h+.015f),.046f,rgb(0xc89d68),Wood);
+        // Two low brass cradles on each side. Either bank can be
+        // approached without stepping over the double-bladed paddle.
+        for(float side:{-1.f,1.f}){
+            float x=.298f*side,z=.608f*s;
+            vec3 base{x,.257f,z};
+            j.slab({.323f*side,.249f,z},{.079f,.018f,.06f},wood);
+            j.tube(base,base+up(.07f),.017f,wood,Wood);
+            j.slab(base+up(.075f),{.068f,.019f,.048f},trim,Gold);
+            for(float lip:{-.026f,.026f})
+                j.tube(base+up(.075f)+dx(lip),base+up(.105f)+dx(lip),.007f,trim,Gold);
+        }
         // A cedar foot brace and the matching thwart behind the passenger.
-        j.slab({0,.133f,s*.707f},{.598f,.083f,.054f},wood*.68f);
+        j.slab({0,.138f,s*.707f},{.576f,.0926f,.054f},wood*.68f);
     }
     return std::move(j.m);
 }

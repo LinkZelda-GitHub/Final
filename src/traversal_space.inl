@@ -288,7 +288,9 @@ bool pushBack(const World& w,vec3& foot,vec3& velocity,float height,float step=.
             if(width-h.distance>push){normal=h.normal;push=width-h.distance;}
             return false;
         });
-        if(push<.00001f)break;
+        // roomToStand tests the exact radius after a walking step. Even a
+        // sub-millimetre overlap left here could reject the entire stride.
+        if(push<=0.f||(step<.2f&&push<.00001f))break;
         // Two angled sides can leave less than a shoulder width at
         // ankle height, for example a crate beside a tapering gunwale.
         // Share that shortage on descent instead of bouncing between
